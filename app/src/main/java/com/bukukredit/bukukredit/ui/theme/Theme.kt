@@ -105,6 +105,7 @@ private fun buildColorScheme(
     }
 
     val rawPrimary = when {
+        appearance.customPrimaryHex != 0L -> Color(appearance.customPrimaryHex)
         appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
             lerp(Color(appearance.colorPalette.primaryHex), Color(0xFF00F5D4), 0.55f)
         appearance.colorPalette == AppColorPalette.CUSTOM -> {
@@ -120,21 +121,22 @@ private fun buildColorScheme(
             if (isDark) lerp(shifted, Color.White, 0.40f) else shifted
         }
     }
-    val basePrimary = adjustVibrancy(rawPrimary, vibrancy)
+    val basePrimary = if (appearance.customPrimaryHex != 0L) rawPrimary else adjustVibrancy(rawPrimary, vibrancy)
     val primaryHsv = colorToHsv(basePrimary)
 
-    val rawSecondary = when (appearance.colorHarmony) {
-        ColorHarmonyMode.ANALOGOUS ->
+    val rawSecondary = when {
+        appearance.customSecondaryHex != 0L -> Color(appearance.customSecondaryHex)
+        appearance.colorHarmony == ColorHarmonyMode.ANALOGOUS ->
             hsvToColor(primaryHsv[0] + 34f, (primaryHsv[1] * 0.95f).coerceIn(0.25f, 1f), primaryHsv[2])
-        ColorHarmonyMode.COMPLEMENTARY ->
+        appearance.colorHarmony == ColorHarmonyMode.COMPLEMENTARY ->
             hsvToColor(primaryHsv[0] + 180f, (primaryHsv[1] * 0.92f).coerceIn(0.25f, 1f), primaryHsv[2])
-        ColorHarmonyMode.TRIADIC ->
+        appearance.colorHarmony == ColorHarmonyMode.TRIADIC ->
             hsvToColor(primaryHsv[0] + 120f, (primaryHsv[1] * 0.92f).coerceIn(0.25f, 1f), primaryHsv[2])
-        ColorHarmonyMode.MONOCHROME ->
+        appearance.colorHarmony == ColorHarmonyMode.MONOCHROME ->
             hsvToColor(primaryHsv[0], (primaryHsv[1] * 0.55f).coerceIn(0.15f, 0.75f), (primaryHsv[2] + if (isDark) -0.10f else 0.14f).coerceIn(0.25f, 0.92f))
-        ColorHarmonyMode.CUSTOM_DUAL ->
+        appearance.colorHarmony == ColorHarmonyMode.CUSTOM_DUAL ->
             hsvToColor(appearance.customSecondaryHue, sat, if (isDark) 0.86f else 0.56f)
-        ColorHarmonyMode.AUTO -> when {
+        else -> when {
             appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
                 Color(0xFFFF4D94)
             appearance.colorPalette == AppColorPalette.CUSTOM ->
@@ -145,20 +147,21 @@ private fun buildColorScheme(
             }
         }
     }
-    val baseSecondary = adjustVibrancy(rawSecondary, vibrancy)
+    val baseSecondary = if (appearance.customSecondaryHex != 0L) rawSecondary else adjustVibrancy(rawSecondary, vibrancy)
 
-    val rawTertiary = when (appearance.colorHarmony) {
-        ColorHarmonyMode.ANALOGOUS ->
+    val rawTertiary = when {
+        appearance.customTertiaryHex != 0L -> Color(appearance.customTertiaryHex)
+        appearance.colorHarmony == ColorHarmonyMode.ANALOGOUS ->
             hsvToColor(primaryHsv[0] - 34f, (primaryHsv[1] * 0.90f).coerceIn(0.25f, 1f), primaryHsv[2])
-        ColorHarmonyMode.COMPLEMENTARY ->
+        appearance.colorHarmony == ColorHarmonyMode.COMPLEMENTARY ->
             hsvToColor(primaryHsv[0] + 150f, (primaryHsv[1] * 0.88f).coerceIn(0.25f, 1f), primaryHsv[2])
-        ColorHarmonyMode.TRIADIC ->
+        appearance.colorHarmony == ColorHarmonyMode.TRIADIC ->
             hsvToColor(primaryHsv[0] + 240f, (primaryHsv[1] * 0.88f).coerceIn(0.25f, 1f), primaryHsv[2])
-        ColorHarmonyMode.MONOCHROME ->
+        appearance.colorHarmony == ColorHarmonyMode.MONOCHROME ->
             hsvToColor(primaryHsv[0], (primaryHsv[1] * 0.38f).coerceIn(0.10f, 0.65f), (primaryHsv[2] + if (isDark) -0.18f else 0.22f).coerceIn(0.28f, 0.92f))
-        ColorHarmonyMode.CUSTOM_DUAL ->
+        appearance.colorHarmony == ColorHarmonyMode.CUSTOM_DUAL ->
             hsvToColor((appearance.customSecondaryHue + 48f) % 360f, (sat * 0.85f).coerceIn(0.25f, 1f), if (isDark) 0.84f else 0.50f)
-        ColorHarmonyMode.AUTO -> when {
+        else -> when {
             appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
                 Color(0xFF9B5DE5)
             appearance.colorPalette == AppColorPalette.CUSTOM ->
@@ -169,7 +172,7 @@ private fun buildColorScheme(
             }
         }
     }
-    val baseTertiary = adjustVibrancy(rawTertiary, vibrancy)
+    val baseTertiary = if (appearance.customTertiaryHex != 0L) rawTertiary else adjustVibrancy(rawTertiary, vibrancy)
 
     // Tahap 2 & 7: Glassmorphism applies strictly to backdrop, bottom nav, and top header —
     // inner frame/card surfaces stay 100% opaque (alpha = 1f) and clearly contrasted from background
@@ -237,25 +240,36 @@ private fun buildColorScheme(
                 Color(0xFF0B1110), Color(0xFF151E1C), Color(0xFF1D2825), Color(0xFF263430), Color(0xFF3E504B)
             )
         }
-        val rawDockSource = lerp(rawCont, basePrimary, cardTintMix)
-        val bg = resolveBottomNavDockBaseColor(appearance, rawDockSource, isDarkDock = true)
+        val rawDockSource = if (appearance.customBackgroundHex != 0L) {
+            Color(appearance.customBackgroundHex)
+        } else {
+            lerp(rawCont, basePrimary, cardTintMix)
+        }
+        val bg = if (appearance.customBackgroundHex != 0L) {
+            Color(appearance.customBackgroundHex)
+        } else {
+            resolveBottomNavDockBaseColor(appearance, rawDockSource, isDarkDock = true)
+        }
         val isTranslucentInterior = appearance.glassMaterialStyle.isTrueTranslucentInterior
         val hasCustomBg = appearance.customBackgroundImagePath.isNotBlank()
-        val darkCardAlpha = when (appearance.glassMaterialStyle) {
-            GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.46f, 0.60f)
-            GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.56f, 0.72f)
+        val darkCardAlpha = when {
+            appearance.activeCustomThemeId.isNotBlank() && isGlass -> appearance.glassSurfaceAlpha.coerceIn(0.48f, 0.86f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.46f, 0.60f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.56f, 0.72f)
             else -> 1f
         }
-        val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
-            val darkGlassBase = if (hasCustomBg) lerp(Color(0xFF1E1915), basePrimary, 0.24f) else Color(0xFF2A211A)
-            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.16f else 0.08f)
-        } else {
-            lerp(basePrimary, Color.Black, 0.62f)
+        val primaryContRgb = when {
+            appearance.customSurfaceHex != 0L -> Color(appearance.customSurfaceHex)
+            appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> {
+                val darkGlassBase = if (hasCustomBg) lerp(Color(0xFF1E1915), basePrimary, 0.24f) else Color(0xFF2A211A)
+                lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.16f else 0.08f)
+            }
+            else -> lerp(basePrimary, Color.Black, 0.62f)
         }
         val surfLowest = lerp(primaryContRgb, Color.Black, 0.20f).copy(alpha = darkCardAlpha)
         val surfLow = primaryContRgb.copy(alpha = darkCardAlpha)
-        val surfCont = lerp(primaryContRgb, Color.White, 0.05f).copy(alpha = (darkCardAlpha + 0.06f).coerceAtMost(0.92f))
-        val surfHigh = lerp(primaryContRgb, Color.White, 0.10f).copy(alpha = (darkCardAlpha + 0.10f).coerceAtMost(0.94f))
+        val surfCont = lerp(primaryContRgb, Color.White, 0.05f).copy(alpha = if (darkCardAlpha < 1f) (darkCardAlpha + 0.06f).coerceAtMost(0.92f) else 1f)
+        val surfHigh = lerp(primaryContRgb, Color.White, 0.10f).copy(alpha = if (darkCardAlpha < 1f) (darkCardAlpha + 0.10f).coerceAtMost(0.94f) else 1f)
         val onSurf = if (isTranslucentInterior) {
             Color(0xFFFAF6F1)
         } else {
@@ -340,23 +354,34 @@ private fun buildColorScheme(
         }
         val rawCardHigh = if (isSepia) Color(0xFFEEE1CE) else Color(0xFFECF1EF)
 
-        val rawDockSource = lerp(rawCardCont, basePrimary, cardTintMix * 0.42f)
-        val bg = resolveBottomNavDockBaseColor(appearance, rawDockSource, isDarkDock = false)
+        val rawDockSource = if (appearance.customBackgroundHex != 0L) {
+            Color(appearance.customBackgroundHex)
+        } else {
+            lerp(rawCardCont, basePrimary, cardTintMix * 0.42f)
+        }
+        val bg = if (appearance.customBackgroundHex != 0L) {
+            Color(appearance.customBackgroundHex)
+        } else {
+            resolveBottomNavDockBaseColor(appearance, rawDockSource, isDarkDock = false)
+        }
         val isTranslucentInterior = appearance.glassMaterialStyle.isTrueTranslucentInterior
-        val lightCardAlpha = when (appearance.glassMaterialStyle) {
-            GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.50f, 0.64f)
-            GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.62f, 0.76f)
+        val lightCardAlpha = when {
+            appearance.activeCustomThemeId.isNotBlank() && isGlass -> appearance.glassSurfaceAlpha.coerceIn(0.54f, 0.88f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.50f, 0.64f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.62f, 0.76f)
             else -> 1f
         }
-        val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
-            if (hasCustomBg) lerp(Color(0xFFFCF8F2), basePrimary, 0.14f) else Color(0xFFFDF5EA)
-        } else {
-            lerp(basePrimary, Color.White, 0.82f)
+        val primaryContRgb = when {
+            appearance.customSurfaceHex != 0L -> Color(appearance.customSurfaceHex)
+            appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> {
+                if (hasCustomBg) lerp(Color(0xFFFCF8F2), basePrimary, 0.14f) else Color(0xFFFDF5EA)
+            }
+            else -> lerp(basePrimary, Color.White, 0.82f)
         }
         val surfLowest = lerp(primaryContRgb, Color.White, 0.42f).copy(alpha = lightCardAlpha)
         val surfLow = primaryContRgb.copy(alpha = lightCardAlpha)
-        val surfCont = lerp(primaryContRgb, basePrimary, 0.04f).copy(alpha = (lightCardAlpha + 0.06f).coerceAtMost(0.92f))
-        val surfHigh = lerp(primaryContRgb, basePrimary, 0.08f).copy(alpha = (lightCardAlpha + 0.10f).coerceAtMost(0.94f))
+        val surfCont = lerp(primaryContRgb, basePrimary, 0.04f).copy(alpha = if (lightCardAlpha < 1f) (lightCardAlpha + 0.06f).coerceAtMost(0.92f) else 1f)
+        val surfHigh = lerp(primaryContRgb, basePrimary, 0.08f).copy(alpha = if (lightCardAlpha < 1f) (lightCardAlpha + 0.10f).coerceAtMost(0.94f) else 1f)
 
         val baseInk = if (isSepia) Color(0xFF231A12) else Color(0xFF101A17)
         val baseInkVar = if (isSepia) Color(0xFF544333) else Color(0xFF33433E)

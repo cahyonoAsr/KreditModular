@@ -3027,9 +3027,17 @@ fun BukuKreditWorkspace(
                     onToggleDarkMode = { dark ->
                         coroutineScope.launch {
                             customizationStore.saveAppearance(
-                                appearance.copy(
-                                    themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
-                                )
+                                appearance
+                                    .clearCustomThemeOverrides()
+                                    .copy(
+                                        themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                                        glassMaterialStyle = com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
+                                        blurCardsEnabled = true,
+                                        blurNavBarEnabled = true,
+                                        blurBackdropEnabled = false,
+                                        blurRadiusDp = 18f,
+                                        glassSurfaceAlpha = 0.68f
+                                    )
                             )
                             playAppSound(SoundEvent.NAVIGATION)
                         }

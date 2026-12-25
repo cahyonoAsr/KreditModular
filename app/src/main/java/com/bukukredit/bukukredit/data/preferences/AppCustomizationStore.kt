@@ -33,7 +33,333 @@ enum class AppThemeMode(val labelId: String) {
     GLASS("Kaca / Glass"),
     GLASS_LIGHT("Kaca Cerah"),
     GLASS_DARK("Kaca Gelap"),
-    AURORA_GLASS("Kaca Aurora")
+    AURORA_GLASS("Kaca Aurora");
+
+    val isGlassMode: Boolean
+        get() = this == GLASS || this == GLASS_LIGHT || this == GLASS_DARK || this == AURORA_GLASS
+}
+
+enum class AppearanceThemeKind(val labelId: String) {
+    GLASS("Kaca"),
+    STANDARD("Standar");
+
+    companion object {
+        fun fromRaw(raw: String?): AppearanceThemeKind {
+            val clean = raw?.trim().orEmpty().uppercase()
+            return when {
+                clean == "KACA" || clean == "GLASS" || clean.contains("GLASS") || clean.contains("KACA") -> GLASS
+                clean == "STANDAR" || clean == "STANDARD" || clean == "STANDART" || clean == "SOLID" -> STANDARD
+                else -> STANDARD
+            }
+        }
+    }
+}
+
+data class CustomAppearanceThemeSpec(
+    val id: String,
+    val label: String,
+    val subtitle: String = "Tema kustom dari paket JSON",
+    val kind: AppearanceThemeKind = AppearanceThemeKind.GLASS,
+    val isDark: Boolean = false,
+    val primaryHex: Long = 0xFF0D9488,
+    val secondaryHex: Long = 0xFF38BDF8,
+    val tertiaryHex: Long = 0xFFA78BFA,
+    val backgroundHex: Long = 0xFFEFF8F7,
+    val surfaceHex: Long = 0xFFFFFFFF,
+    val glassMaterialStyle: GlassMaterialStyle = GlassMaterialStyle.ICE_CRYSTAL,
+    val backdropStyle: BackdropStylePreset = BackdropStylePreset.CRYSTAL_GLASS_CLEAR,
+    val blurRadiusDp: Float = 24f,
+    val glassSurfaceAlpha: Float = 0.62f,
+    val glassBorderAlpha: Float = 0.34f,
+    val cornerStyle: CornerStylePreset = CornerStylePreset.ROUNDED,
+    val floatingShape: FloatingSurfaceShapePreset = FloatingSurfaceShapePreset.STANDARD_ROUNDED,
+    val badge: String = "JSON"
+) {
+    fun sanitized(): CustomAppearanceThemeSpec {
+        val cleanId = id.trim().lowercase().replace(Regex("[^a-z0-9_\\-]"), "_").take(48).ifBlank { "tema_json" }
+        val cleanLabel = label.trim().take(48).ifBlank { "Tema Kustom" }
+        val cleanSub = subtitle.trim().take(120).ifBlank {
+            if (kind == AppearanceThemeKind.GLASS) "Tema kaca kristal dari JSON" else "Tema standar solid dari JSON"
+        }
+        val cleanBlur = if (kind == AppearanceThemeKind.GLASS) blurRadiusDp.coerceIn(10f, 40f) else 0f
+        val cleanAlpha = if (kind == AppearanceThemeKind.GLASS) glassSurfaceAlpha.coerceIn(0.38f, 0.88f) else 1.0f
+        val cleanBorder = if (kind == AppearanceThemeKind.GLASS) glassBorderAlpha.coerceIn(0.14f, 0.50f) else 0.14f
+        val resolvedMat = if (kind == AppearanceThemeKind.GLASS) {
+            if (glassMaterialStyle == GlassMaterialStyle.STANDARD) GlassMaterialStyle.ICE_CRYSTAL else glassMaterialStyle
+        } else {
+            GlassMaterialStyle.STANDARD
+        }
+        return copy(
+            id = cleanId,
+            label = cleanLabel,
+            subtitle = cleanSub,
+            glassMaterialStyle = resolvedMat,
+            blurRadiusDp = cleanBlur,
+            glassSurfaceAlpha = cleanAlpha,
+            glassBorderAlpha = cleanBorder,
+            badge = badge.trim().take(16).ifBlank { "JSON" }
+        )
+    }
+
+    companion object {
+        fun parseHexColor(raw: String?, fallback: Long): Long {
+            val clean = raw?.trim().orEmpty()
+                .removePrefix("#")
+                .removePrefix("0x")
+                .removePrefix("0X")
+            if (clean.isEmpty()) return fallback
+            val parsed = clean.toLongOrNull(16) ?: return fallback
+            return when (clean.length) {
+                6 -> 0xFF000000L or parsed
+                8 -> parsed
+                else -> fallback
+            }
+        }
+
+        fun formatHexColor(argb: Long): String {
+            val rgb = argb and 0xFFFFFFL
+            return String.format("#%06X", rgb)
+        }
+    }
+}
+
+data class ResolvedAppearanceThemeOption(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val kind: AppearanceThemeKind,
+    val isDark: Boolean,
+    val primaryHex: Long,
+    val secondaryHex: Long,
+    val tertiaryHex: Long,
+    val backgroundHex: Long,
+    val surfaceHex: Long,
+    val builtInMode: AppThemeMode? = null,
+    val customSpec: CustomAppearanceThemeSpec? = null,
+    val badge: String = "",
+    val isFromJson: Boolean = false
+) {
+    val isCustomJson: Boolean
+        get() = isFromJson || customSpec != null
+
+    fun matchesSelection(prefs: AppAppearancePreferences): Boolean {
+        val activeId = prefs.activeCustomThemeId.trim()
+        return if (activeId.isNotEmpty()) {
+            id.equals(activeId, ignoreCase = true)
+        } else {
+            builtInMode != null && customSpec == null && prefs.themeMode == builtInMode
+        }
+    }
+
+    companion object {
+        fun fromBuiltIn(mode: AppThemeMode): ResolvedAppearanceThemeOption {
+            return when (mode) {
+                AppThemeMode.GLASS_LIGHT -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Kaca kristal cerah dengan latar studio lembut",
+                    kind = AppearanceThemeKind.GLASS,
+                    isDark = false,
+                    primaryHex = 0xFF0D5C46,
+                    secondaryHex = 0xFFB86300,
+                    tertiaryHex = 0xFF1F5D73,
+                    backgroundHex = 0xFFE7EFF4,
+                    surfaceHex = 0xFFFBF3E7,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.GLASS_DARK -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Kaca kristal malam dengan kontras teks tajam",
+                    kind = AppearanceThemeKind.GLASS,
+                    isDark = true,
+                    primaryHex = 0xFF34D399,
+                    secondaryHex = 0xFFFBBF24,
+                    tertiaryHex = 0xFF38BDF8,
+                    backgroundHex = 0xFF0A1017,
+                    surfaceHex = 0xFF1E2D3D,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.AURORA_GLASS -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Kaca gelap aurora dengan kilau cyan & zamrud",
+                    kind = AppearanceThemeKind.GLASS,
+                    isDark = true,
+                    primaryHex = 0xFF2DD4BF,
+                    secondaryHex = 0xFF818CF8,
+                    tertiaryHex = 0xFFF472B6,
+                    backgroundHex = 0xFF06111B,
+                    surfaceHex = 0xFF1A334C,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.GLASS -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Kaca adaptif mengikuti mode terang/gelap sistem",
+                    kind = AppearanceThemeKind.GLASS,
+                    isDark = false,
+                    primaryHex = 0xFF0D5C46,
+                    secondaryHex = 0xFF38BDF8,
+                    tertiaryHex = 0xFFB86300,
+                    backgroundHex = 0xFFE7EFF4,
+                    surfaceHex = 0xFFFDF5EA,
+                    builtInMode = mode,
+                    badge = "Sistem"
+                )
+                AppThemeMode.SYSTEM -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Mengikuti tema terang atau gelap perangkat secara otomatis",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = false,
+                    primaryHex = 0xFF0D5C46,
+                    secondaryHex = 0xFFB86300,
+                    tertiaryHex = 0xFF1F5D73,
+                    backgroundHex = 0xFFEDF2F0,
+                    surfaceHex = 0xFFFDFEFE,
+                    builtInMode = mode,
+                    badge = "Sistem"
+                )
+                AppThemeMode.LIGHT -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Tampilan standar cerah bersih & nyaman dibaca",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = false,
+                    primaryHex = 0xFF0D5C46,
+                    secondaryHex = 0xFFB86300,
+                    tertiaryHex = 0xFF1F5D73,
+                    backgroundHex = 0xFFEDF2F0,
+                    surfaceHex = 0xFFFFFFFF,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.SEPIA -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Nuansa kertas buku kas hangat ramah mata",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = false,
+                    primaryHex = 0xFF8C5319,
+                    secondaryHex = 0xFF0D5C46,
+                    tertiaryHex = 0xFF5D4037,
+                    backgroundHex = 0xFFEEE3D0,
+                    surfaceHex = 0xFFFFFBF3,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.DARK -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Mode gelap solid elegan untuk kerja malam",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = true,
+                    primaryHex = 0xFF34D399,
+                    secondaryHex = 0xFFFBBF24,
+                    tertiaryHex = 0xFF60A5FA,
+                    backgroundHex = 0xFF0B1110,
+                    surfaceHex = 0xFF1D2825,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.MIDNIGHT -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Latar biru tua malam yang tenang & fokus",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = true,
+                    primaryHex = 0xFF60A5FA,
+                    secondaryHex = 0xFF38BDF8,
+                    tertiaryHex = 0xFFA78BFA,
+                    backgroundHex = 0xFF091122,
+                    surfaceHex = 0xFF1B2B4C,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.FOREST -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Hijau hutan malam pekat dengan aksen segar",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = true,
+                    primaryHex = 0xFF4ADE80,
+                    secondaryHex = 0xFF2DD4BF,
+                    tertiaryHex = 0xFFFACC15,
+                    backgroundHex = 0xFF07140F,
+                    surfaceHex = 0xFF19352A,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+                AppThemeMode.AMOLED -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Hitam pekat #000000 hemat baterai layar OLED",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = true,
+                    primaryHex = 0xFF34D399,
+                    secondaryHex = 0xFF38BDF8,
+                    tertiaryHex = 0xFFF472B6,
+                    backgroundHex = 0xFF000000,
+                    surfaceHex = 0xFF101513,
+                    builtInMode = mode,
+                    badge = "AMOLED"
+                )
+                AppThemeMode.NEON_CYBER -> ResolvedAppearanceThemeOption(
+                    id = mode.name,
+                    label = mode.labelId,
+                    subtitle = "Gelap futuristik dengan aksen cyan & magenta menyala",
+                    kind = AppearanceThemeKind.STANDARD,
+                    isDark = true,
+                    primaryHex = 0xFF00F5D4,
+                    secondaryHex = 0xFFFF4D94,
+                    tertiaryHex = 0xFF9B5DE5,
+                    backgroundHex = 0xFF090514,
+                    surfaceHex = 0xFF211740,
+                    builtInMode = mode,
+                    badge = "Bawaan"
+                )
+            }
+        }
+
+        fun fromCustom(spec: CustomAppearanceThemeSpec): ResolvedAppearanceThemeOption {
+            val clean = spec.sanitized()
+            return ResolvedAppearanceThemeOption(
+                id = clean.id,
+                label = clean.label,
+                subtitle = clean.subtitle,
+                kind = clean.kind,
+                isDark = clean.isDark,
+                primaryHex = clean.primaryHex,
+                secondaryHex = clean.secondaryHex,
+                tertiaryHex = clean.tertiaryHex,
+                backgroundHex = clean.backgroundHex,
+                surfaceHex = clean.surfaceHex,
+                builtInMode = null,
+                customSpec = clean,
+                badge = clean.badge,
+                isFromJson = true
+            )
+        }
+
+        fun builtInDefaults(): List<ResolvedAppearanceThemeOption> = listOf(
+            AppThemeMode.GLASS_LIGHT,
+            AppThemeMode.GLASS_DARK,
+            AppThemeMode.AURORA_GLASS,
+            AppThemeMode.GLASS,
+            AppThemeMode.SYSTEM,
+            AppThemeMode.LIGHT,
+            AppThemeMode.SEPIA,
+            AppThemeMode.DARK,
+            AppThemeMode.MIDNIGHT,
+            AppThemeMode.FOREST,
+            AppThemeMode.AMOLED,
+            AppThemeMode.NEON_CYBER
+        ).map { fromBuiltIn(it) }
+    }
 }
 
 enum class AppColorPalette(val labelId: String, val primaryHex: Long, val secondaryHex: Long, val tertiaryHex: Long) {
@@ -566,8 +892,110 @@ data class AppAppearancePreferences(
     val showDashboardChart: Boolean = true,
     val showQuickActions: Boolean = true,
     val hideBottomNavBar: Boolean = false,
-    val customBackgroundImagePath: String = ""
+    val customBackgroundImagePath: String = "",
+    val activeCustomThemeId: String = "",
+    val activeCustomThemeName: String = "",
+    val customPrimaryHex: Long = 0L,
+    val customSecondaryHex: Long = 0L,
+    val customTertiaryHex: Long = 0L,
+    val customBackgroundHex: Long = 0L,
+    val customSurfaceHex: Long = 0L
 ) {
+    fun clearCustomThemeOverrides(): AppAppearancePreferences = copy(
+        activeCustomThemeId = "",
+        activeCustomThemeName = "",
+        customPrimaryHex = 0L,
+        customSecondaryHex = 0L,
+        customTertiaryHex = 0L,
+        customBackgroundHex = 0L,
+        customSurfaceHex = 0L
+    )
+
+    fun applyAppearanceThemeOption(option: ResolvedAppearanceThemeOption): AppAppearancePreferences {
+        val custom = option.customSpec?.sanitized()
+        if (custom != null) {
+            return if (custom.kind == AppearanceThemeKind.GLASS) {
+                copy(
+                    themeMode = if (custom.isDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                    activeCustomThemeId = custom.id,
+                    activeCustomThemeName = custom.label,
+                    customPrimaryHex = custom.primaryHex,
+                    customSecondaryHex = custom.secondaryHex,
+                    customTertiaryHex = custom.tertiaryHex,
+                    customBackgroundHex = custom.backgroundHex,
+                    customSurfaceHex = custom.surfaceHex,
+                    colorPalette = AppColorPalette.CUSTOM,
+                    colorHarmony = ColorHarmonyMode.AUTO,
+                    cardStyle = CardStylePreset.FROSTED_GLASS,
+                    glassMaterialStyle = custom.glassMaterialStyle,
+                    backdropStyle = custom.backdropStyle,
+                    blurRadiusDp = custom.blurRadiusDp,
+                    glassSurfaceAlpha = custom.glassSurfaceAlpha,
+                    glassBorderAlpha = custom.glassBorderAlpha,
+                    cornerStyle = custom.cornerStyle,
+                    floatingSurfaceShape = custom.floatingShape,
+                    blurCardsEnabled = true,
+                    blurNavBarEnabled = true,
+                    blurBackdropEnabled = true
+                )
+            } else {
+                copy(
+                    themeMode = if (custom.isDark) AppThemeMode.DARK else AppThemeMode.LIGHT,
+                    activeCustomThemeId = custom.id,
+                    activeCustomThemeName = custom.label,
+                    customPrimaryHex = custom.primaryHex,
+                    customSecondaryHex = custom.secondaryHex,
+                    customTertiaryHex = custom.tertiaryHex,
+                    customBackgroundHex = custom.backgroundHex,
+                    customSurfaceHex = custom.surfaceHex,
+                    colorPalette = AppColorPalette.CUSTOM,
+                    colorHarmony = ColorHarmonyMode.AUTO,
+                    cardStyle = CardStylePreset.OUTLINED,
+                    glassMaterialStyle = GlassMaterialStyle.STANDARD,
+                    backdropStyle = BackdropStylePreset.SYSTEM_CLEAN,
+                    blurRadiusDp = 0f,
+                    glassSurfaceAlpha = 1.0f,
+                    glassBorderAlpha = 0.14f,
+                    cornerStyle = custom.cornerStyle,
+                    floatingSurfaceShape = custom.floatingShape,
+                    blurCardsEnabled = false,
+                    blurNavBarEnabled = false,
+                    blurBackdropEnabled = false
+                )
+            }
+        }
+        val builtIn = option.builtInMode ?: AppThemeMode.SYSTEM
+        val cleared = clearCustomThemeOverrides()
+        return if (builtIn.isGlassMode) {
+            cleared.copy(
+                themeMode = builtIn,
+                colorPalette = AppColorPalette.EMERALD,
+                cardStyle = if (builtIn == AppThemeMode.AURORA_GLASS) CardStylePreset.GRADIENT_GLASS else CardStylePreset.OUTLINED,
+                glassMaterialStyle = if (builtIn == AppThemeMode.AURORA_GLASS) {
+                    GlassMaterialStyle.GLOSSY_SHEEN
+                } else {
+                    GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS
+                },
+                blurRadiusDp = if (builtIn == AppThemeMode.AURORA_GLASS) 28f else 18f,
+                glassSurfaceAlpha = if (builtIn == AppThemeMode.AURORA_GLASS) 0.58f else 0.68f,
+                blurCardsEnabled = true,
+                blurNavBarEnabled = true,
+                blurBackdropEnabled = builtIn == AppThemeMode.AURORA_GLASS
+            )
+        } else {
+            cleared.copy(
+                themeMode = builtIn,
+                colorPalette = AppColorPalette.EMERALD,
+                cardStyle = CardStylePreset.OUTLINED,
+                glassMaterialStyle = GlassMaterialStyle.STANDARD,
+                blurRadiusDp = 0f,
+                glassSurfaceAlpha = 1.0f,
+                blurCardsEnabled = false,
+                blurNavBarEnabled = false,
+                blurBackdropEnabled = false
+            )
+        }
+    }
     /**
      * Tahap 3: Bottom nav dock automatically floats ONLY when it is both symmetrical AND curved.
      * When non-symmetrical or non-curved, it automatically anchors as a non-floating docked bar.
@@ -1133,9 +1561,16 @@ class AppCustomizationStore(context: Context) {
         const val SCOVER_KEEP_AWAKE = "scover_keep_awake"
         const val SCOVER_HIDE_BARS = "scover_hide_bars"
 
-        // Crystal Glass UI & Custom Gallery Wallpaper
+        // Crystal Glass UI & Custom Gallery Wallpaper & Declarative JSON Themes
         const val HIDE_BOTTOM_NAV_BAR = "hide_bottom_nav_bar"
         const val CUSTOM_BG_IMAGE_PATH = "custom_bg_image_path"
+        const val ACTIVE_CUSTOM_THEME_ID = "active_custom_appearance_theme_id"
+        const val ACTIVE_CUSTOM_THEME_NAME = "active_custom_appearance_theme_name"
+        const val CUSTOM_PRIMARY_HEX = "custom_appearance_primary_hex"
+        const val CUSTOM_SECONDARY_HEX = "custom_appearance_secondary_hex"
+        const val CUSTOM_TERTIARY_HEX = "custom_appearance_tertiary_hex"
+        const val CUSTOM_BACKGROUND_HEX = "custom_appearance_background_hex"
+        const val CUSTOM_SURFACE_HEX = "custom_appearance_surface_hex"
 
         // Permanently Uninstalled Module Archive, Local JSON Overrides & Dynamic JSON Feature Bundle Checklists
         const val ARCHIVED_MODULES_JSON = "archived_modules_json_v1"
@@ -1641,7 +2076,14 @@ class AppCustomizationStore(context: Context) {
                 showDashboardChart = kv.getBoolean(Keys.SHOW_DASHBOARD_CHART, true),
                 showQuickActions = kv.getBoolean(Keys.SHOW_QUICK_ACTIONS, true),
                 hideBottomNavBar = kv.getBoolean(Keys.HIDE_BOTTOM_NAV_BAR, false),
-                customBackgroundImagePath = kv.getString(Keys.CUSTOM_BG_IMAGE_PATH, "")
+                customBackgroundImagePath = kv.getString(Keys.CUSTOM_BG_IMAGE_PATH, ""),
+                activeCustomThemeId = kv.getString(Keys.ACTIVE_CUSTOM_THEME_ID, ""),
+                activeCustomThemeName = kv.getString(Keys.ACTIVE_CUSTOM_THEME_NAME, ""),
+                customPrimaryHex = kv.getLong(Keys.CUSTOM_PRIMARY_HEX, 0L),
+                customSecondaryHex = kv.getLong(Keys.CUSTOM_SECONDARY_HEX, 0L),
+                customTertiaryHex = kv.getLong(Keys.CUSTOM_TERTIARY_HEX, 0L),
+                customBackgroundHex = kv.getLong(Keys.CUSTOM_BACKGROUND_HEX, 0L),
+                customSurfaceHex = kv.getLong(Keys.CUSTOM_SURFACE_HEX, 0L)
             )
         }
 
@@ -1673,7 +2115,9 @@ class AppCustomizationStore(context: Context) {
                 topBoundaryCurveDepthDp = prefs.topBoundaryCurveDepthDp.coerceIn(8f, 34f),
                 topBoundaryThicknessDp = prefs.topBoundaryThicknessDp.coerceIn(0.8f, 4.2f),
                 topBoundaryGlowStrength = prefs.topBoundaryGlowStrength.coerceIn(0f, 1f),
-                customBackgroundImagePath = prefs.customBackgroundImagePath.trim()
+                customBackgroundImagePath = prefs.customBackgroundImagePath.trim(),
+                activeCustomThemeId = prefs.activeCustomThemeId.trim().take(64),
+                activeCustomThemeName = prefs.activeCustomThemeName.trim().take(64)
             )
             kv.write {
                 putString(Keys.THEME_MODE, sanitized.themeMode.name)
@@ -1752,6 +2196,13 @@ class AppCustomizationStore(context: Context) {
                 putBoolean(Keys.SHOW_QUICK_ACTIONS, sanitized.showQuickActions)
                 putBoolean(Keys.HIDE_BOTTOM_NAV_BAR, sanitized.hideBottomNavBar)
                 putString(Keys.CUSTOM_BG_IMAGE_PATH, sanitized.customBackgroundImagePath)
+                putString(Keys.ACTIVE_CUSTOM_THEME_ID, sanitized.activeCustomThemeId)
+                putString(Keys.ACTIVE_CUSTOM_THEME_NAME, sanitized.activeCustomThemeName)
+                putLong(Keys.CUSTOM_PRIMARY_HEX, sanitized.customPrimaryHex)
+                putLong(Keys.CUSTOM_SECONDARY_HEX, sanitized.customSecondaryHex)
+                putLong(Keys.CUSTOM_TERTIARY_HEX, sanitized.customTertiaryHex)
+                putLong(Keys.CUSTOM_BACKGROUND_HEX, sanitized.customBackgroundHex)
+                putLong(Keys.CUSTOM_SURFACE_HEX, sanitized.customSurfaceHex)
             }
             return sanitized
         }

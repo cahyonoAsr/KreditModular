@@ -409,6 +409,18 @@ data class LedgerWorkspaceData(
         )
     }
 
+    fun activeAppearanceThemeOptions(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): List<com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption> {
+        return ModulePackageCodec.resolveActiveAppearanceThemeOptions(
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+    }
+
     fun featureMetadataOverride(
         feature: BuiltInFeatureModule,
         forRole: WorkspaceRole = currentRole,
@@ -5878,6 +5890,23 @@ class MainViewModel(
         }
     }
 
+    private suspend fun applyAppearanceThemeAutoSelectIfSpecified(parsed: ModulePackageCodec.ParsedModulePackage) {
+        val toggle = parsed.payload as? ModulePackageCodec.ModulePayload.FeatureToggle ?: return
+        if (toggle.feature != BuiltInFeatureModule.APPEARANCE_THEME || toggle.uninstalled || !toggle.defaultEnabled) return
+        val wantedId = toggle.defaultAppearanceThemeId.trim()
+        if (wantedId.isEmpty()) return
+        val currentAppearance = customizationStore.appearanceFlow.value
+        val matchedCustom = toggle.customAppearanceThemes.firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
+        val matchedBuiltIn = com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.builtInDefaults()
+            .firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
+        val resolvedOption = when {
+            matchedCustom != null -> com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.fromCustom(matchedCustom)
+            matchedBuiltIn != null -> matchedBuiltIn
+            else -> null
+        } ?: return
+        customizationStore.saveAppearance(currentAppearance.applyAppearanceThemeOption(resolvedOption))
+    }
+
     fun publishCatalogModuleFromJson(
         rawJson: String,
         active: Boolean = true,
@@ -5925,7 +5954,8 @@ class MainViewModel(
                 } else {
                     active
                 }
-                customThemesTotal += togglePayload?.customCoverThemes?.size ?: 0
+                customThemesTotal += (togglePayload?.customCoverThemes?.size ?: 0) +
+                    (togglePayload?.customAppearanceThemes?.size ?: 0)
 
                 // 1. Apply IMMEDIATELY to local MMKV override so UI reflects changes in <10ms (online & offline!)
                 applyInstantLocalModuleOverride(
@@ -5936,6 +5966,7 @@ class MainViewModel(
                     enabled = effectiveEnabled
                 )
                 applyCoverThemeAutoSelectIfSpecified(parsed)
+                applyAppearanceThemeAutoSelectIfSpecified(parsed)
 
                 // 2. Sync to Firestore Cloud Catalog + Workspace
                 val res = accessRepository.publishOrUpdateCatalogModule(
@@ -5961,7 +5992,7 @@ class MainViewModel(
 
             _isMutating.value = false
             emitSound(SoundEvent.RECORD_SAVED)
-            val extraHint = if (customThemesTotal > 0) " (+$customThemesTotal tema animasi JSON)" else ""
+            val extraHint = if (customThemesTotal > 0) " (+$customThemesTotal tema JSON)" else ""
             val msg = when {
                 parsedList.size > 1 && cloudSuccessCount == parsedList.size ->
                     "${parsedList.size} modul JSON berhasil diterapkan & diterbitkan ke cloud$extraHint."
@@ -6104,7 +6135,8 @@ class MainViewModel(
                 } else {
                     true
                 }
-                customThemesTotal += togglePayload?.customCoverThemes?.size ?: 0
+                customThemesTotal += (togglePayload?.customCoverThemes?.size ?: 0) +
+                    (togglePayload?.customAppearanceThemes?.size ?: 0)
 
                 // 1. Instant MMKV persistence so JSON updates take effect immediately offline & online!
                 applyInstantLocalModuleOverride(
@@ -6115,6 +6147,7 @@ class MainViewModel(
                     enabled = effectiveEnabled
                 )
                 applyCoverThemeAutoSelectIfSpecified(parsed)
+                applyAppearanceThemeAutoSelectIfSpecified(parsed)
 
                 // 2. Best-effort sync to workspace Firestore
                 accessRepository.installOrUploadWorkspaceModule(
@@ -6127,7 +6160,7 @@ class MainViewModel(
             }
             _isMutating.value = false
             emitSound(SoundEvent.RECORD_SAVED)
-            val extraHint = if (customThemesTotal > 0) " (+$customThemesTotal tema animasi JSON)" else ""
+            val extraHint = if (customThemesTotal > 0) " (+$customThemesTotal tema JSON)" else ""
             val msg = if (parsedList.size > 1) {
                 "${parsedList.size} modul JSON berhasil dipasang & langsung aktif$extraHint."
             } else {

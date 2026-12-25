@@ -517,12 +517,16 @@ fun AnimatedAmbientBackdrop(
     modifier: Modifier = Modifier
 ) {
     val crystalBackdrop = LocalCrystalBackdropState.current
+    val isBuiltInNovaStudioGlass = (
+        appearance.themeMode == AppThemeMode.GLASS ||
+            appearance.themeMode == AppThemeMode.GLASS_LIGHT ||
+            appearance.themeMode == AppThemeMode.GLASS_DARK
+        ) && appearance.activeCustomThemeId.isBlank()
     if (
         crystalBackdrop.sharpWallpaper != null &&
         (
             crystalBackdrop.isCustomPhoto ||
-                appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ||
-                !appearance.blurBackdropEnabled
+                (isBuiltInNovaStudioGlass && (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS || !appearance.blurBackdropEnabled))
             )
     ) {
         // Tahap 5 & 6: Background wallpaper stays 100% razor-sharp (ZERO blur & ZERO overdraw behind it).

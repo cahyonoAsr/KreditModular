@@ -113,8 +113,10 @@ import com.bukukredit.bukukredit.data.model.WorkspaceInvite
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
+import com.bukukredit.bukukredit.data.preferences.AppearanceThemeKind
 import com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences
 import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
+import com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption
 import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
@@ -1215,7 +1217,7 @@ fun SettingsScreen(
             }
         }
 
-        // Tampilan Kaca Kristal, Latar Galeri (Tajam Tanpa Blur), Mode Malam & Sembunyikan Navigasi Bawah
+        // Tampilan Kaca Kristal, Latar Galeri (Tajam Tanpa Blur), Mode Malam & Tema Kaca/Standar (Bawaan + JSON)
         if (isAppearanceThemeModuleEnabled) {
             val isDarkSelected = appearancePrefs.themeMode == AppThemeMode.DARK ||
                 appearancePrefs.themeMode == AppThemeMode.GLASS_DARK ||
@@ -1225,10 +1227,34 @@ fun SettingsScreen(
                 appearancePrefs.themeMode == AppThemeMode.NEON_CYBER ||
                 appearancePrefs.themeMode == AppThemeMode.AURORA_GLASS
             val hasCustomBg = appearancePrefs.customBackgroundImagePath.isNotBlank()
+            val availableAppearanceThemes = remember(
+                data.installedModules,
+                data.catalogModules,
+                data.currentRole,
+                data.actorGoogleEmail
+            ) {
+                data.activeAppearanceThemeOptions()
+            }
+            val appearanceMetaOverride = remember(data.installedModules, data.catalogModules) {
+                data.featureMetadataOverride(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.APPEARANCE_THEME)
+            }
+            val activeAppearanceOption = availableAppearanceThemes.firstOrNull {
+                it.matchesSelection(appearancePrefs)
+            }
+            val glassThemeCount = availableAppearanceThemes.count { it.kind == AppearanceThemeKind.GLASS }
+            val standardThemeCount = availableAppearanceThemes.count { it.kind == AppearanceThemeKind.STANDARD }
+            val jsonAppearanceCount = availableAppearanceThemes.count { it.isCustomJson }
+            var selectedAppearanceFilter by remember { mutableStateOf("ALL") }
+
             CollapsibleSettingsDropdownCard(
-                title = "Tampilan Kaca Kristal & Latar Galeri",
+                title = appearanceMetaOverride?.name?.takeIf { it.isNotBlank() } ?: "Tampilan Kaca Kristal & Tema",
                 subtitle = buildString {
-                    append(if (hasCustomBg) "Foto galeri aktif (latar tajam)" else "Latar Nova Studio default")
+                    append(activeAppearanceOption?.label ?: appearancePrefs.themeMode.labelId)
+                    append(" • ")
+                    append(if (hasCustomBg) "Foto galeri aktif" else "$glassThemeCount Kaca, $standardThemeCount Standar")
+                    if (jsonAppearanceCount > 0) {
+                        append(" (+$jsonAppearanceCount JSON)")
+                    }
                     append(" • ")
                     append(
                         when {
@@ -1239,7 +1265,12 @@ fun SettingsScreen(
                     )
                 },
                 icon = Icons.Rounded.Palette,
-                badgeText = if (hasCustomBg) "Galeri" else "Kaca",
+                badgeText = when {
+                    activeAppearanceOption?.isCustomJson == true -> "JSON"
+                    hasCustomBg -> "Galeri"
+                    activeAppearanceOption?.kind == AppearanceThemeKind.STANDARD -> "Standar"
+                    else -> "Kaca"
+                },
                 headerTestTag = "settings_dropdown_crystal_appearance"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1265,9 +1296,17 @@ fun SettingsScreen(
                             checked = isDarkSelected,
                             onCheckedChange = { dark ->
                                 onSaveAppearance(
-                                    appearancePrefs.copy(
-                                        themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
-                                    )
+                                    appearancePrefs
+                                        .clearCustomThemeOverrides()
+                                        .copy(
+                                            themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                                            glassMaterialStyle = com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
+                                            blurCardsEnabled = true,
+                                            blurNavBarEnabled = true,
+                                            blurBackdropEnabled = false,
+                                            blurRadiusDp = 18f,
+                                            glassSurfaceAlpha = 0.68f
+                                        )
                                 )
                             },
                             modifier = Modifier.testTag("settings_dark_mode_switch")
@@ -1303,12 +1342,217 @@ fun SettingsScreen(
                         }
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = buildString {
+                                append("Pilih Tema Kaca & Standar (${availableAppearanceThemes.size} Tema")
+                                if (jsonAppearanceCount > 0) append(" • $jsonAppearanceCount JSON")
+                                append(")")
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val filters = buildList {
+                                add("ALL" to "Semua (${availableAppearanceThemes.size})")
+                                add("GLASS" to "Kaca ($glassThemeCount)")
+                                add("STANDARD" to "Standar ($standardThemeCount)")
+                            }
+                            filters.forEach { (key, label) ->
+                                FilterChip(
+                                    selected = selectedAppearanceFilter == key,
+                                    onClick = { selectedAppearanceFilter = key },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("settings_appearance_filter_${key.lowercase()}")
+                                )
+                            }
+                        }
+
+                        val filteredThemes = remember(availableAppearanceThemes, selectedAppearanceFilter) {
+                            val base = when (selectedAppearanceFilter) {
+                                "GLASS" -> availableAppearanceThemes.filter { it.kind == AppearanceThemeKind.GLASS }
+                                "STANDARD" -> availableAppearanceThemes.filter { it.kind == AppearanceThemeKind.STANDARD }
+                                else -> availableAppearanceThemes
+                            }
+                            // Show JSON-added themes first so imported updates are immediately visible!
+                            base.sortedByDescending { it.isCustomJson }
+                        }
+
+                        filteredThemes.forEach { option ->
+                            val isSelected = option.matchesSelection(appearancePrefs)
+                            val kindTag = if (option.kind == AppearanceThemeKind.GLASS) "Kaca" else "Standar"
+                            Surface(
+                                onClick = {
+                                    onSaveAppearance(appearancePrefs.applyAppearanceThemeOption(option))
+                                    onMessage("Tema \"${option.label}\" ($kindTag) diterapkan")
+                                },
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else if (option.isCustomJson) {
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_appearance_theme_${option.id.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    // Three-tone palette + glass/solid badge swatch
+                                    Surface(
+                                        color = Color(option.backgroundHex),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (option.isDark) Color.White.copy(alpha = 0.25f)
+                                            else Color.Black.copy(alpha = 0.14f)
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(11.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(option.primaryHex))
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(11.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color(option.secondaryHex))
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(24.dp)
+                                                        .height(6.dp)
+                                                        .clip(RoundedCornerShape(3.dp))
+                                                        .background(
+                                                            if (option.kind == AppearanceThemeKind.GLASS) {
+                                                                Color(option.surfaceHex).copy(alpha = 0.72f)
+                                                            } else {
+                                                                Color(option.tertiaryHex)
+                                                            }
+                                                        )
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = option.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                color = if (option.kind == AppearanceThemeKind.GLASS) {
+                                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                                },
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = kindTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (option.kind == AppearanceThemeKind.GLASS) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            if (option.isCustomJson) {
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(999.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "JSON",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.tertiary,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = option.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Tema aktif",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
                     Button(
                         onClick = onPickGalleryBackground,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("settings_pick_gallery_bg_button")
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1321,7 +1565,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("settings_reset_default_appearance_button")
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
