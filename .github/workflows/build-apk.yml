@@ -75,19 +75,23 @@ jobs:
 
       - name: Decode Firebase google-services.json
         env:
-          GOOGLE_SERVICES_JSON_INPUT: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           python3 - <<'PY'
           import base64, json, os, re, sys
 
-          raw = os.environ.get("GOOGLE_SERVICES_JSON_INPUT", "")
-          if not raw or not raw.strip():
-              print("::error::Secret GOOGLE_SERVICES_JSON_BASE64 atau GOOGLE_SERVICES_JSON belum diisi di GitHub Repository Settings -> Secrets and variables -> Actions.")
+          candidates = [
+              ("GOOGLE_SERVICES_JSON", os.environ.get("GOOGLE_SERVICES_JSON_RAW", "")),
+              ("GOOGLE_SERVICES_JSON_BASE64", os.environ.get("GOOGLE_SERVICES_JSON_B64", "")),
+          ]
+          non_empty = [(name, val) for name, val in candidates if val and val.strip()]
+          if not non_empty:
+              print("::error::Secret GOOGLE_SERVICES_JSON atau GOOGLE_SERVICES_JSON_BASE64 belum diisi di GitHub Repository Settings -> Secrets and variables -> Actions.")
               sys.exit(1)
 
           def strip_wrappers(text: str) -> str:
-              t = text.lstrip("\ufeff").strip()
-              # Strip accidental markdown code fences (e.g. ```json ... ```)
+              t = re.sub(r"[\ufeff\u200b\u200c\u200d\u2060]", "", text).strip()
               fence = re.match(r"^```(?:json|text|txt)?\s*\n(.*?)\n```$", t, flags=re.IGNORECASE | re.DOTALL)
               if fence:
                   t = fence.group(1).strip()
@@ -97,7 +101,6 @@ jobs:
               t = strip_wrappers(text)
               if t.startswith("{"):
                   return json.loads(t), t
-              # Recover JSON object if surrounded by minor stray text/fence fragments
               first, last = t.find("{"), t.rfind("}")
               if first != -1 and last > first:
                   candidate = t[first:last + 1]
@@ -107,38 +110,41 @@ jobs:
                       pass
               return None, None
 
-          data, normalized_json = None, None
-          detected_format = ""
+          def decode_secret(raw: str):
+              # 1. Try raw JSON directly
+              try:
+                  parsed, norm = try_parse_json(raw)
+                  if parsed is not None:
+                      return parsed, norm, "raw_json"
+              except Exception:
+                  pass
+              # 2. Try Base64 (strip whitespace & invisible chars; tolerate missing padding)
+              cleaned = re.sub(r"[^A-Za-z0-9+/=_-]", "", strip_wrappers(raw))
+              if cleaned:
+                  pad = (-len(cleaned)) % 4
+                  padded = cleaned + ("=" * pad) if pad else cleaned
+                  for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                      try:
+                          b = decoder(padded.encode("ascii"))
+                          t = b.decode("utf-8", errors="strict")
+                          parsed, norm = try_parse_json(t)
+                          if parsed is not None:
+                              return parsed, norm, "base64"
+                      except Exception:
+                          continue
+              return None, None, ""
 
-          # 1. Try raw JSON directly
-          try:
-              data, normalized_json = try_parse_json(raw)
-              if data is not None:
-                  detected_format = "raw_json"
-          except Exception:
-              data, normalized_json = None, None
-
-          # 2. Fallback: try Base64 (standard or URL-safe, tolerating whitespace & missing '=' padding)
-          if data is None:
-              cleaned = re.sub(r"\s+", "", strip_wrappers(raw))
-              pad = (-len(cleaned)) % 4
-              if pad:
-                  cleaned += "=" * pad
-              decoded_text = None
-              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
-                  try:
-                      b = decoder(cleaned.encode("ascii"))
-                      t = b.decode("utf-8", errors="strict")
-                      parsed, norm = try_parse_json(t)
-                      if parsed is not None:
-                          data, normalized_json = parsed, norm
-                          detected_format = "base64"
-                          break
-                  except Exception:
-                      continue
+          data, normalized_json, used_secret, detected_format = None, None, "", ""
+          diagnostics = []
+          for name, val in non_empty:
+              parsed, norm, fmt = decode_secret(val)
+              if parsed is not None:
+                  data, normalized_json, used_secret, detected_format = parsed, norm, name, fmt
+                  break
+              diagnostics.append(f"{name}(len={len(val)})")
 
           if data is None or normalized_json is None:
-              print(f"::error::Format secret GOOGLE_SERVICES_JSON/GOOGLE_SERVICES_JSON_BASE64 tidak valid (panjang={len(raw)} karakter). Pastikan isinya JSON utuh atau Base64 dari app/google-services.json tanpa potongan/spasi rusak.")
+              print(f"::error::Semua secret Firebase yang diisi tidak valid ({', '.join(diagnostics)}). Pastikan isi secret berupa JSON utuh atau Base64 dari app/google-services.json.")
               sys.exit(1)
 
           pkgs = [
@@ -146,14 +152,14 @@ jobs:
               for c in data.get("client", [])
           ]
           if "com.bukukredit.bukukredit" not in pkgs:
-              print(f"::error::package_name com.bukukredit.bukukredit tidak ditemukan di google-services.json (ditemukan: {pkgs})")
+              print(f"::error::package_name com.bukukredit.bukukredit tidak ditemukan di {used_secret} (ditemukan: {pkgs})")
               sys.exit(1)
 
           os.makedirs("app", exist_ok=True)
           with open("app/google-services.json", "w", encoding="utf-8") as f:
               f.write(normalized_json + "\n")
 
-          print(f"google-services.json valid (format={detected_format}, project_id={data.get('project_info', {}).get('project_id', 'unknown')}).")
+          print(f"google-services.json valid dari {used_secret} (format={detected_format}, project_id={data.get('project_info', {}).get('project_id', 'unknown')}).")
           PY
 
       - name: Restore debug.keystore
