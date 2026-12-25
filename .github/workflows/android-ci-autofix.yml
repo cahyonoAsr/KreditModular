@@ -61,13 +61,65 @@ jobs:
           GOOGLE_SERVICES_JSON_INPUT: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON_INPUT" ]; then
-            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" | sed -e 's/^[[:space:]]*//')"
-            if [[ "$TRIMMED" == \{* ]]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" > app/google-services.json
-            else
-              printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" | tr -d '\r\n[:space:]' | base64 --decode > app/google-services.json
-            fi
-            echo "google-services.json restored from GitHub Secret."
+            python3 - <<'PY'
+          import base64, json, os, re, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON_INPUT", "")
+          def strip_wrappers(text: str) -> str:
+              t = text.lstrip("\ufeff").strip()
+              fence = re.match(r"^```(?:json|text|txt)?\s*\n(.*?)\n```$", t, flags=re.IGNORECASE | re.DOTALL)
+              if fence:
+                  t = fence.group(1).strip()
+              return t
+
+          def try_parse_json(text: str):
+              t = strip_wrappers(text)
+              if t.startswith("{"):
+                  return json.loads(t), t
+              first, last = t.find("{"), t.rfind("}")
+              if first != -1 and last > first:
+                  candidate = t[first:last + 1]
+                  try:
+                      return json.loads(candidate), candidate
+                  except Exception:
+                      pass
+              return None, None
+
+          data, normalized_json = None, None
+          detected_format = ""
+          try:
+              data, normalized_json = try_parse_json(raw)
+              if data is not None:
+                  detected_format = "raw_json"
+          except Exception:
+              data, normalized_json = None, None
+
+          if data is None:
+              cleaned = re.sub(r"\s+", "", strip_wrappers(raw))
+              pad = (-len(cleaned)) % 4
+              if pad:
+                  cleaned += "=" * pad
+              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                  try:
+                      b = decoder(cleaned.encode("ascii"))
+                      t = b.decode("utf-8", errors="strict")
+                      parsed, norm = try_parse_json(t)
+                      if parsed is not None:
+                          data, normalized_json = parsed, norm
+                          detected_format = "base64"
+                          break
+                  except Exception:
+                      continue
+
+          if data is None or normalized_json is None:
+              print(f"::error::Format secret GOOGLE_SERVICES_JSON/GOOGLE_SERVICES_JSON_BASE64 tidak valid (panjang={len(raw)} karakter).")
+              sys.exit(1)
+
+          os.makedirs("app", exist_ok=True)
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              f.write(normalized_json + "\n")
+          print(f"google-services.json restored from GitHub Secret (format={detected_format}).")
+          PY
           else
             echo "::warning::GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON not set; generating ephemeral CI-only google-services.json for unit test & lint compilation."
             cat <<'EOF' > app/google-services.json

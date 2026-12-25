@@ -77,20 +77,70 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON_INPUT: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -z "$GOOGLE_SERVICES_JSON_INPUT" ]; then
-            echo "::error::Secret GOOGLE_SERVICES_JSON_BASE64 atau GOOGLE_SERVICES_JSON belum diisi di GitHub Repository Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-          TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" | sed -e 's/^[[:space:]]*//')"
-          if [[ "$TRIMMED" == \{* ]]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" > app/google-services.json
-          else
-            printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" | tr -d '\r\n[:space:]' | base64 --decode > app/google-services.json
-          fi
           python3 - <<'PY'
-          import json, sys
-          with open("app/google-services.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
+          import base64, json, os, re, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON_INPUT", "")
+          if not raw or not raw.strip():
+              print("::error::Secret GOOGLE_SERVICES_JSON_BASE64 atau GOOGLE_SERVICES_JSON belum diisi di GitHub Repository Settings -> Secrets and variables -> Actions.")
+              sys.exit(1)
+
+          def strip_wrappers(text: str) -> str:
+              t = text.lstrip("\ufeff").strip()
+              # Strip accidental markdown code fences (e.g. ```json ... ```)
+              fence = re.match(r"^```(?:json|text|txt)?\s*\n(.*?)\n```$", t, flags=re.IGNORECASE | re.DOTALL)
+              if fence:
+                  t = fence.group(1).strip()
+              return t
+
+          def try_parse_json(text: str):
+              t = strip_wrappers(text)
+              if t.startswith("{"):
+                  return json.loads(t), t
+              # Recover JSON object if surrounded by minor stray text/fence fragments
+              first, last = t.find("{"), t.rfind("}")
+              if first != -1 and last > first:
+                  candidate = t[first:last + 1]
+                  try:
+                      return json.loads(candidate), candidate
+                  except Exception:
+                      pass
+              return None, None
+
+          data, normalized_json = None, None
+          detected_format = ""
+
+          # 1. Try raw JSON directly
+          try:
+              data, normalized_json = try_parse_json(raw)
+              if data is not None:
+                  detected_format = "raw_json"
+          except Exception:
+              data, normalized_json = None, None
+
+          # 2. Fallback: try Base64 (standard or URL-safe, tolerating whitespace & missing '=' padding)
+          if data is None:
+              cleaned = re.sub(r"\s+", "", strip_wrappers(raw))
+              pad = (-len(cleaned)) % 4
+              if pad:
+                  cleaned += "=" * pad
+              decoded_text = None
+              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                  try:
+                      b = decoder(cleaned.encode("ascii"))
+                      t = b.decode("utf-8", errors="strict")
+                      parsed, norm = try_parse_json(t)
+                      if parsed is not None:
+                          data, normalized_json = parsed, norm
+                          detected_format = "base64"
+                          break
+                  except Exception:
+                      continue
+
+          if data is None or normalized_json is None:
+              print(f"::error::Format secret GOOGLE_SERVICES_JSON/GOOGLE_SERVICES_JSON_BASE64 tidak valid (panjang={len(raw)} karakter). Pastikan isinya JSON utuh atau Base64 dari app/google-services.json tanpa potongan/spasi rusak.")
+              sys.exit(1)
+
           pkgs = [
               c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
               for c in data.get("client", [])
@@ -98,7 +148,12 @@ jobs:
           if "com.bukukredit.bukukredit" not in pkgs:
               print(f"::error::package_name com.bukukredit.bukukredit tidak ditemukan di google-services.json (ditemukan: {pkgs})")
               sys.exit(1)
-          print("google-services.json valid.")
+
+          os.makedirs("app", exist_ok=True)
+          with open("app/google-services.json", "w", encoding="utf-8") as f:
+              f.write(normalized_json + "\n")
+
+          print(f"google-services.json valid (format={detected_format}, project_id={data.get('project_info', {}).get('project_id', 'unknown')}).")
           PY
 
       - name: Restore debug.keystore
