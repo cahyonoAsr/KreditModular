@@ -228,20 +228,28 @@ class EnhancementsUnitTest {
     }
 
     @Test
-    fun screenCoverThemes_hasFiveUniqueAnimatedThemesPlusOnePureBlackClock() {
+    fun screenCoverThemes_hasSevenUniqueAnimatedThemesPlusOnePureBlackClock() {
         val themes = com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.entries
-        assertEquals("Must provide 5 unique animated themes + 1 pure black digital clock", 6, themes.size)
+        assertEquals("Must provide 7 unique animated themes + 1 pure black digital clock", 8, themes.size)
         val animatedThemes = themes.filterNot { it.isPureBlackClock }
         val pureBlackClockThemes = themes.filter { it.isPureBlackClock }
-        assertEquals(5, animatedThemes.size)
+        assertEquals(7, animatedThemes.size)
         assertEquals(1, pureBlackClockThemes.size)
         assertEquals(
             com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.DIGITAL_CLOCK_BLACK,
             pureBlackClockThemes.first()
         )
-        assertEquals("All 6 theme labels must be unique", 6, themes.map { it.labelId }.toSet().size)
-        assertEquals("All 6 theme subtitles must be unique", 6, themes.map { it.subtitleId }.toSet().size)
-        assertEquals("All 5 animated themes must have distinct accent colors", 5, animatedThemes.map { it.accentHex }.toSet().size)
+        assertTrue(
+            "WINDOWS_BUBBLES (Balon Windows) must be included",
+            animatedThemes.contains(com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.WINDOWS_BUBBLES)
+        )
+        assertTrue(
+            "SKATEBOARD_RIDER (Pemain Skateboard) must be included",
+            animatedThemes.contains(com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.SKATEBOARD_RIDER)
+        )
+        assertEquals("All 8 theme labels must be unique", 8, themes.map { it.labelId }.toSet().size)
+        assertEquals("All 8 theme subtitles must be unique", 8, themes.map { it.subtitleId }.toSet().size)
+        assertEquals("All 7 animated themes must have distinct accent colors", 7, animatedThemes.map { it.accentHex }.toSet().size)
 
         val raw = com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences(
             idleTimeoutSeconds = 99999,

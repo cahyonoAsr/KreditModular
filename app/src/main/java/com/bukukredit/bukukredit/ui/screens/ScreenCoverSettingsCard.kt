@@ -42,16 +42,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverSpeed
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverUnlockMode
-import com.bukukredit.bukukredit.ui.components.ScreenCoverThemeMiniPreview
+import com.bukukredit.bukukredit.ui.components.ScreenCoverResolvedThemeMiniPreview
 import kotlin.math.roundToInt
 
 /**
  * Interactive settings panel for Full-Screen Animated Cover (Animasi Penutup Layar Penuh):
- * - 5 completely distinct animation themes + 1 pure black AMOLED Digital Clock theme
+ * - Supports all built-in animation themes + unlimited custom JSON themes added via Module Store
+ *   without rebuilding the APK.
  * - Idle timeout duration, unlock gesture, animation speed, night dimming, clock/HUD options,
  *   full-screen bar hiding, desk-clock keep-awake, PIN unlock guard, and instant launch button.
  */
@@ -61,9 +63,10 @@ fun ScreenCoverSettingsContent(
     prefs: ScreenCoverPreferences,
     isTransactionPinConfigured: Boolean,
     showPinUnlockOption: Boolean = true,
+    availableOptions: List<ResolvedCoverThemeOption> = ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) },
     onUpdatePrefs: (ScreenCoverPreferences) -> Unit,
     onLaunchNow: () -> Unit,
-    onLaunchThemePreview: (ScreenCoverTheme) -> Unit
+    onLaunchOptionPreview: (ResolvedCoverThemeOption) -> Unit
 ) {
     val swipeShield = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -144,18 +147,47 @@ fun ScreenCoverSettingsContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-        // 2. Theme Selector (5 distinct animations + 1 pure black AMOLED digital clock)
+        // 2. Theme Selector (dynamically resolved from module JSON + built-in themes)
+        val effectiveOptions = availableOptions.ifEmpty {
+            ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) }
+        }
+        val selectedOption = effectiveOptions.firstOrNull { it.matchesSelection(prefs) }
+        val activeIsPureBlackClock = selectedOption?.isPureBlackClock ?: prefs.theme.isPureBlackClock
+        val animatedCount = effectiveOptions.count { !it.isPureBlackClock }
+        val hasPureBlackClock = effectiveOptions.any { it.isPureBlackClock }
+        val jsonCustomCount = effectiveOptions.count { it.isCustomJson }
+        val jsonSuffix = if (jsonCustomCount > 0) " • $jsonCustomCount JSON" else ""
         Text(
-            text = "Pilih Tema (5 Animasi Unik + 1 Jam Digital Hitam)",
+            text = if (hasPureBlackClock && animatedCount > 0) {
+                "Pilih Tema ($animatedCount Animasi + 1 Jam Hitam$jsonSuffix)"
+            } else {
+                "Pilih Tema (${effectiveOptions.size} Tema$jsonSuffix)"
+            },
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ScreenCoverTheme.entries.forEachIndexed { index, theme ->
-                val selected = prefs.theme == theme
+            effectiveOptions.forEachIndexed { index, option ->
+                val selected = option.matchesSelection(prefs)
+                val badgeLabel = when {
+                    option.badge.isNotBlank() -> option.badge
+                    option.isPureBlackClock -> "AMOLED"
+                    else -> "Tema ${index + 1}"
+                }
                 Surface(
-                    onClick = { onUpdatePrefs(prefs.copy(theme = theme)) },
+                    onClick = {
+                        if (option.customSpec != null) {
+                            onUpdatePrefs(prefs.copy(customThemeId = option.customSpec.id))
+                        } else {
+                            onUpdatePrefs(
+                                prefs.copy(
+                                    theme = option.builtInTheme ?: ScreenCoverTheme.AURORA_SILK,
+                                    customThemeId = ""
+                                )
+                            )
+                        }
+                    },
                     color = if (selected) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                     } else {
@@ -165,6 +197,8 @@ fun ScreenCoverSettingsContent(
                         width = if (selected) 1.5.dp else 1.dp,
                         color = if (selected) {
                             MaterialTheme.colorScheme.primary
+                        } else if (option.isCustomJson) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
                         } else {
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                         }
@@ -172,7 +206,7 @@ fun ScreenCoverSettingsContent(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("screen_cover_theme_${theme.name}")
+                        .testTag("screen_cover_theme_${option.id}")
                 ) {
                     Row(
                         modifier = Modifier
@@ -181,8 +215,8 @@ fun ScreenCoverSettingsContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ScreenCoverThemeMiniPreview(
-                            theme = theme,
+                        ScreenCoverResolvedThemeMiniPreview(
+                            option = option,
                             modifier = Modifier.size(width = 62.dp, height = 44.dp)
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -191,13 +225,17 @@ fun ScreenCoverSettingsContent(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = if (theme.isPureBlackClock) "AMOLED" else "Tema ${index + 1}",
+                                    text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (option.isCustomJson) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
                                 )
                                 Text(
-                                    text = theme.labelId,
+                                    text = option.label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
@@ -206,7 +244,7 @@ fun ScreenCoverSettingsContent(
                                 )
                             }
                             Text(
-                                text = theme.subtitleId,
+                                text = option.subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
@@ -215,7 +253,7 @@ fun ScreenCoverSettingsContent(
                         }
                         if (selected) {
                             Surface(
-                                onClick = { onLaunchThemePreview(theme) },
+                                onClick = { onLaunchOptionPreview(option) },
                                 color = MaterialTheme.colorScheme.primary,
                                 shape = RoundedCornerShape(999.dp)
                             ) {
@@ -292,8 +330,8 @@ fun ScreenCoverSettingsContent(
             }
         }
 
-        // 5. Kecepatan Animasi (for the 5 animated themes)
-        if (!prefs.theme.isPureBlackClock) {
+        // 5. Kecepatan Animasi (for animated themes)
+        if (!activeIsPureBlackClock) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.Speed, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 Text(
@@ -364,7 +402,7 @@ fun ScreenCoverSettingsContent(
             fontWeight = FontWeight.Bold
         )
 
-        if (!prefs.theme.isPureBlackClock) {
+        if (!activeIsPureBlackClock) {
             ScreenCoverToggleRow(
                 title = "Tampilkan Jam di Tema Animasi",
                 subtitle = "Menampilkan jam digital transparan di tengah layar animasi",

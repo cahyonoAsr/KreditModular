@@ -274,7 +274,7 @@ enum class BuiltInFeatureModule(
     FULLSCREEN_COVER(
         docId = "builtin_fullscreen_cover",
         title = "Animasi Penutup Layar Penuh",
-        description = "Penutup layar otomatis/manual dengan 6 tema animasi & jam.",
+        description = "Penutup layar otomatis/manual dengan 8 tema animasi (termasuk Balon Windows & Pemain Skateboard) & jam.",
         defaultEnabled = true,
         group = BuiltInFeatureGroup.TAMPILAN
     ),

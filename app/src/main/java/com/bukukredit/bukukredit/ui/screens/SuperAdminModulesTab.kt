@@ -162,11 +162,18 @@ fun SuperAdminModulesTab(
     ) { uri ->
         if (uri != null) {
             readModuleJsonUri(context, uri).onSuccess { rawJson ->
-                val check = ModulePackageCodec.parsePackageJson(rawJson)
+                val check = ModulePackageCodec.parsePackageOrBundleJson(rawJson)
                 if (check.isSuccess) {
-                    val parsed = check.getOrThrow()
-                    editorJsonText = parsed.normalizedJson
-                    editorInitialTarget = parsed.target
+                    val parsedList = check.getOrThrow()
+                    if (parsedList.size == 1) {
+                        val parsed = parsedList.first()
+                        editorJsonText = parsed.normalizedJson
+                        editorInitialTarget = parsed.target
+                        sampleCategory = parsed.category
+                    } else {
+                        editorJsonText = rawJson.trim()
+                        editorInitialTarget = parsedList.firstOrNull()?.target ?: ModuleTargetSpec()
+                    }
                     showCreateDialog = true
                 } else {
                     onMessage(check.exceptionOrNull()?.localizedMessage ?: "File modul tidak valid.")
@@ -405,13 +412,34 @@ fun SuperAdminModulesTab(
                         }
                     },
                     onExport = {
-                        val json = ModulePackageCodec.buildFeatureTogglePackageJson(
-                            feature = feature,
-                            enabled = previewEnabled,
-                            target = featureTargetSpec
-                        )
+                        val explicitInstalledRule = data.installedModules.firstOrNull {
+                            it.id == expectedRuleKey || it.moduleKey == expectedRuleKey
+                        }
+                        val json = explicitInstalledRule?.packageJson?.takeIf { it.isNotBlank() }
+                            ?: explicitCatalogRule?.packageJson?.takeIf { it.isNotBlank() }
+                            ?: ModulePackageCodec.buildFeatureTogglePackageJson(
+                                feature = feature,
+                                enabled = previewEnabled,
+                                target = featureTargetSpec
+                            )
                         pendingExportContent = json
                         exportModuleLauncher.launch("${expectedRuleKey}.bkmod.json")
+                    },
+                    onEditJson = {
+                        val explicitInstalledRule = data.installedModules.firstOrNull {
+                            it.id == expectedRuleKey || it.moduleKey == expectedRuleKey
+                        }
+                        val json = explicitInstalledRule?.packageJson?.takeIf { it.isNotBlank() }
+                            ?: explicitCatalogRule?.packageJson?.takeIf { it.isNotBlank() }
+                            ?: ModulePackageCodec.buildFeatureTogglePackageJson(
+                                feature = feature,
+                                enabled = previewEnabled,
+                                target = featureTargetSpec
+                            )
+                        editorJsonText = json
+                        editorInitialTarget = featureTargetSpec
+                        sampleCategory = AppModuleCategory.FEATURE_TOGGLE
+                        showCreateDialog = true
                     },
                     onDeleteExplicitRule = if (explicitCatalogRule != null) {
                         {

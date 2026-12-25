@@ -461,14 +461,16 @@ fun ModuleJsonEditorDialog(
     var jsonText by remember(initialJson) { mutableStateOf(initialJson) }
     var targetSpec by remember(initialTarget) { mutableStateOf(initialTarget.normalized()) }
     var publishToCloud by remember(isMasterMode) { mutableStateOf(isMasterMode) }
-    var alsoInstallToOwn by remember { mutableStateOf(false) }
+    var alsoInstallToOwn by remember { mutableStateOf(true) }
 
-    val parseResult = remember(jsonText) { ModulePackageCodec.parsePackageJson(jsonText) }
-    val parsedOk = parseResult.getOrNull()
-    val parseErr = parseResult.exceptionOrNull()?.localizedMessage
+    val parseBundleResult = remember(jsonText) { ModulePackageCodec.parsePackageOrBundleJson(jsonText) }
+    val parsedList = parseBundleResult.getOrNull().orEmpty()
+    val parsedSingle = parsedList.singleOrNull()
+    val isBundle = parsedList.size > 1
+    val parseErr = parseBundleResult.exceptionOrNull()?.localizedMessage
 
     val editableCategories = remember {
-        AppModuleCategory.entries.filter { it != AppModuleCategory.FEATURE_TOGGLE }
+        AppModuleCategory.entries.toList()
     }
 
     AlertDialog(
@@ -487,7 +489,7 @@ fun ModuleJsonEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Pilih contoh paket modul:",
+                    text = "Pilih contoh paket modul (mendukung 1 modul atau bundel banyak modul):",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -509,7 +511,7 @@ fun ModuleJsonEditorDialog(
                 OutlinedTextField(
                     value = jsonText,
                     onValueChange = { jsonText = it },
-                    label = { Text("Isi Paket JSON Modul") },
+                    label = { Text("Isi Paket JSON Modul / Bundel") },
                     minLines = 5,
                     maxLines = 9,
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -525,7 +527,20 @@ fun ModuleJsonEditorDialog(
                     title = "Sasaran Modul"
                 )
 
-                if (parsedOk != null) {
+                if (parsedList.isNotEmpty()) {
+                    val singleSummary = parsedSingle?.let { p ->
+                        val ft = p.payload as? ModulePackageCodec.ModulePayload.FeatureToggle
+                        val extraThemes = ft?.customCoverThemes?.size ?: 0
+                        val coverCount = ft?.coverThemes?.size ?: 0
+                        val extraNote = when {
+                            extraThemes > 0 && coverCount > 0 -> " • $coverCount tema bawaan + $extraThemes tema JSON"
+                            extraThemes > 0 -> " • +$extraThemes tema animasi JSON"
+                            coverCount > 0 -> " • $coverCount tema aktif"
+                            else -> ""
+                        }
+                        "${p.category.labelId} • ${targetSpec.summaryLabel()}$extraNote"
+                    } ?: "Bundel: ${parsedList.joinToString(", ") { it.name }.take(90)} • ${targetSpec.summaryLabel()}"
+
                     Surface(
                         color = LedgerTokens.InflowGreen.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(10.dp),
@@ -536,13 +551,18 @@ fun ModuleJsonEditorDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Valid: ${parsedOk.name} (v${parsedOk.version})",
+                                text = if (isBundle) {
+                                    "Valid: ${parsedList.size} modul JSON siap diterapkan sekaligus"
+                                } else {
+                                    val p = parsedSingle!!
+                                    "Valid: ${p.name} (v${p.version})"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = LedgerTokens.InflowGreen
                             )
                             Text(
-                                text = "${parsedOk.category.labelId} • ${targetSpec.summaryLabel()}",
+                                text = singleSummary,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -550,8 +570,12 @@ fun ModuleJsonEditorDialog(
                     }
                     OutlinedButton(
                         onClick = {
-                            val exportPayload = parsedOk.withTarget(targetSpec).normalizedJson
-                            onExportJson("${parsedOk.moduleKey}.bkmod.json", exportPayload)
+                            if (parsedSingle != null) {
+                                val exportPayload = parsedSingle.withTarget(targetSpec).normalizedJson
+                                onExportJson("${parsedSingle.moduleKey}.bkmod.json", exportPayload)
+                            } else {
+                                onExportJson("bukukredit_bundle_${parsedList.size}modul.bkmod.json", jsonText)
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -559,7 +583,7 @@ fun ModuleJsonEditorDialog(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ekspor Paket Ini (.bkmod.json)")
+                        Text(if (isBundle) "Ekspor Bundel Ini (.bkmod.json)" else "Ekspor Paket Ini (.bkmod.json)")
                     }
                 } else if (!parseErr.isNullOrBlank()) {
                     Surface(
@@ -606,7 +630,7 @@ fun ModuleJsonEditorDialog(
                             onCheckedChange = { alsoInstallToOwn = it }
                         )
                         Text(
-                            text = "Salin juga ke daftar Terpasang lokal toko ini",
+                            text = "Terapkan langsung ke perangkat & toko ini seketika",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -617,15 +641,26 @@ fun ModuleJsonEditorDialog(
             Button(
                 onClick = {
                     val normTarget = targetSpec.normalized()
-                    val finalJson = parsedOk?.withTarget(normTarget)?.normalizedJson ?: jsonText
+                    val finalJson = if (parsedSingle != null) {
+                        parsedSingle.withTarget(normTarget).normalizedJson
+                    } else {
+                        jsonText
+                    }
                     onConfirm(finalJson, normTarget, publishToCloud, alsoInstallToOwn)
                 },
-                enabled = !isMutating && parsedOk != null && targetSpec.isValidSelection(),
+                enabled = !isMutating && parsedList.isNotEmpty() && targetSpec.isValidSelection(),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("confirm_module_json_button")
             ) {
-                Text(if (publishToCloud) "Terbitkan" else "Pasang Lokal")
+                Text(
+                    when {
+                        isBundle && publishToCloud -> "Terbitkan (${parsedList.size})"
+                        isBundle -> "Pasang (${parsedList.size})"
+                        publishToCloud -> "Terbitkan"
+                        else -> "Pasang Lokal"
+                    }
+                )
             }
         },
         dismissButton = {
@@ -849,8 +884,8 @@ internal fun readModuleJsonUri(context: Context, uri: Uri): Result<String> {
                 val read = input.read(buffer)
                 if (read <= 0) break
                 total += read
-                require(total <= ModulePackageCodec.MAX_PACKAGE_BYTES) {
-                    "Ukuran file melebihi batas maksimal 64 KB."
+                require(total <= ModulePackageCodec.MAX_BUNDLE_BYTES) {
+                    "Ukuran file melebihi batas maksimal 256 KB."
                 }
                 out.write(buffer, 0, read)
             }

@@ -238,6 +238,33 @@ jobs:
           fi
           echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
           echo "Verified debug.keystore SHA-1: ${SHA1}"
+          python3 - "$SHA1" <<'PY'
+          import json, sys
+          signing_sha1 = sys.argv[1].strip()
+          norm_sha1 = signing_sha1.replace(":", "").lower()
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          target = next(
+              (c for c in data.get("client", [])
+               if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.bukukredit.bukukredit"),
+              None
+          )
+          if target is None:
+              print("::error::Entri com.bukukredit.bukukredit tidak ditemukan di app/google-services.json.")
+              sys.exit(1)
+          oauth_clients = target.get("oauth_client", [])
+          cert_hashes = [
+              (o.get("android_info", {}).get("certificate_hash") or "").replace(":", "").lower()
+              for o in oauth_clients if o.get("client_type") == 1
+          ]
+          web_clients = [o.get("client_id", "") for o in oauth_clients if o.get("client_type") == 3 and o.get("client_id")]
+          if not web_clients:
+              print("::warning::Web OAuth Client ID (client_type=3) tidak ditemukan di google-services.json; Google Sign-In in-app mungkin gagal.")
+          if norm_sha1 in cert_hashes:
+              print(f"OK: Signing SHA-1 ({signing_sha1}) COCOK dengan certificate_hash di google-services.json.")
+          else:
+              print(f"::warning::Signing SHA-1 ({signing_sha1}) tidak ditemukan di certificate_hash google-services.json (terdaftar: {cert_hashes}). Perbarui secret GOOGLE_SERVICES_JSON dari Firebase Console.")
+          PY
 
       - name: Decode & verify optional Play Store release keystore
         id: relkey

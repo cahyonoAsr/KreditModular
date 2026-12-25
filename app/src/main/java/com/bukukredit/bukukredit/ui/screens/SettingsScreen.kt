@@ -115,6 +115,7 @@ import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences
 import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
+import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
 import com.bukukredit.bukukredit.BuildConfig
@@ -188,7 +189,7 @@ fun SettingsScreen(
     onToggleFullScreenAntiScreenshot: (Boolean) -> Unit = {},
     onSaveScreenCover: (ScreenCoverPreferences) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
-    onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
+    onPreviewScreenCoverOption: (ResolvedCoverThemeOption) -> Unit = {},
     onSaveAppearance: (AppAppearancePreferences) -> Unit,
     onResetAppearance: () -> Unit,
     onPickGalleryBackground: () -> Unit = {},
@@ -1678,26 +1679,48 @@ fun SettingsScreen(
             }
         }
 
-        // Animasi Penutup Layar Penuh (5 Tema Animasi Unik + 1 Tema Jam Digital Hitam AMOLED)
+        // Animasi Penutup Layar Penuh (Tema Bawaan + Tema Animasi Kustom via JSON tanpa update APK)
         if (isFullScreenCoverModuleEnabled) {
+            val availableCoverOptions = remember(
+                data.installedModules,
+                data.catalogModules,
+                data.currentRole,
+                data.actorGoogleEmail
+            ) {
+                data.activeCoverThemeOptions()
+            }
+            val coverMetaOverride = remember(data.installedModules, data.catalogModules) {
+                data.featureMetadataOverride(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.FULLSCREEN_COVER)
+            }
+            val animatedCoverCount = availableCoverOptions.count { !it.isPureBlackClock }
+            val hasBlackClockTheme = availableCoverOptions.any { it.isPureBlackClock }
+            val jsonCustomCount = availableCoverOptions.count { it.isCustomJson }
+            val activeCoverLabel = availableCoverOptions
+                .firstOrNull { it.matchesSelection(screenCoverPrefs) }
+                ?.label ?: screenCoverPrefs.theme.labelId
             CollapsibleSettingsDropdownCard(
-                title = "Animasi Penutup Layar Penuh",
+                title = coverMetaOverride?.name ?: "Animasi Penutup Layar Penuh",
                 subtitle = if (screenCoverPrefs.enabled) {
-                    "Aktif • ${screenCoverPrefs.theme.labelId} (${ScreenCoverPreferences.formatTimeoutLabel(screenCoverPrefs.idleTimeoutSeconds)})"
+                    "Aktif • $activeCoverLabel (${ScreenCoverPreferences.formatTimeoutLabel(screenCoverPrefs.idleTimeoutSeconds)})"
+                } else if (jsonCustomCount > 0) {
+                    "$animatedCoverCount animasi ($jsonCustomCount dari JSON) + jam digital AMOLED full layar"
+                } else if (hasBlackClockTheme && animatedCoverCount > 0) {
+                    "$animatedCoverCount tema animasi unik + 1 tema jam digital hitam AMOLED full layar"
                 } else {
-                    "5 tema animasi unik + 1 tema jam digital hitam AMOLED full layar"
+                    "${availableCoverOptions.size} tema penutup layar penuh"
                 },
                 icon = Icons.Rounded.NightsStay,
-                badgeText = if (screenCoverPrefs.enabled) "Aktif" else "6 Tema",
+                badgeText = if (screenCoverPrefs.enabled) "Aktif" else "${availableCoverOptions.size} Tema",
                 headerTestTag = "settings_dropdown_screen_cover"
             ) {
                 ScreenCoverSettingsContent(
                     prefs = screenCoverPrefs,
                     isTransactionPinConfigured = masterSecurityPrefs.pinEnabled && masterSecurityPrefs.pinHash.isNotBlank(),
                     showPinUnlockOption = isSensitivePinModuleEnabled,
+                    availableOptions = availableCoverOptions,
                     onUpdatePrefs = onSaveScreenCover,
                     onLaunchNow = onLaunchScreenCoverNow,
-                    onLaunchThemePreview = onPreviewScreenCoverTheme
+                    onLaunchOptionPreview = onPreviewScreenCoverOption
                 )
             }
         }

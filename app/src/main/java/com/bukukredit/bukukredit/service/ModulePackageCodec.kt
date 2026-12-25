@@ -9,7 +9,11 @@ import com.bukukredit.bukukredit.data.model.ModuleTargetScope
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
+import com.bukukredit.bukukredit.data.preferences.CoverAnimationRenderer
 import com.bukukredit.bukukredit.data.preferences.CreditMarginBasis
+import com.bukukredit.bukukredit.data.preferences.CustomCoverThemeSpec
+import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
+import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
 import com.bukukredit.bukukredit.util.InputSanitizer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +26,15 @@ object ModulePackageCodec {
 
     const val SCHEMA_VERSION = 1
     const val MAX_PACKAGE_BYTES = 64 * 1024
+    const val MAX_BUNDLE_BYTES = 256 * 1024
     private val VALID_KEY_REGEX = Regex("^[a-z0-9][a-z0-9_\\-]{1,62}$")
+
+    data class FeatureMetadataOverride(
+        val name: String,
+        val description: String,
+        val version: String,
+        val customThemesCount: Int = 0
+    )
 
     enum class DashboardWidgetAction {
         NONE,
@@ -215,7 +227,10 @@ object ModulePackageCodec {
         data class FeatureToggle(
             val feature: BuiltInFeatureModule,
             val defaultEnabled: Boolean,
-            val uninstalled: Boolean = false
+            val uninstalled: Boolean = false,
+            val coverThemes: List<String> = emptyList(),
+            val customCoverThemes: List<CustomCoverThemeSpec> = emptyList(),
+            val defaultCoverThemeId: String = ""
         ) : ModulePayload
 
         data class BehaviorHotfix(
@@ -265,6 +280,46 @@ object ModulePackageCodec {
                 payload = payload
             )
             return copy(target = norm, normalizedJson = updatedJson)
+        }
+    }
+
+    /**
+     * Parses either a single module JSON object, a JSON array of modules, or a bundle wrapper
+     * `{ "bundleVersion": 1, "modules": [ ... ] }` so users can update multiple features/themes in 1 file.
+     */
+    fun parsePackageOrBundleJson(rawJson: String): Result<List<ParsedModulePackage>> {
+        return runCatching {
+            val trimmed = rawJson.trim().removePrefix("\uFEFF")
+            require(trimmed.isNotEmpty()) { "Isi file modul JSON kosong." }
+            require(trimmed.toByteArray(Charsets.UTF_8).size <= MAX_BUNDLE_BYTES) {
+                "Ukuran file modul terlalu besar (maksimal 256 KB)."
+            }
+            when {
+                trimmed.startsWith("[") -> {
+                    val arr = JSONArray(trimmed)
+                    require(arr.length() in 1..40) { "Paket array modul harus berisi 1..40 modul." }
+                    (0 until arr.length()).map { idx ->
+                        val item = arr.optJSONObject(idx)
+                            ?: throw IllegalArgumentException("Item modul ke-${idx + 1} bukan objek JSON.")
+                        parsePackageJson(item.toString()).getOrThrow()
+                    }
+                }
+                trimmed.startsWith("{") -> {
+                    val root = JSONObject(trimmed)
+                    val bundleModules = root.optJSONArray("modules")
+                    if (bundleModules != null && !root.has("category")) {
+                        require(bundleModules.length() in 1..40) { "Bundle modul harus berisi 1..40 modul." }
+                        (0 until bundleModules.length()).map { idx ->
+                            val item = bundleModules.optJSONObject(idx)
+                                ?: throw IllegalArgumentException("Modul bundle ke-${idx + 1} bukan objek JSON.")
+                            parsePackageJson(item.toString()).getOrThrow()
+                        }
+                    } else {
+                        listOf(parsePackageJson(trimmed).getOrThrow())
+                    }
+                }
+                else -> throw IllegalArgumentException("Format file bukan paket modul JSON (.bkmod / .json) yang valid.")
+            }
         }
     }
 
@@ -512,10 +567,131 @@ object ModulePackageCodec {
                         ?: throw IllegalArgumentException("payload.featureKey fitur bawaan tidak dikenal.")
                     val uninstalled = payloadObj.optBoolean("uninstalled", false)
                     val defaultEnabled = if (uninstalled) false else payloadObj.optBoolean("defaultEnabled", true)
+                    val coverThemes = buildList {
+                        if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
+                            val themesArr = payloadObj.optJSONArray("coverThemes")
+                            if (themesArr != null) {
+                                val seen = mutableSetOf<String>()
+                                for (i in 0 until themesArr.length()) {
+                                    val rawTheme = themesArr.optString(i, "").trim()
+                                    val matched = ScreenCoverTheme.entries.firstOrNull {
+                                        it.name.equals(rawTheme, ignoreCase = true)
+                                    }
+                                    if (matched != null && seen.add(matched.name)) {
+                                        add(matched.name)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val customCoverThemes = buildList {
+                        if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
+                            val customArr = payloadObj.optJSONArray("customThemes")
+                            if (customArr != null) {
+                                val seenIds = mutableSetOf<String>()
+                                for (i in 0 until customArr.length().coerceAtMost(24)) {
+                                    val cObj = customArr.optJSONObject(i) ?: continue
+                                    val cLabel = InputSanitizer.sanitizeText(
+                                        cObj.optString("label", cObj.optString("name", "")),
+                                        maxLength = 60
+                                    )
+                                    if (cLabel.length < 2) continue
+                                    val cId = slugifyKey(cObj.optString("id", "").ifBlank { cLabel }).take(48)
+                                    if (!seenIds.add(cId)) continue
+                                    val cSubtitle = InputSanitizer.sanitizeText(
+                                        cObj.optString("subtitle", cObj.optString("description", "Tema animasi kustom JSON")),
+                                        maxLength = 140
+                                    )
+                                    val cRenderer = CoverAnimationRenderer.fromRaw(
+                                        cObj.optString("renderer", cObj.optString("animationType", "WINDOWS_BUBBLES"))
+                                    )
+                                    val bgStart = CustomCoverThemeSpec.parseHexColor(
+                                        cObj.optString("backgroundStartHex", cObj.optString("bgStart", "")),
+                                        0xFF020617
+                                    )
+                                    val bgEnd = CustomCoverThemeSpec.parseHexColor(
+                                        cObj.optString("backgroundEndHex", cObj.optString("bgEnd", "")),
+                                        0xFF0F172A
+                                    )
+                                    val primaryHex = CustomCoverThemeSpec.parseHexColor(
+                                        cObj.optString("primaryHex", cObj.optString("primaryColor", "")),
+                                        0xFF38BDF8
+                                    )
+                                    val secondaryHex = CustomCoverThemeSpec.parseHexColor(
+                                        cObj.optString("secondaryHex", cObj.optString("secondaryColor", "")),
+                                        0xFFF472B6
+                                    )
+                                    val accentHex = CustomCoverThemeSpec.parseHexColor(
+                                        cObj.optString("accentHex", cObj.optString("accentColor", "")),
+                                        0xFFFBBF24
+                                    )
+                                    val densityVal = cObj.optDouble("density", 1.0).toFloat().coerceIn(0.4f, 2.0f)
+                                    val speedVal = cObj.optDouble(
+                                        "speedMultiplier",
+                                        cObj.optDouble("speed", 1.0)
+                                    ).toFloat().coerceIn(0.4f, 2.5f)
+                                    val symbolsList = buildList {
+                                        val symArr = cObj.optJSONArray("symbols")
+                                        if (symArr != null) {
+                                            for (sIdx in 0 until symArr.length().coerceAtMost(12)) {
+                                                val sym = InputSanitizer.sanitizeText(
+                                                    symArr.optString(sIdx, ""),
+                                                    maxLength = 12
+                                                )
+                                                if (sym.isNotEmpty()) add(sym)
+                                            }
+                                        }
+                                    }
+                                    val marquee = InputSanitizer.sanitizeText(
+                                        cObj.optString("marqueeText", ""),
+                                        maxLength = 80
+                                    )
+                                    val badge = InputSanitizer.sanitizeText(
+                                        cObj.optString("badge", "JSON"),
+                                        maxLength = 16
+                                    ).ifBlank { "JSON" }
+                                    val pureBlack = cObj.optBoolean(
+                                        "isPureBlackClock",
+                                        cRenderer == CoverAnimationRenderer.SOLID_CLOCK
+                                    )
+                                    add(
+                                        CustomCoverThemeSpec(
+                                            id = cId,
+                                            label = cLabel,
+                                            subtitle = cSubtitle,
+                                            renderer = cRenderer,
+                                            backgroundStartHex = bgStart,
+                                            backgroundEndHex = bgEnd,
+                                            primaryHex = primaryHex,
+                                            secondaryHex = secondaryHex,
+                                            accentHex = accentHex,
+                                            density = densityVal,
+                                            speedMultiplier = speedVal,
+                                            symbols = symbolsList,
+                                            marqueeText = marquee,
+                                            badge = badge,
+                                            isPureBlackClock = pureBlack
+                                        ).sanitized()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val defaultCoverThemeId = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
+                        InputSanitizer.sanitizeText(
+                            payloadObj.optString("defaultThemeId", ""),
+                            maxLength = 64
+                        )
+                    } else {
+                        ""
+                    }
                     ModulePayload.FeatureToggle(
                         feature = feature,
                         defaultEnabled = defaultEnabled,
-                        uninstalled = uninstalled
+                        uninstalled = uninstalled,
+                        coverThemes = coverThemes,
+                        customCoverThemes = customCoverThemes,
+                        defaultCoverThemeId = defaultCoverThemeId
                     )
                 }
 
@@ -834,23 +1010,219 @@ object ModulePackageCodec {
         feature: BuiltInFeatureModule,
         enabled: Boolean,
         target: ModuleTargetSpec = ModuleTargetSpec(),
-        uninstalled: Boolean = false
+        uninstalled: Boolean = false,
+        coverThemes: List<String> = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
+            ScreenCoverTheme.entries.map { it.name }
+        } else {
+            emptyList()
+        },
+        customCoverThemes: List<CustomCoverThemeSpec> = emptyList(),
+        defaultCoverThemeId: String = ""
     ): String {
         val normTarget = target.normalized()
+        val normalizedCoverThemes = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
+            coverThemes.mapNotNull { raw ->
+                ScreenCoverTheme.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }?.name
+            }.distinct()
+        } else {
+            emptyList()
+        }
+        val cleanCustomThemes = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
+            customCoverThemes.map { it.sanitized() }.distinctBy { it.id }
+        } else {
+            emptyList()
+        }
+        val version = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) "1.1.0" else "1.0.0"
         return buildCanonicalJson(
             moduleKey = buildFeatureRuleModuleKey(feature, normTarget),
             name = feature.title,
             description = "${feature.description} (${normTarget.summaryLabel()})".take(240),
             category = AppModuleCategory.FEATURE_TOGGLE,
-            version = "1.0.0",
+            version = version,
             authorName = "BukuKredit",
             target = normTarget,
             payload = ModulePayload.FeatureToggle(
                 feature = feature,
                 defaultEnabled = if (uninstalled) false else enabled,
-                uninstalled = uninstalled
+                uninstalled = uninstalled,
+                coverThemes = normalizedCoverThemes,
+                customCoverThemes = cleanCustomThemes,
+                defaultCoverThemeId = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) defaultCoverThemeId.trim() else ""
             )
         )
+    }
+
+    fun resolveActiveCoverThemes(
+        forRole: WorkspaceRole,
+        forIdentifiers: Set<String>,
+        installedModules: List<InstalledWorkspaceModule>,
+        catalogModules: List<AppCatalogModule>
+    ): List<ScreenCoverTheme> {
+        val options = resolveActiveCoverThemeOptions(
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+        return options.mapNotNull { it.builtInTheme }.ifEmpty { ScreenCoverTheme.entries }
+    }
+
+    fun resolveActiveCoverThemeOptions(
+        forRole: WorkspaceRole,
+        forIdentifiers: Set<String>,
+        installedModules: List<InstalledWorkspaceModule>,
+        catalogModules: List<AppCatalogModule>
+    ): List<ResolvedCoverThemeOption> {
+        var bestRank = -1
+        var bestTime = Long.MIN_VALUE
+        var bestBuiltInList: List<ScreenCoverTheme> = emptyList()
+        var hasExplicitBuiltInList = false
+        val mergedCustomById = linkedMapOf<String, Pair<Pair<Int, Long>, CustomCoverThemeSpec>>()
+
+        fun considerRule(
+            rank: Int,
+            updatedAtMillis: Long,
+            rawThemes: List<String>,
+            customSpecs: List<CustomCoverThemeSpec>
+        ) {
+            if (rawThemes.isNotEmpty()) {
+                val resolved = rawThemes.mapNotNull { raw ->
+                    ScreenCoverTheme.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                }.distinct()
+                if (resolved.isNotEmpty()) {
+                    if (!hasExplicitBuiltInList || rank > bestRank || (rank == bestRank && updatedAtMillis >= bestTime)) {
+                        hasExplicitBuiltInList = true
+                        bestRank = rank
+                        bestTime = updatedAtMillis
+                        bestBuiltInList = resolved
+                    }
+                }
+            }
+            customSpecs.forEach { rawSpec ->
+                val spec = rawSpec.sanitized()
+                val existing = mergedCustomById[spec.id]
+                if (existing == null ||
+                    rank > existing.first.first ||
+                    (rank == existing.first.first && updatedAtMillis >= existing.first.second)
+                ) {
+                    mergedCustomById[spec.id] = (rank to updatedAtMillis) to spec
+                }
+            }
+        }
+
+        installedModules.forEach { mod ->
+            if (!mod.enabled || mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+            val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePayload.FeatureToggle ?: return@forEach
+            if (parsedToggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER || parsedToggle.uninstalled) return@forEach
+            val spec = mod.targetSpec()
+            if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
+            val updatedMillis = mod.updatedAt?.toDate()?.time ?: mod.createdAt?.toDate()?.time ?: 0L
+            considerRule(spec.specificityRank(), updatedMillis, parsedToggle.coverThemes, parsedToggle.customCoverThemes)
+        }
+
+        catalogModules.forEach { cat ->
+            if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+            val parsedToggle = parsePackageJson(cat.packageJson).getOrNull()?.payload
+                as? ModulePayload.FeatureToggle ?: return@forEach
+            if (parsedToggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER || parsedToggle.uninstalled) return@forEach
+            val spec = cat.targetSpec()
+            if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
+            val updatedMillis = cat.updatedAt?.toDate()?.time ?: cat.createdAt?.toDate()?.time ?: 0L
+            considerRule(spec.specificityRank(), updatedMillis, parsedToggle.coverThemes, parsedToggle.customCoverThemes)
+        }
+
+        val builtIns = if (hasExplicitBuiltInList) bestBuiltInList else ScreenCoverTheme.entries
+        val customSpecs = mergedCustomById.values.map { it.second }
+        val customByLowerId = customSpecs.associateBy { it.id.lowercase() }
+        val consumedCustomIds = mutableSetOf<String>()
+
+        val result = mutableListOf<ResolvedCoverThemeOption>()
+        builtIns.forEach { builtIn ->
+            val overrideSpec = customByLowerId[builtIn.name.lowercase()]
+            if (overrideSpec != null) {
+                consumedCustomIds.add(overrideSpec.id.lowercase())
+                result.add(ResolvedCoverThemeOption.fromCustom(overrideSpec))
+            } else {
+                result.add(ResolvedCoverThemeOption.fromBuiltIn(builtIn))
+            }
+        }
+
+        val extraCustomOptions = customSpecs
+            .filterNot { it.id.lowercase() in consumedCustomIds }
+            .map { ResolvedCoverThemeOption.fromCustom(it) }
+
+        if (extraCustomOptions.isNotEmpty()) {
+            val clockIdx = result.indexOfLast { it.isPureBlackClock && !it.isFromJson }
+            if (clockIdx >= 0) {
+                result.addAll(clockIdx, extraCustomOptions)
+            } else {
+                result.addAll(extraCustomOptions)
+            }
+        }
+        return result.ifEmpty { ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) } }
+    }
+
+    fun resolveFeatureMetadataOverride(
+        feature: BuiltInFeatureModule,
+        forRole: WorkspaceRole,
+        forIdentifiers: Set<String>,
+        installedModules: List<InstalledWorkspaceModule>,
+        catalogModules: List<AppCatalogModule>
+    ): FeatureMetadataOverride? {
+        var bestRank = -1
+        var bestTime = Long.MIN_VALUE
+        var bestMeta: FeatureMetadataOverride? = null
+
+        fun consider(rank: Int, updatedAtMillis: Long, meta: FeatureMetadataOverride) {
+            if (bestMeta == null || rank > bestRank || (rank == bestRank && updatedAtMillis >= bestTime)) {
+                bestRank = rank
+                bestTime = updatedAtMillis
+                bestMeta = meta
+            }
+        }
+
+        installedModules.forEach { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+            val parsed = parsePackageJson(mod.packageJson).getOrNull() ?: return@forEach
+            val toggle = parsed.payload as? ModulePayload.FeatureToggle ?: return@forEach
+            if (toggle.feature != feature) return@forEach
+            val spec = mod.targetSpec()
+            if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
+            val updatedMillis = mod.updatedAt?.toDate()?.time ?: mod.createdAt?.toDate()?.time ?: 0L
+            consider(
+                spec.specificityRank(),
+                updatedMillis,
+                FeatureMetadataOverride(
+                    name = parsed.name,
+                    description = parsed.description,
+                    version = parsed.version,
+                    customThemesCount = toggle.customCoverThemes.size
+                )
+            )
+        }
+
+        catalogModules.forEach { cat ->
+            if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+            val parsed = parsePackageJson(cat.packageJson).getOrNull() ?: return@forEach
+            val toggle = parsed.payload as? ModulePayload.FeatureToggle ?: return@forEach
+            if (toggle.feature != feature) return@forEach
+            val spec = cat.targetSpec()
+            if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
+            val updatedMillis = cat.updatedAt?.toDate()?.time ?: cat.createdAt?.toDate()?.time ?: 0L
+            consider(
+                spec.specificityRank(),
+                updatedMillis,
+                FeatureMetadataOverride(
+                    name = parsed.name,
+                    description = parsed.description,
+                    version = parsed.version,
+                    customThemesCount = toggle.customCoverThemes.size
+                )
+            )
+        }
+
+        return bestMeta
     }
 
     fun buildFeatureRuleModuleKey(
@@ -982,8 +1354,24 @@ object ModulePackageCodec {
             )
 
             AppModuleCategory.FEATURE_TOGGLE -> buildFeatureTogglePackageJson(
-                feature = BuiltInFeatureModule.DAILY_REMITTANCE,
-                enabled = true
+                feature = BuiltInFeatureModule.FULLSCREEN_COVER,
+                enabled = true,
+                customCoverThemes = listOf(
+                    CustomCoverThemeSpec(
+                        id = "kembang_api_spesial",
+                        label = "Kembang Api Spesial JSON",
+                        subtitle = "Ledakan kembang api malam warna-warni (ditambah via JSON tanpa update APK)",
+                        renderer = CoverAnimationRenderer.FIREWORKS,
+                        backgroundStartHex = 0xFF020617,
+                        backgroundEndHex = 0xFF1E1B4B,
+                        primaryHex = 0xFFF43F5E,
+                        secondaryHex = 0xFFFBBF24,
+                        accentHex = 0xFF38BDF8,
+                        density = 1.1f,
+                        speedMultiplier = 1.0f,
+                        badge = "JSON"
+                    )
+                )
             )
 
             AppModuleCategory.BEHAVIOR_HOTFIX -> buildCanonicalJson(
@@ -1156,6 +1544,46 @@ object ModulePackageCodec {
                 payloadObj.put("defaultEnabled", payload.defaultEnabled)
                 if (payload.uninstalled) {
                     payloadObj.put("uninstalled", true)
+                }
+                if (payload.feature == BuiltInFeatureModule.FULLSCREEN_COVER && payload.coverThemes.isNotEmpty()) {
+                    payloadObj.put("coverThemes", JSONArray().apply {
+                        payload.coverThemes.forEach { put(it) }
+                    })
+                }
+                if (payload.feature == BuiltInFeatureModule.FULLSCREEN_COVER && payload.customCoverThemes.isNotEmpty()) {
+                    payloadObj.put("customThemes", JSONArray().apply {
+                        payload.customCoverThemes.forEach { spec ->
+                            val clean = spec.sanitized()
+                            put(
+                                JSONObject().apply {
+                                    put("id", clean.id)
+                                    put("label", clean.label)
+                                    put("subtitle", clean.subtitle)
+                                    put("renderer", clean.renderer.name)
+                                    put("backgroundStartHex", CustomCoverThemeSpec.formatHexColor(clean.backgroundStartHex))
+                                    put("backgroundEndHex", CustomCoverThemeSpec.formatHexColor(clean.backgroundEndHex))
+                                    put("primaryHex", CustomCoverThemeSpec.formatHexColor(clean.primaryHex))
+                                    put("secondaryHex", CustomCoverThemeSpec.formatHexColor(clean.secondaryHex))
+                                    put("accentHex", CustomCoverThemeSpec.formatHexColor(clean.accentHex))
+                                    put("density", clean.density.toDouble())
+                                    put("speedMultiplier", clean.speedMultiplier.toDouble())
+                                    if (clean.symbols.isNotEmpty()) {
+                                        put("symbols", JSONArray().apply { clean.symbols.forEach { put(it) } })
+                                    }
+                                    if (clean.marqueeText.isNotBlank()) {
+                                        put("marqueeText", clean.marqueeText)
+                                    }
+                                    put("badge", clean.badge)
+                                    if (clean.isPureBlackClock) {
+                                        put("isPureBlackClock", true)
+                                    }
+                                }
+                            )
+                        }
+                    })
+                }
+                if (payload.feature == BuiltInFeatureModule.FULLSCREEN_COVER && payload.defaultCoverThemeId.isNotBlank()) {
+                    payloadObj.put("defaultThemeId", payload.defaultCoverThemeId)
                 }
             }
 

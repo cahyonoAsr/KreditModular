@@ -1,8 +1,9 @@
 package com.bukukredit.bukukredit.data.preferences
 
 /**
- * 6 distinct full-screen animated cover themes:
- * - 5 completely unique animation engines (Aurora Silk, Cyber Matrix, Cosmic Orbit, Liquid Ripple, Prism Geometry)
+ * 8 distinct full-screen animated cover themes:
+ * - 7 completely unique animation engines (Aurora Silk, Cyber Matrix, Cosmic Orbit, Liquid Ripple,
+ *   Prism Geometry, Windows Bubbles, Skateboard Rider)
  * - 1 pure `#000000` AMOLED Digital Clock theme with subtle anti-burn-in pixel shifting.
  */
 enum class ScreenCoverTheme(
@@ -42,6 +43,18 @@ enum class ScreenCoverTheme(
         accentHex = 0xFFF43F5E,
         secondaryHex = 0xFF6366F1
     ),
+    WINDOWS_BUBBLES(
+        labelId = "Balon Windows",
+        subtitleId = "Gelembung kaca mengilap warna pelangi melayang & memantul ala Windows",
+        accentHex = 0xFF38BDF8,
+        secondaryHex = 0xFFF472B6
+    ),
+    SKATEBOARD_RIDER(
+        labelId = "Pemain Skateboard",
+        subtitleId = "Skater neon meluncur cepat, ollie & kickflip di lintasan malam kota",
+        accentHex = 0xFFF97316,
+        secondaryHex = 0xFF22D3EE
+    ),
     DIGITAL_CLOCK_BLACK(
         labelId = "Jam Digital Hitam",
         subtitleId = "Latar hitam pekat AMOLED dengan jam digital tajam & anti burn-in",
@@ -54,6 +67,132 @@ enum class ScreenCoverTheme(
         fun fromRaw(raw: String?): ScreenCoverTheme {
             val clean = raw?.trim().orEmpty()
             return entries.firstOrNull { it.name.equals(clean, ignoreCase = true) } ?: AURORA_SILK
+        }
+    }
+}
+
+/**
+ * Play-compliant procedural Canvas animation engines configurable purely via JSON without APK updates.
+ */
+enum class CoverAnimationRenderer(val labelId: String) {
+    WINDOWS_BUBBLES("Balon Kaca Windows"),
+    SKATEBOARD_RIDER("Pemain Skateboard"),
+    AURORA_SILK("Aurora Gelombang"),
+    CYBER_MATRIX("Hujan Matrix"),
+    COSMIC_ORBIT("Galaksi Orbit"),
+    LIQUID_RIPPLE("Riak Air & Kunang-Kunang"),
+    PRISM_GEOMETRY("Kristal Prisma"),
+    FIREWORKS("Kembang Api Malam"),
+    SNOWFALL("Hujan Salju"),
+    STARFIELD_WARP("Bintang Warp 3D"),
+    BOUNCING_ORBS("Bola Neon Memantul"),
+    FLOATING_SYMBOLS("Simbol / Emoji / Teks Melayang"),
+    SOLID_CLOCK("Jam Digital Polos / AMOLED");
+
+    companion object {
+        fun fromRaw(raw: String?): CoverAnimationRenderer {
+            val clean = raw?.trim().orEmpty()
+            return entries.firstOrNull { it.name.equals(clean, ignoreCase = true) } ?: WINDOWS_BUBBLES
+        }
+    }
+}
+
+data class CustomCoverThemeSpec(
+    val id: String,
+    val label: String,
+    val subtitle: String = "Tema animasi kustom dari paket JSON",
+    val renderer: CoverAnimationRenderer = CoverAnimationRenderer.WINDOWS_BUBBLES,
+    val backgroundStartHex: Long = 0xFF020617,
+    val backgroundEndHex: Long = 0xFF0F172A,
+    val primaryHex: Long = 0xFF38BDF8,
+    val secondaryHex: Long = 0xFFF472B6,
+    val accentHex: Long = 0xFFFBBF24,
+    val density: Float = 1.0f,
+    val speedMultiplier: Float = 1.0f,
+    val symbols: List<String> = emptyList(),
+    val marqueeText: String = "",
+    val badge: String = "JSON",
+    val isPureBlackClock: Boolean = false
+) {
+    fun sanitized(): CustomCoverThemeSpec = copy(
+        id = id.trim().lowercase().replace(Regex("[^a-z0-9_\\-]"), "_").take(48).ifBlank { "custom_theme" },
+        label = label.trim().take(60).ifBlank { "Tema Kustom JSON" },
+        subtitle = subtitle.trim().take(140).ifBlank { "Tema animasi kustom dari paket JSON" },
+        density = density.coerceIn(0.4f, 2.0f),
+        speedMultiplier = speedMultiplier.coerceIn(0.4f, 2.5f),
+        symbols = symbols.map { it.trim().take(12) }.filter { it.isNotEmpty() }.take(12),
+        marqueeText = marqueeText.trim().take(80),
+        badge = badge.trim().take(16).ifBlank { "JSON" }
+    )
+
+    companion object {
+        fun parseHexColor(raw: String?, fallback: Long): Long {
+            val clean = raw?.trim().orEmpty()
+                .removePrefix("#")
+                .removePrefix("0x")
+                .removePrefix("0X")
+            if (clean.isEmpty()) return fallback
+            val parsed = clean.toLongOrNull(16) ?: return fallback
+            return when (clean.length) {
+                6 -> 0xFF000000L or parsed
+                8 -> parsed
+                else -> fallback
+            }
+        }
+
+        fun formatHexColor(argb: Long): String {
+            val rgb = argb and 0xFFFFFFL
+            return String.format("#%06X", rgb)
+        }
+    }
+}
+
+data class ResolvedCoverThemeOption(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val builtInTheme: ScreenCoverTheme? = null,
+    val customSpec: CustomCoverThemeSpec? = null,
+    val badge: String = "",
+    val isPureBlackClock: Boolean = false,
+    val isFromJson: Boolean = false
+) {
+    val isCustomJson: Boolean
+        get() = isFromJson || customSpec != null
+
+    fun matchesSelection(prefs: ScreenCoverPreferences): Boolean {
+        val activeCustomId = prefs.customThemeId.trim()
+        return if (activeCustomId.isNotEmpty()) {
+            id.equals(activeCustomId, ignoreCase = true)
+        } else {
+            builtInTheme != null && customSpec == null && prefs.theme == builtInTheme
+        }
+    }
+
+    companion object {
+        fun fromBuiltIn(theme: ScreenCoverTheme): ResolvedCoverThemeOption = ResolvedCoverThemeOption(
+            id = theme.name,
+            label = theme.labelId,
+            subtitle = theme.subtitleId,
+            builtInTheme = theme,
+            customSpec = null,
+            badge = if (theme.isPureBlackClock) "AMOLED" else "",
+            isPureBlackClock = theme.isPureBlackClock,
+            isFromJson = false
+        )
+
+        fun fromCustom(spec: CustomCoverThemeSpec): ResolvedCoverThemeOption {
+            val clean = spec.sanitized()
+            return ResolvedCoverThemeOption(
+                id = clean.id,
+                label = clean.label,
+                subtitle = clean.subtitle,
+                builtInTheme = null,
+                customSpec = clean,
+                badge = clean.badge,
+                isPureBlackClock = clean.isPureBlackClock || clean.renderer == CoverAnimationRenderer.SOLID_CLOCK,
+                isFromJson = true
+            )
         }
     }
 }
@@ -87,6 +226,8 @@ enum class ScreenCoverSpeed(val labelId: String, val multiplier: Float) {
 data class ScreenCoverPreferences(
     val enabled: Boolean = false,
     val theme: ScreenCoverTheme = ScreenCoverTheme.AURORA_SILK,
+    /** Non-empty when a JSON-defined [CustomCoverThemeSpec] is selected; empty uses built-in [theme]. */
+    val customThemeId: String = "",
     /** Idle seconds before auto-activating screen cover; `0` means manual trigger only. */
     val idleTimeoutSeconds: Int = 60,
     val unlockMode: ScreenCoverUnlockMode = ScreenCoverUnlockMode.DOUBLE_TAP,
@@ -104,6 +245,7 @@ data class ScreenCoverPreferences(
     val hideSystemBars: Boolean = true
 ) {
     fun sanitized(): ScreenCoverPreferences = copy(
+        customThemeId = customThemeId.trim().take(64),
         idleTimeoutSeconds = idleTimeoutSeconds.coerceIn(0, 3600),
         brightnessDimLevel = brightnessDimLevel.coerceIn(0f, 0.75f)
     )

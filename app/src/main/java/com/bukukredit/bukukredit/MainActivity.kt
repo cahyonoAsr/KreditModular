@@ -142,6 +142,7 @@ import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.data.preferences.CardStylePreset
 import com.bukukredit.bukukredit.data.preferences.NavBarStylePreset
 import com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences
+import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
 import com.bukukredit.bukukredit.ui.screens.LocalRegisteredIdentities
@@ -457,20 +458,38 @@ class MainActivity : FragmentActivity() {
             val screenCoverPrefs by customizationStore.screenCoverFlow.collectAsStateWithLifecycle(
                 initialValue = initialSyncScreenCover
             )
-            var previewCoverTheme by remember { mutableStateOf<ScreenCoverTheme?>(null) }
+            var previewCoverOption by remember { mutableStateOf<ResolvedCoverThemeOption?>(null) }
+            var activeCoverOptions by remember {
+                mutableStateOf(ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) })
+            }
             var showCoverUnlockPinDialog by remember { mutableStateOf(false) }
             var activeStoreNameForCover by remember { mutableStateOf("BukuKredit") }
             var isFullScreenCoverModuleEnabled by remember { mutableStateOf(true) }
             var isSensitivePinModuleEnabled by remember { mutableStateOf(true) }
             var isScreenPrivacyGuardModuleEnabled by remember { mutableStateOf(true) }
-            val effectiveCoverPrefs = remember(screenCoverPrefs, previewCoverTheme) {
-                previewCoverTheme?.let { screenCoverPrefs.copy(theme = it) } ?: screenCoverPrefs
+            val effectiveCoverPrefs = remember(screenCoverPrefs, previewCoverOption) {
+                val preview = previewCoverOption
+                when {
+                    preview?.customSpec != null -> screenCoverPrefs.copy(customThemeId = preview.customSpec.id)
+                    preview?.builtInTheme != null -> screenCoverPrefs.copy(theme = preview.builtInTheme, customThemeId = "")
+                    else -> screenCoverPrefs
+                }
+            }
+            val activeCustomCoverSpec = remember(screenCoverPrefs, previewCoverOption, activeCoverOptions) {
+                val preview = previewCoverOption
+                when {
+                    preview != null -> preview.customSpec
+                    screenCoverPrefs.customThemeId.isNotBlank() -> activeCoverOptions.firstOrNull {
+                        it.id.equals(screenCoverPrefs.customThemeId, ignoreCase = true)
+                    }?.customSpec
+                    else -> null
+                }
             }
             LaunchedEffect(isFullScreenCoverModuleEnabled) {
                 if (!isFullScreenCoverModuleEnabled) {
                     isScreenCoverCurrentlyOpen = false
                     showCoverUnlockPinDialog = false
-                    previewCoverTheme = null
+                    previewCoverOption = null
                 }
             }
             val rootAuthFlow = remember { AuthManager.authStateFlow(Firebase.auth) }
@@ -528,7 +547,7 @@ class MainActivity : FragmentActivity() {
                         delay(remaining)
                     }
                     if (isFullScreenCoverModuleEnabled && isActivityResumed && !isScreenCoverCurrentlyOpen) {
-                        previewCoverTheme = null
+                        previewCoverOption = null
                         isScreenCoverCurrentlyOpen = true
                     }
                 }
@@ -703,7 +722,7 @@ class MainActivity : FragmentActivity() {
                     ) {
                         val coverPinRequired = isSensitivePinModuleEnabled &&
                             effectiveCoverPrefs.requirePinToUnlock &&
-                            previewCoverTheme == null &&
+                            previewCoverOption == null &&
                             masterSecurityPrefs.pinEnabled &&
                             masterSecurityPrefs.pinHash.isNotBlank()
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -720,6 +739,7 @@ class MainActivity : FragmentActivity() {
                                 pendingAutoStartUpdateDownload = pendingAutoStartUpdateDownload,
                                 onCreditScreenVisibilityChanged = { isCreditScreenActive = it },
                                 onScreenCoverModuleEnabledChanged = { isFullScreenCoverModuleEnabled = it },
+                                onActiveCoverOptionsChanged = { activeCoverOptions = it },
                                 onSensitivePinModuleEnabledChanged = { isSensitivePinModuleEnabled = it },
                                 onScreenPrivacyGuardModuleEnabledChanged = { isScreenPrivacyGuardModuleEnabled = it },
                                 onActiveStoreNameChanged = { name ->
@@ -727,13 +747,13 @@ class MainActivity : FragmentActivity() {
                                 },
                                 onLaunchScreenCoverNow = {
                                     if (isFullScreenCoverModuleEnabled) {
-                                        previewCoverTheme = null
+                                        previewCoverOption = null
                                         isScreenCoverCurrentlyOpen = true
                                     }
                                 },
-                                onPreviewScreenCoverTheme = { theme ->
+                                onPreviewScreenCoverOption = { option ->
                                     if (isFullScreenCoverModuleEnabled) {
-                                        previewCoverTheme = theme
+                                        previewCoverOption = option
                                         isScreenCoverCurrentlyOpen = true
                                     }
                                 },
@@ -747,6 +767,7 @@ class MainActivity : FragmentActivity() {
                             FullScreenCoverOverlay(
                                 visible = isFullScreenCoverModuleEnabled && isScreenCoverCurrentlyOpen,
                                 prefs = effectiveCoverPrefs,
+                                customTheme = activeCustomCoverSpec,
                                 storeName = activeStoreNameForCover,
                                 pinRequired = coverPinRequired,
                                 onRequestUnlock = {
@@ -754,7 +775,7 @@ class MainActivity : FragmentActivity() {
                                         showCoverUnlockPinDialog = true
                                     } else {
                                         isScreenCoverCurrentlyOpen = false
-                                        previewCoverTheme = null
+                                        previewCoverOption = null
                                         lastUserInteractionUptimeMs.value = SystemClock.uptimeMillis()
                                     }
                                 }
@@ -770,7 +791,7 @@ class MainActivity : FragmentActivity() {
                                         if (valid) {
                                             showCoverUnlockPinDialog = false
                                             isScreenCoverCurrentlyOpen = false
-                                            previewCoverTheme = null
+                                            previewCoverOption = null
                                             lastUserInteractionUptimeMs.value = SystemClock.uptimeMillis()
                                             onResult(true, null)
                                         } else {
@@ -780,7 +801,7 @@ class MainActivity : FragmentActivity() {
                                     onBiometricVerified = {
                                         showCoverUnlockPinDialog = false
                                         isScreenCoverCurrentlyOpen = false
-                                        previewCoverTheme = null
+                                        previewCoverOption = null
                                         lastUserInteractionUptimeMs.value = SystemClock.uptimeMillis()
                                     },
                                     onDismiss = { showCoverUnlockPinDialog = false }
@@ -918,11 +939,12 @@ fun AppNavigation(
     pendingAutoStartUpdateDownload: Boolean = false,
     onCreditScreenVisibilityChanged: (Boolean) -> Unit = {},
     onScreenCoverModuleEnabledChanged: (Boolean) -> Unit = {},
+    onActiveCoverOptionsChanged: (List<ResolvedCoverThemeOption>) -> Unit = {},
     onSensitivePinModuleEnabledChanged: (Boolean) -> Unit = {},
     onScreenPrivacyGuardModuleEnabledChanged: (Boolean) -> Unit = {},
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
-    onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
+    onPreviewScreenCoverOption: (ResolvedCoverThemeOption) -> Unit = {},
     onConsumeNotificationDestination: () -> Unit = {}
 ) {
     val auth = Firebase.auth
@@ -982,11 +1004,12 @@ fun AppNavigation(
                     pendingAutoStartUpdateDownload = pendingAutoStartUpdateDownload,
                     onCreditScreenVisibilityChanged = onCreditScreenVisibilityChanged,
                     onScreenCoverModuleEnabledChanged = onScreenCoverModuleEnabledChanged,
+                    onActiveCoverOptionsChanged = onActiveCoverOptionsChanged,
                     onSensitivePinModuleEnabledChanged = onSensitivePinModuleEnabledChanged,
                     onScreenPrivacyGuardModuleEnabledChanged = onScreenPrivacyGuardModuleEnabledChanged,
                     onActiveStoreNameChanged = onActiveStoreNameChanged,
                     onLaunchScreenCoverNow = onLaunchScreenCoverNow,
-                    onPreviewScreenCoverTheme = onPreviewScreenCoverTheme,
+                    onPreviewScreenCoverOption = onPreviewScreenCoverOption,
                     onConsumeNotificationDestination = onConsumeNotificationDestination
                 )
             }
@@ -1037,11 +1060,12 @@ fun BukuKreditWorkspace(
     pendingAutoStartUpdateDownload: Boolean = false,
     onCreditScreenVisibilityChanged: (Boolean) -> Unit = {},
     onScreenCoverModuleEnabledChanged: (Boolean) -> Unit = {},
+    onActiveCoverOptionsChanged: (List<ResolvedCoverThemeOption>) -> Unit = {},
     onSensitivePinModuleEnabledChanged: (Boolean) -> Unit = {},
     onScreenPrivacyGuardModuleEnabledChanged: (Boolean) -> Unit = {},
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
-    onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
+    onPreviewScreenCoverOption: (ResolvedCoverThemeOption) -> Unit = {},
     onConsumeNotificationDestination: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -1237,8 +1261,20 @@ fun BukuKreditWorkspace(
             currentTab = AppTab.DASHBOARD
         }
     }
+    val activeCoverOptionsNow = remember(
+        activeWorkspaceDataNow?.installedModules,
+        activeWorkspaceDataNow?.catalogModules,
+        activeWorkspaceDataNow?.currentRole,
+        activeWorkspaceDataNow?.actorGoogleEmail
+    ) {
+        activeWorkspaceDataNow?.activeCoverThemeOptions()
+            ?: ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) }
+    }
     LaunchedEffect(isCoverModuleEnabled) {
         onScreenCoverModuleEnabledChanged(isCoverModuleEnabled)
+    }
+    LaunchedEffect(activeCoverOptionsNow) {
+        onActiveCoverOptionsChanged(activeCoverOptionsNow)
     }
     LaunchedEffect(isSensitivePinModuleEnabled) {
         onSensitivePinModuleEnabledChanged(isSensitivePinModuleEnabled)
@@ -2696,7 +2732,7 @@ fun BukuKreditWorkspace(
                                                     }
                                                 },
                                                 onLaunchScreenCoverNow = onLaunchScreenCoverNow,
-                                                onPreviewScreenCoverTheme = onPreviewScreenCoverTheme,
+                                                onPreviewScreenCoverOption = onPreviewScreenCoverOption,
                                                 onSaveAppearance = { updated ->
                                                     coroutineScope.launch {
                                                         customizationStore.saveAppearance(updated)

@@ -2774,45 +2774,50 @@ class WorkspaceAccessRepository(
                 "Hanya Super User Utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat menerbitkan modul ke katalog global."
             }
             val docRef = db.collection("appModules").document(moduleId)
-            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            val existingSnap = runCatching { withTimeoutOrNull(4_500L) { docRef.get().await() } }.getOrNull()
+                ?: runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
             if (existingSnap != null && existingSnap.exists()) {
-                docRef.update(
-                    mapOf(
-                        "moduleKey" to finalParsed.moduleKey,
-                        "name" to finalParsed.name.take(80),
-                        "description" to finalParsed.description.take(240),
-                        "category" to finalParsed.category.name,
-                        "version" to finalParsed.version.take(24),
-                        "authorName" to finalParsed.authorName.take(60),
-                        "authorEmail" to selfEmail.take(120),
-                        "packageJson" to finalParsed.normalizedJson,
-                        "active" to active,
-                        "targetScope" to normTarget.scope.name,
-                        "targetRoles" to normTarget.roles,
-                        "targetAccountKeys" to normTarget.accountKeys,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                withTimeoutOrNull(8_000L) {
+                    docRef.update(
+                        mapOf(
+                            "moduleKey" to finalParsed.moduleKey,
+                            "name" to finalParsed.name.take(80),
+                            "description" to finalParsed.description.take(240),
+                            "category" to finalParsed.category.name,
+                            "version" to finalParsed.version.take(24),
+                            "authorName" to finalParsed.authorName.take(60),
+                            "authorEmail" to selfEmail.take(120),
+                            "packageJson" to finalParsed.normalizedJson,
+                            "active" to active,
+                            "targetScope" to normTarget.scope.name,
+                            "targetRoles" to normTarget.roles,
+                            "targetAccountKeys" to normTarget.accountKeys,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             } else {
-                docRef.set(
-                    mapOf(
-                        "moduleKey" to finalParsed.moduleKey,
-                        "name" to finalParsed.name.take(80),
-                        "description" to finalParsed.description.take(240),
-                        "category" to finalParsed.category.name,
-                        "version" to finalParsed.version.take(24),
-                        "authorName" to finalParsed.authorName.take(60),
-                        "authorEmail" to selfEmail.take(120),
-                        "packageJson" to finalParsed.normalizedJson,
-                        "active" to active,
-                        "targetScope" to normTarget.scope.name,
-                        "targetRoles" to normTarget.roles,
-                        "targetAccountKeys" to normTarget.accountKeys,
-                        "createdByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                withTimeoutOrNull(8_000L) {
+                    docRef.set(
+                        mapOf(
+                            "moduleKey" to finalParsed.moduleKey,
+                            "name" to finalParsed.name.take(80),
+                            "description" to finalParsed.description.take(240),
+                            "category" to finalParsed.category.name,
+                            "version" to finalParsed.version.take(24),
+                            "authorName" to finalParsed.authorName.take(60),
+                            "authorEmail" to selfEmail.take(120),
+                            "packageJson" to finalParsed.normalizedJson,
+                            "active" to active,
+                            "targetScope" to normTarget.scope.name,
+                            "targetRoles" to normTarget.roles,
+                            "targetAccountKeys" to normTarget.accountKeys,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(moduleId)
         } catch (e: CancellationException) {
@@ -2915,45 +2920,50 @@ class WorkspaceAccessRepository(
             val uid = requireSignedInUid()
             require(workspaceId.isNotBlank()) { "Workspace tidak valid." }
             val docRef = db.collection("users").document(workspaceId).collection("installedModules").document(moduleId)
-            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            val existingSnap = runCatching { withTimeoutOrNull(4_500L) { docRef.get().await() } }.getOrNull()
+                ?: runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
             if (existingSnap != null && existingSnap.exists()) {
-                docRef.update(
-                    mapOf(
-                        "moduleKey" to finalParsed.moduleKey,
-                        "name" to finalParsed.name.take(80),
-                        "description" to finalParsed.description.take(240),
-                        "category" to finalParsed.category.name,
-                        "version" to finalParsed.version.take(24),
-                        "packageJson" to finalParsed.normalizedJson,
-                        "enabled" to enabled,
-                        "sourceType" to sourceType.name,
-                        "targetScope" to normTarget.scope.name,
-                        "targetRoles" to normTarget.roles,
-                        "targetAccountKeys" to normTarget.accountKeys,
-                        "installedByUid" to uid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                withTimeoutOrNull(8_000L) {
+                    docRef.update(
+                        mapOf(
+                            "moduleKey" to finalParsed.moduleKey,
+                            "name" to finalParsed.name.take(80),
+                            "description" to finalParsed.description.take(240),
+                            "category" to finalParsed.category.name,
+                            "version" to finalParsed.version.take(24),
+                            "packageJson" to finalParsed.normalizedJson,
+                            "enabled" to enabled,
+                            "sourceType" to sourceType.name,
+                            "targetScope" to normTarget.scope.name,
+                            "targetRoles" to normTarget.roles,
+                            "targetAccountKeys" to normTarget.accountKeys,
+                            "installedByUid" to uid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             } else {
-                docRef.set(
-                    mapOf(
-                        "userId" to workspaceId,
-                        "moduleKey" to finalParsed.moduleKey,
-                        "name" to finalParsed.name.take(80),
-                        "description" to finalParsed.description.take(240),
-                        "category" to finalParsed.category.name,
-                        "version" to finalParsed.version.take(24),
-                        "packageJson" to finalParsed.normalizedJson,
-                        "enabled" to enabled,
-                        "sourceType" to sourceType.name,
-                        "targetScope" to normTarget.scope.name,
-                        "targetRoles" to normTarget.roles,
-                        "targetAccountKeys" to normTarget.accountKeys,
-                        "installedByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                withTimeoutOrNull(8_000L) {
+                    docRef.set(
+                        mapOf(
+                            "userId" to workspaceId,
+                            "moduleKey" to finalParsed.moduleKey,
+                            "name" to finalParsed.name.take(80),
+                            "description" to finalParsed.description.take(240),
+                            "category" to finalParsed.category.name,
+                            "version" to finalParsed.version.take(24),
+                            "packageJson" to finalParsed.normalizedJson,
+                            "enabled" to enabled,
+                            "sourceType" to sourceType.name,
+                            "targetScope" to normTarget.scope.name,
+                            "targetRoles" to normTarget.roles,
+                            "targetAccountKeys" to normTarget.accountKeys,
+                            "installedByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(moduleId)
         } catch (e: CancellationException) {

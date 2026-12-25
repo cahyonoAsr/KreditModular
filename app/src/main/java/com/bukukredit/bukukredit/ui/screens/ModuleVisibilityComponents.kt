@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -183,12 +185,18 @@ fun BuiltInModuleVisibilityCard(
     onToggleForSelectedTarget: (Boolean) -> Unit,
     onToggleForRole: (WorkspaceRole, Boolean) -> Unit,
     onExport: () -> Unit,
+    onEditJson: (() -> Unit)? = null,
     onDeleteExplicitRule: (() -> Unit)?,
     onPermanentUninstall: (() -> Unit)? = null,
     onReinstall: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val targetValid = selectedTarget.isValidSelection()
+    val metaOverride = remember(data.installedModules, data.catalogModules, feature) {
+        data.featureMetadataOverride(feature)
+    }
+    val displayTitle = metaOverride?.name ?: feature.title
+    val displayDescription = metaOverride?.description ?: feature.description
     val previewEnabled = remember(data, feature, selectedTarget, registeredAccounts) {
         evaluateFeaturePreviewForTarget(data, feature, selectedTarget, registeredAccounts)
     }
@@ -238,7 +246,7 @@ fun BuiltInModuleVisibilityCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = feature.title,
+                            text = displayTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
@@ -247,6 +255,7 @@ fun BuiltInModuleVisibilityCard(
                         )
                     }
                     Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -260,6 +269,34 @@ fun BuiltInModuleVisibilityCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
+                        }
+                        if (metaOverride != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "JSON v${metaOverride.version}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (metaOverride.customThemesCount > 0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "+${metaOverride.customThemesCount} Tema",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                         }
                         if (previewUninstalled) {
                             Surface(
@@ -279,7 +316,7 @@ fun BuiltInModuleVisibilityCard(
                         }
                     }
                     Text(
-                        text = feature.description,
+                        text = displayDescription,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -412,6 +449,19 @@ fun BuiltInModuleVisibilityCard(
                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Ekspor")
+                }
+                if (onEditJson != null) {
+                    FilledTonalButton(
+                        onClick = onEditJson,
+                        enabled = !isMutating && targetValid,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("edit_builtin_json_${feature.name.lowercase()}")
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit JSON")
+                    }
                 }
                 if (onDeleteExplicitRule != null) {
                     TextButton(

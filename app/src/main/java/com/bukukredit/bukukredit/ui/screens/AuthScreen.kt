@@ -1,5 +1,6 @@
 package com.bukukredit.bukukredit.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -266,6 +267,13 @@ fun AuthScreen(
             }
         )
         return
+    }
+
+    // Prevent accidental app exit while initial Google Sign-In is in progress or while Sign Up card is expanded
+    BackHandler(enabled = isLoading || showSignUpCard) {
+        if (!isLoading && showSignUpCard) {
+            showSignUpCard = false
+        }
     }
 
     val scrollState = rememberScrollState()
@@ -613,6 +621,13 @@ private fun SuperUserPreLoginRegistrationScreen(
     var showConfirmPassword by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
+    // Intercept system back gesture so registration returns to login card instead of exiting the app
+    BackHandler(enabled = true) {
+        if (!isLoading) {
+            onBack()
+        }
+    }
+
     val scrollState = rememberScrollState()
     BindScrollPerformanceGate(scrollState)
 
@@ -940,12 +955,14 @@ private fun SuperUserPreLoginRegistrationScreen(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = displayError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = displayError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1027,31 +1044,33 @@ private fun SuperUserPreLoginRegistrationScreen(
                     }
                 }
 
-                OutlinedButton(
-                    enabled = !isLoading,
-                    onClick = {
-                        validateAndBuildDraft()?.let(onSubmitViaBrowser)
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, sectionColor.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("pre_reg_submit_browser_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Public,
-                        contentDescription = null,
-                        tint = sectionColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Verifikasi via Browser Google",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = sectionColor
-                    )
+                if (!errorMessage.isNullOrBlank()) {
+                    OutlinedButton(
+                        enabled = !isLoading,
+                        onClick = {
+                            validateAndBuildDraft()?.let(onSubmitViaBrowser)
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, sectionColor.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("pre_reg_submit_browser_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = sectionColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Verifikasi via Browser Google",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = sectionColor
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

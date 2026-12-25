@@ -29,6 +29,10 @@
 
 # 2. Firebase & Google Play Services (Firestore, Auth, Messaging, Remote Config, App Check, reCAPTCHA)
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.auth.** { *; }
+-keep class com.google.android.gms.auth.** { *; }
+-keep class com.google.android.gms.common.api.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
 -dontwarn com.google.firebase.**
 -dontwarn com.google.android.gms.**
 -dontwarn com.google.android.recaptcha.**
@@ -43,10 +47,12 @@
     volatile <fields>;
 }
 
-# 4. AndroidX Credentials, Biometric & Compose
+# 4. AndroidX Credentials, Biometric & Compose (penting untuk Google Sign-In in-app di build R8)
 -keep class androidx.credentials.** { *; }
+-keep class androidx.credentials.playservices.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.biometric.** { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.AuthManager { *; }
 
 # 5. Pertahankan model pengaturan & serialisasi util/service untuk R8 full mode
 -keep class com.bukukredit.bukukredit.util.MasterSecurityPreferences { *; }

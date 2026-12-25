@@ -144,6 +144,14 @@ fun ModuleStoreDialog(
     var retargetingInstalled by remember { mutableStateOf<InstalledWorkspaceModule?>(null) }
     var retargetingCatalog by remember { mutableStateOf<AppCatalogModule?>(null) }
     var pendingImpactAction by remember { mutableStateOf<Pair<ModuleImpactReport, () -> Unit>?>(null) }
+    var inlineBanner by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    fun reportStatus(ok: Boolean, msg: String) {
+        if (msg.isNotBlank()) {
+            inlineBanner = ok to msg
+            onMessage(msg)
+        }
+    }
 
     val hiddenFeaturesCount = remember(data, featureTargetSpec, registeredAccounts) {
         BuiltInFeatureModule.entries.count { feat ->
@@ -193,17 +201,24 @@ fun ModuleStoreDialog(
     ) { uri ->
         if (uri != null) {
             readModuleJsonUri(context, uri).onSuccess { rawJson ->
-                val check = ModulePackageCodec.parsePackageJson(rawJson)
+                val check = ModulePackageCodec.parsePackageOrBundleJson(rawJson)
                 if (check.isSuccess) {
-                    val parsed = check.getOrThrow()
-                    editorJsonText = parsed.normalizedJson
-                    editorInitialTarget = parsed.target
+                    val parsedList = check.getOrThrow()
+                    if (parsedList.size == 1) {
+                        val parsed = parsedList.first()
+                        editorJsonText = parsed.normalizedJson
+                        editorInitialTarget = parsed.target
+                        pendingExportCategory = parsed.category
+                    } else {
+                        editorJsonText = rawJson.trim()
+                        editorInitialTarget = parsedList.firstOrNull()?.target ?: ModuleTargetSpec()
+                    }
                     showPasteEditor = true
                 } else {
-                    onMessage(check.exceptionOrNull()?.localizedMessage ?: "File modul tidak valid.")
+                    reportStatus(false, check.exceptionOrNull()?.localizedMessage ?: "File modul tidak valid.")
                 }
             }.onFailure { err ->
-                onMessage(err.localizedMessage ?: "Gagal membaca file modul.")
+                reportStatus(false, err.localizedMessage ?: "Gagal membaca file modul.")
             }
         }
     }
@@ -216,8 +231,8 @@ fun ModuleStoreDialog(
         if (uri != null) {
             val content = customContent ?: ModulePackageCodec.sampleTemplateJson(pendingExportCategory)
             writeModuleJsonUri(context, uri, content)
-                .onSuccess { onMessage("File paket modul (.bkmod.json) berhasil diekspor.") }
-                .onFailure { onMessage(it.localizedMessage ?: "Gagal menyimpan file ekspor modul.") }
+                .onSuccess { reportStatus(true, "File paket modul (.bkmod.json) berhasil diekspor.") }
+                .onFailure { reportStatus(false, it.localizedMessage ?: "Gagal menyimpan file ekspor modul.") }
         }
     }
 
@@ -303,6 +318,54 @@ fun ModuleStoreDialog(
                         modifier = Modifier.testTag("module_store_tab_archive"),
                         text = { Text("Arsip (${data.archivedModules.size})", maxLines = 1) }
                     )
+                }
+
+                inlineBanner?.let { (isSuccess, bannerMsg) ->
+                    Surface(
+                        color = if (isSuccess) {
+                            LedgerTokens.InflowGreen.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.errorContainer
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("module_store_inline_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = if (isSuccess) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = bannerMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSuccess) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { inlineBanner = null },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Tutup pesan status",
+                                    tint = if (isSuccess) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (selectedTab == 0) {
@@ -599,12 +662,28 @@ fun ModuleStoreDialog(
                                         }
                                     },
                                     onExport = {
-                                        pendingCustomExportJson = ModulePackageCodec.buildFeatureTogglePackageJson(
-                                            feature = feature,
-                                            enabled = isEnabled,
-                                            target = featureTargetSpec
-                                        )
+                                        val activeJson = explicitInstalledRule?.packageJson?.takeIf { it.isNotBlank() }
+                                            ?: explicitCatalogRule?.packageJson?.takeIf { it.isNotBlank() }
+                                            ?: ModulePackageCodec.buildFeatureTogglePackageJson(
+                                                feature = feature,
+                                                enabled = isEnabled,
+                                                target = featureTargetSpec
+                                            )
+                                        pendingCustomExportJson = activeJson
                                         exportJsonLauncher.launch("${ruleKey}.bkmod.json")
+                                    },
+                                    onEditJson = {
+                                        val activeJson = explicitInstalledRule?.packageJson?.takeIf { it.isNotBlank() }
+                                            ?: explicitCatalogRule?.packageJson?.takeIf { it.isNotBlank() }
+                                            ?: ModulePackageCodec.buildFeatureTogglePackageJson(
+                                                feature = feature,
+                                                enabled = isEnabled,
+                                                target = featureTargetSpec
+                                            )
+                                        editorJsonText = activeJson
+                                        editorInitialTarget = featureTargetSpec
+                                        pendingExportCategory = AppModuleCategory.FEATURE_TOGGLE
+                                        showPasteEditor = true
                                     },
                                     onDeleteExplicitRule = if (explicitCatalogRule != null || explicitInstalledRule != null) {
                                         {
@@ -998,11 +1077,13 @@ fun ModuleStoreDialog(
             onDismiss = { showPasteEditor = false },
             onConfirm = { jsonText, target, publishToCloud, alsoInstallToOwn ->
                 if (publishToCloud) {
-                    onPublishModuleJson(jsonText, target, alsoInstallToOwn) { ok, _ ->
+                    onPublishModuleJson(jsonText, target, alsoInstallToOwn) { ok, msg ->
+                        reportStatus(ok, msg)
                         if (ok) showPasteEditor = false
                     }
                 } else {
-                    onUploadModuleJson(jsonText, target) { ok, _ ->
+                    onUploadModuleJson(jsonText, target) { ok, msg ->
+                        reportStatus(ok, msg)
                         if (ok) showPasteEditor = false
                     }
                 }

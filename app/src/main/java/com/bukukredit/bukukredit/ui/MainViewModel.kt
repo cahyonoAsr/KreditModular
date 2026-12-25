@@ -385,6 +385,44 @@ data class LedgerWorkspaceData(
         }
     }
 
+    fun activeScreenCoverThemes(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): List<com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme> {
+        return ModulePackageCodec.resolveActiveCoverThemes(
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+    }
+
+    fun activeCoverThemeOptions(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): List<com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption> {
+        return ModulePackageCodec.resolveActiveCoverThemeOptions(
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+    }
+
+    fun featureMetadataOverride(
+        feature: BuiltInFeatureModule,
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): ModulePackageCodec.FeatureMetadataOverride? {
+        return ModulePackageCodec.resolveFeatureMetadataOverride(
+            feature = feature,
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+    }
+
     fun effectiveCustomModules(
         forRole: WorkspaceRole = currentRole,
         forIdentifiers: Set<String> = actorIdentifiers()
@@ -728,7 +766,18 @@ class MainViewModel(
                 core.copy(dailyRemittances = remittances)
             }.combine(repository.observeRegions(workspaceId).onStart { emit(emptyList()) }) { core, regions ->
                 core.copy(regions = regions)
-            }.combine(accessRepository.observeInstalledWorkspaceModules(workspaceId).onStart { emit(emptyList()) }) { core, installedMods ->
+            }.combine(
+                combine(
+                    accessRepository.observeInstalledWorkspaceModules(workspaceId).onStart { emit(emptyList()) },
+                    customizationStore.localModuleOverridesFlow
+                ) { remoteMods, localOverrides ->
+                    mergeInstalledWithLocalOverrides(
+                        workspaceId = workspaceId,
+                        remoteModules = remoteMods,
+                        localOverrides = localOverrides
+                    )
+                }
+            ) { core, installedMods ->
                 core.copy(installedModules = installedMods)
             }.distinctUntilChanged()
 
@@ -5776,11 +5825,64 @@ class MainViewModel(
 
     // --- Declarative JSON Module Catalog & Targeted Per-Account/Role Module Management ---
 
+    private fun applyInstantLocalModuleOverride(
+        workspaceId: String,
+        parsed: ModulePackageCodec.ParsedModulePackage,
+        target: ModuleTargetSpec,
+        sourceType: ModuleSourceType,
+        enabled: Boolean
+    ) {
+        val normTarget = target.normalized()
+        val finalParsed = parsed.withTarget(normTarget)
+        val nowTs = com.google.firebase.Timestamp.now()
+        customizationStore.upsertLocalModuleOverride(
+            InstalledWorkspaceModule(
+                id = finalParsed.moduleKey,
+                userId = workspaceId,
+                moduleKey = finalParsed.moduleKey,
+                name = finalParsed.name.take(80),
+                description = finalParsed.description.take(240),
+                category = finalParsed.category.name,
+                version = finalParsed.version.take(24),
+                packageJson = finalParsed.normalizedJson,
+                enabled = enabled,
+                sourceType = sourceType.name,
+                targetScope = normTarget.scope.name,
+                targetRoles = normTarget.roles,
+                targetAccountKeys = normTarget.accountKeys,
+                installedByUid = currentUserId,
+                createdAt = nowTs,
+                updatedAt = nowTs
+            )
+        )
+        customizationStore.removeArchivedModule(finalParsed.moduleKey)
+    }
+
+    private suspend fun applyCoverThemeAutoSelectIfSpecified(parsed: ModulePackageCodec.ParsedModulePackage) {
+        val toggle = parsed.payload as? ModulePackageCodec.ModulePayload.FeatureToggle ?: return
+        if (toggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER || toggle.uninstalled || !toggle.defaultEnabled) return
+        val wantedId = toggle.defaultCoverThemeId.trim()
+        if (wantedId.isEmpty()) return
+        val currentPrefs = customizationStore.screenCoverFlow.value
+        val matchedCustom = toggle.customCoverThemes.firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
+        val matchedBuiltIn = com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.entries.firstOrNull {
+            it.name.equals(wantedId, ignoreCase = true)
+        }
+        when {
+            matchedCustom != null -> {
+                customizationStore.saveScreenCover(currentPrefs.copy(customThemeId = matchedCustom.id))
+            }
+            matchedBuiltIn != null -> {
+                customizationStore.saveScreenCover(currentPrefs.copy(theme = matchedBuiltIn, customThemeId = ""))
+            }
+        }
+    }
+
     fun publishCatalogModuleFromJson(
         rawJson: String,
         active: Boolean = true,
         target: ModuleTargetSpec? = null,
-        alsoInstallToOwnWorkspace: Boolean = false,
+        alsoInstallToOwnWorkspace: Boolean = true,
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         if (!isMasterGoogleOwner) {
@@ -5790,15 +5892,16 @@ class MainViewModel(
             onResult(false, msg)
             return
         }
-        val parsed = ModulePackageCodec.parsePackageJson(rawJson).getOrElse { err ->
+        val parsedList = ModulePackageCodec.parsePackageOrBundleJson(rawJson).getOrElse { err ->
             emitSound(SoundEvent.WARNING_ERROR)
             val msg = err.localizedMessage ?: "Paket JSON modul tidak valid."
             _snackbarMessage.value = msg
             onResult(false, msg)
             return
         }
-        val resolvedTarget = (target ?: parsed.target).normalized()
-        if (!resolvedTarget.isValidSelection()) {
+        val isSingle = parsedList.size == 1
+        val overrideTarget = target?.normalized()
+        if (overrideTarget != null && !overrideTarget.isValidSelection()) {
             emitSound(SoundEvent.WARNING_ERROR)
             val msg = "Pilih minimal satu peran atau akun terdaftar untuk sasaran modul."
             _snackbarMessage.value = msg
@@ -5806,34 +5909,76 @@ class MainViewModel(
             return
         }
         val data = currentSuccessData()
+        val workspaceId = data?.activeWorkspaceId ?: currentUserId
         viewModelScope.launch {
             _isMutating.value = true
-            val res = accessRepository.publishOrUpdateCatalogModule(
-                parsed = parsed,
-                active = active,
-                target = resolvedTarget
-            )
-            if (res.isSuccess && alsoInstallToOwnWorkspace && data != null) {
-                accessRepository.installOrUploadWorkspaceModule(
-                    workspaceId = data.activeWorkspaceId,
+            var cloudSuccessCount = 0
+            var cloudFailMsg: String? = null
+            var customThemesTotal = 0
+
+            for (parsed in parsedList) {
+                val resolvedTarget = (if (isSingle && overrideTarget != null) overrideTarget else parsed.target).normalized()
+                if (!resolvedTarget.isValidSelection()) continue
+                val togglePayload = parsed.payload as? ModulePackageCodec.ModulePayload.FeatureToggle
+                val effectiveEnabled = if (togglePayload != null) {
+                    !togglePayload.uninstalled && togglePayload.defaultEnabled
+                } else {
+                    active
+                }
+                customThemesTotal += togglePayload?.customCoverThemes?.size ?: 0
+
+                // 1. Apply IMMEDIATELY to local MMKV override so UI reflects changes in <10ms (online & offline!)
+                applyInstantLocalModuleOverride(
+                    workspaceId = workspaceId,
                     parsed = parsed,
+                    target = resolvedTarget,
                     sourceType = ModuleSourceType.CATALOG,
-                    enabled = true,
+                    enabled = effectiveEnabled
+                )
+                applyCoverThemeAutoSelectIfSpecified(parsed)
+
+                // 2. Sync to Firestore Cloud Catalog + Workspace
+                val res = accessRepository.publishOrUpdateCatalogModule(
+                    parsed = parsed,
+                    active = active,
                     target = resolvedTarget
                 )
+                if (res.isSuccess) {
+                    cloudSuccessCount++
+                    if (alsoInstallToOwnWorkspace && workspaceId.isNotBlank()) {
+                        accessRepository.installOrUploadWorkspaceModule(
+                            workspaceId = workspaceId,
+                            parsed = parsed,
+                            sourceType = ModuleSourceType.CATALOG,
+                            enabled = effectiveEnabled,
+                            target = resolvedTarget
+                        )
+                    }
+                } else {
+                    cloudFailMsg = res.exceptionOrNull()?.localizedMessage
+                }
             }
+
             _isMutating.value = false
-            res.onSuccess {
-                emitSound(SoundEvent.RECORD_SAVED)
-                val msg = "Modul \"${parsed.name}\" diterbitkan untuk ${resolvedTarget.summaryLabel()}."
-                _snackbarMessage.value = msg
-                onResult(true, msg)
-            }.onFailure { err ->
-                emitSound(SoundEvent.WARNING_ERROR)
-                val msg = err.localizedMessage ?: "Gagal menerbitkan modul."
-                _snackbarMessage.value = msg
-                onResult(false, msg)
+            emitSound(SoundEvent.RECORD_SAVED)
+            val extraHint = if (customThemesTotal > 0) " (+$customThemesTotal tema animasi JSON)" else ""
+            val msg = when {
+                parsedList.size > 1 && cloudSuccessCount == parsedList.size ->
+                    "${parsedList.size} modul JSON berhasil diterapkan & diterbitkan ke cloud$extraHint."
+                parsedList.size > 1 ->
+                    "${parsedList.size} modul JSON langsung aktif di perangkat$extraHint ($cloudSuccessCount tersinkron ke cloud)."
+                cloudSuccessCount > 0 -> {
+                    val first = parsedList.first()
+                    val tLabel = (overrideTarget ?: first.target).normalized().summaryLabel()
+                    "Modul \"${first.name}\" v${first.version} aktif & diterbitkan untuk $tLabel$extraHint."
+                }
+                else -> {
+                    val first = parsedList.first()
+                    "Modul \"${first.name}\" v${first.version} langsung aktif lokal$extraHint (cloud: ${cloudFailMsg ?: "menunggu koneksi"})."
+                }
             }
+            _snackbarMessage.value = msg
+            onResult(true, msg)
         }
     }
 
@@ -5901,6 +6046,8 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
+            val key = module.moduleKey.ifBlank { module.id }
+            customizationStore.removeLocalModuleOverride(key)
             val res = accessRepository.deleteCatalogModule(module.id)
             _isMutating.value = false
             res.onSuccess {
@@ -5929,15 +6076,16 @@ class MainViewModel(
             onResult(false, msg)
             return
         }
-        val parsed = ModulePackageCodec.parsePackageJson(rawJson).getOrElse { err ->
+        val parsedList = ModulePackageCodec.parsePackageOrBundleJson(rawJson).getOrElse { err ->
             emitSound(SoundEvent.WARNING_ERROR)
             val msg = err.localizedMessage ?: "File modul tidak valid."
             _snackbarMessage.value = msg
             onResult(false, msg)
             return
         }
-        val resolvedTarget = (target ?: parsed.target).normalized()
-        if (!resolvedTarget.isValidSelection()) {
+        val isSingle = parsedList.size == 1
+        val overrideTarget = target?.normalized()
+        if (overrideTarget != null && !overrideTarget.isValidSelection()) {
             emitSound(SoundEvent.WARNING_ERROR)
             val msg = "Pilih minimal satu peran atau akun terdaftar untuk sasaran modul."
             _snackbarMessage.value = msg
@@ -5946,25 +6094,49 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
-            val res = accessRepository.installOrUploadWorkspaceModule(
-                workspaceId = data.activeWorkspaceId,
-                parsed = parsed,
-                sourceType = ModuleSourceType.LOCAL_UPLOAD,
-                enabled = true,
-                target = resolvedTarget
-            )
-            _isMutating.value = false
-            res.onSuccess {
-                emitSound(SoundEvent.RECORD_SAVED)
-                val msg = "Modul \"${parsed.name}\" dipasang untuk ${resolvedTarget.summaryLabel()}."
-                _snackbarMessage.value = msg
-                onResult(true, msg)
-            }.onFailure { err ->
-                emitSound(SoundEvent.WARNING_ERROR)
-                val msg = err.localizedMessage ?: "Gagal memasang modul."
-                _snackbarMessage.value = msg
-                onResult(false, msg)
+            var customThemesTotal = 0
+            for (parsed in parsedList) {
+                val resolvedTarget = (if (isSingle && overrideTarget != null) overrideTarget else parsed.target).normalized()
+                if (!resolvedTarget.isValidSelection()) continue
+                val togglePayload = parsed.payload as? ModulePackageCodec.ModulePayload.FeatureToggle
+                val effectiveEnabled = if (togglePayload != null) {
+                    !togglePayload.uninstalled && togglePayload.defaultEnabled
+                } else {
+                    true
+                }
+                customThemesTotal += togglePayload?.customCoverThemes?.size ?: 0
+
+                // 1. Instant MMKV persistence so JSON updates take effect immediately offline & online!
+                applyInstantLocalModuleOverride(
+                    workspaceId = data.activeWorkspaceId,
+                    parsed = parsed,
+                    target = resolvedTarget,
+                    sourceType = ModuleSourceType.LOCAL_UPLOAD,
+                    enabled = effectiveEnabled
+                )
+                applyCoverThemeAutoSelectIfSpecified(parsed)
+
+                // 2. Best-effort sync to workspace Firestore
+                accessRepository.installOrUploadWorkspaceModule(
+                    workspaceId = data.activeWorkspaceId,
+                    parsed = parsed,
+                    sourceType = ModuleSourceType.LOCAL_UPLOAD,
+                    enabled = effectiveEnabled,
+                    target = resolvedTarget
+                )
             }
+            _isMutating.value = false
+            emitSound(SoundEvent.RECORD_SAVED)
+            val extraHint = if (customThemesTotal > 0) " (+$customThemesTotal tema animasi JSON)" else ""
+            val msg = if (parsedList.size > 1) {
+                "${parsedList.size} modul JSON berhasil dipasang & langsung aktif$extraHint."
+            } else {
+                val first = parsedList.first()
+                val tLabel = (overrideTarget ?: first.target).normalized().summaryLabel()
+                "Modul \"${first.name}\" v${first.version} dipasang & langsung aktif untuk $tLabel$extraHint."
+            }
+            _snackbarMessage.value = msg
+            onResult(true, msg)
         }
     }
 
@@ -6070,9 +6242,13 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
+            val modKey = module.id.ifBlank { module.moduleKey }
+            customizationStore.upsertLocalModuleOverride(
+                module.copy(id = modKey, moduleKey = modKey, enabled = enabled, updatedAt = com.google.firebase.Timestamp.now())
+            )
             val res = accessRepository.toggleWorkspaceModuleEnabled(
                 workspaceId = data.activeWorkspaceId,
-                moduleId = module.id.ifBlank { module.moduleKey },
+                moduleId = modKey,
                 enabled = enabled
             )
             _isMutating.value = false
@@ -6098,9 +6274,11 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
+            val key = module.id.ifBlank { module.moduleKey }
+            customizationStore.removeLocalModuleOverride(key)
             val res = accessRepository.uninstallWorkspaceModule(
                 workspaceId = data.activeWorkspaceId,
-                moduleId = module.id.ifBlank { module.moduleKey }
+                moduleId = key
             )
             _isMutating.value = false
             res.onSuccess {
@@ -6163,6 +6341,8 @@ class MainViewModel(
                 ) else r2
                 r3
             } else {
+                val ruleKey = ModulePackageCodec.buildFeatureRuleModuleKey(feature, normTarget)
+                customizationStore.removeLocalModuleOverride(ruleKey)
                 accessRepository.setBuiltInFeatureModuleEnabled(
                     workspaceId = data.activeWorkspaceId,
                     feature = feature,
@@ -6215,6 +6395,7 @@ class MainViewModel(
                 uninstalled = false
             )
             val ruleKey = ModulePackageCodec.buildFeatureRuleModuleKey(feature, normTarget)
+            customizationStore.removeLocalModuleOverride(ruleKey)
             val res = accessRepository.setBuiltInFeatureModuleEnabled(
                 workspaceId = data.activeWorkspaceId,
                 feature = feature,
@@ -6264,6 +6445,7 @@ class MainViewModel(
         viewModelScope.launch {
             _isMutating.value = true
             val ruleKey = ModulePackageCodec.buildFeatureRuleModuleKey(feature, normTarget)
+            customizationStore.removeLocalModuleOverride(ruleKey)
             val res = accessRepository.setBuiltInFeatureModuleEnabled(
                 workspaceId = data.activeWorkspaceId,
                 feature = feature,
@@ -6300,6 +6482,7 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
+            customizationStore.removeLocalModuleOverride(key)
             val localRes = accessRepository.uninstallWorkspaceModule(data.activeWorkspaceId, module.id.ifBlank { key })
             if (alsoDeleteCatalogIfPresent && matchingCatalog != null) {
                 accessRepository.deleteCatalogModule(matchingCatalog.id.ifBlank { key })
@@ -6342,6 +6525,7 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
+            customizationStore.removeLocalModuleOverride(key)
             val res = accessRepository.deleteCatalogModule(module.id.ifBlank { key })
             if (matchingLocal != null) {
                 accessRepository.uninstallWorkspaceModule(data.activeWorkspaceId, matchingLocal.id.ifBlank { key })
@@ -6488,6 +6672,34 @@ internal fun buildActorIdentifiers(
         addId(staffSession.firebaseUid)
         addId(linkedStaffUsernameHint)
     }
+}
+
+internal fun mergeInstalledWithLocalOverrides(
+    workspaceId: String,
+    remoteModules: List<InstalledWorkspaceModule>,
+    localOverrides: List<InstalledWorkspaceModule>
+): List<InstalledWorkspaceModule> {
+    if (localOverrides.isEmpty()) return remoteModules
+    val mergedByKey = linkedMapOf<String, InstalledWorkspaceModule>()
+    remoteModules.forEach { mod ->
+        val k = mod.moduleKey.ifBlank { mod.id }.trim().lowercase()
+        if (k.isNotEmpty()) mergedByKey[k] = mod
+    }
+    localOverrides.forEach { local ->
+        if (local.userId.isNotBlank() && local.userId != workspaceId) return@forEach
+        val k = local.moduleKey.ifBlank { local.id }.trim().lowercase()
+        if (k.isEmpty()) return@forEach
+        val existing = mergedByKey[k]
+        val localTime = local.updatedAt?.toDate()?.time ?: 0L
+        val existingTime = existing?.updatedAt?.toDate()?.time ?: 0L
+        if (existing == null || localTime >= existingTime) {
+            mergedByKey[k] = local
+        }
+    }
+    return mergedByKey.values.sortedWith(
+        compareBy<InstalledWorkspaceModule> { it.category }
+            .thenBy { it.name.lowercase() }
+    )
 }
 
 internal fun resolveFeatureRuleWinner(

@@ -68,7 +68,7 @@ object AuthManager {
         onAuthSuccess: () -> Unit,
         onAuthError: (String) -> Unit
     ) {
-        val pendingTask = Firebase.auth.pendingAuthResult ?: return
+        val pendingTask = runCatching { Firebase.auth.pendingAuthResult }.getOrNull() ?: return
         scope.launch {
             try {
                 val result = pendingTask.await()
@@ -136,6 +136,12 @@ object AuthManager {
         }
     }
 
+    /**
+     * Policy flag: interactive initial Google Sign-In stays 100% inside the app via native
+     * Jetpack Credential Manager and NEVER auto-exits to an external browser on error.
+     */
+    internal fun shouldAutoLaunchExternalBrowserOnCredentialError(): Boolean = false
+
     fun onGoogleSignInClicked(
         context: Context,
         credentialManager: CredentialManager,
@@ -157,15 +163,11 @@ object AuthManager {
             ""
         }
         if (clientId.isBlank()) {
-            // Fallback directly to Firebase Auth Google OAuth2 provider
-            onGoogleWebSignInClicked(
-                context = activity,
-                scope = scope,
-                loginHintEmail = loginHintEmail,
-                isRegistrationFlow = isRegistrationFlow,
-                onAuthSuccess = onAuthSuccess,
-                onAuthError = onAuthError,
-                onAuthCancelled = onAuthCancelled
+            val sha1 = readRuntimeSigningSha1(activity)
+            val shaLine = if (sha1.isNotBlank()) "\n\nSHA-1 APK terpasang:\n$sha1" else ""
+            onAuthError(
+                "Konfigurasi Google Sign-In (default_web_client_id) belum tersedia di APK ini. " +
+                    "Pastikan secret GOOGLE_SERVICES_JSON pada build GitHub sesuai dengan Firebase project terbaru.$shaLine"
             )
             return
         }
@@ -197,49 +199,20 @@ object AuthManager {
             } catch (e: GetCredentialCancellationException) {
                 val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
                 val cancelDetail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message
-                if (isLikelyConfigOrReauthError(cancelDetail) || elapsedMs < 2000L) {
-                    Log.w(
-                        TAG,
-                        "Play Services Credential Manager closed rapidly (${elapsedMs}ms: $cancelDetail); switching to Firebase Google Web OAuth fallback",
-                        e
-                    )
-                    runWebGoogleOAuthFallback(
-                        activity = activity,
-                        loginHintEmail = loginHintEmail,
-                        isRegistrationFlow = isRegistrationFlow,
-                        originalError = e,
-                        onAuthSuccess = onAuthSuccess,
-                        onAuthError = onAuthError,
-                        onAuthCancelled = onAuthCancelled
-                    )
+                Log.w(TAG, "Google Sign-In flow cancelled or dismissed (${elapsedMs}ms): $cancelDetail", e)
+                if (isLikelyConfigOrReauthError(cancelDetail) || elapsedMs < 1200L) {
+                    // Stay 100% in-app: show clear diagnostic without launching external browser
+                    onAuthError(formatGoogleSignInError(activity, e, isRegistrationFlow))
                 } else {
-                    Log.w(TAG, "Google Sign-In flow cancelled or dismissed: $cancelDetail", e)
                     onAuthCancelled()
                 }
             } catch (e: CancellationException) {
                 // Normal cancellation when AuthScreen leaves composition (e.g. after auth state updates)
                 throw e
             } catch (e: Exception) {
-                val shouldTryWebFallback = e is NoCredentialException ||
-                    e is GetCredentialUnsupportedException ||
-                    e is GetCredentialProviderConfigurationException ||
-                    e is GetCredentialCustomException ||
-                    isLikelyConfigOrReauthError((e as? GetCredentialException)?.errorMessage?.toString() ?: e.message)
-                if (shouldTryWebFallback) {
-                    Log.w(TAG, "Credential Manager failed (${e.javaClass.simpleName}); switching to Firebase Google Web OAuth fallback", e)
-                    runWebGoogleOAuthFallback(
-                        activity = activity,
-                        loginHintEmail = loginHintEmail,
-                        isRegistrationFlow = isRegistrationFlow,
-                        originalError = e,
-                        onAuthSuccess = onAuthSuccess,
-                        onAuthError = onAuthError,
-                        onAuthCancelled = onAuthCancelled
-                    )
-                } else {
-                    Log.e(TAG, "Google Sign-In failed", e)
-                    onAuthError(formatGoogleSignInError(activity, e, isRegistrationFlow))
-                }
+                // Stay 100% in-app: never auto-launch external browser/leave the app on initial login
+                Log.e(TAG, "Google Sign-In failed (${e.javaClass.simpleName}): ${e.message}", e)
+                onAuthError(formatGoogleSignInError(activity, e, isRegistrationFlow))
             }
         }
     }

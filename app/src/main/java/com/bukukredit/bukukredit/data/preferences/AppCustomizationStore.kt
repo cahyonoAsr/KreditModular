@@ -4,9 +4,12 @@ import android.content.Context
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.ArchivedModuleRecord
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
+import com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule
+import com.bukukredit.bukukredit.data.model.ModuleSourceType
 import com.bukukredit.bukukredit.data.model.ModuleTargetScope
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
+import com.google.firebase.Timestamp
 import com.bukukredit.bukukredit.service.AppSoundPreferences
 import com.bukukredit.bukukredit.service.SoundClip
 import com.bukukredit.bukukredit.service.SoundPackPreset
@@ -1115,6 +1118,7 @@ class AppCustomizationStore(context: Context) {
         // Full-Screen Animated Cover (Penutup Layar Penuh)
         const val SCOVER_ENABLED = "scover_enabled"
         const val SCOVER_THEME = "scover_theme"
+        const val SCOVER_CUSTOM_THEME_ID = "scover_custom_theme_id"
         const val SCOVER_TIMEOUT_SEC = "scover_timeout_sec"
         const val SCOVER_UNLOCK_MODE = "scover_unlock_mode"
         const val SCOVER_SPEED = "scover_speed"
@@ -1133,8 +1137,9 @@ class AppCustomizationStore(context: Context) {
         const val HIDE_BOTTOM_NAV_BAR = "hide_bottom_nav_bar"
         const val CUSTOM_BG_IMAGE_PATH = "custom_bg_image_path"
 
-        // Permanently Uninstalled Module Archive & Dynamic JSON Feature Bundle Checklists
+        // Permanently Uninstalled Module Archive, Local JSON Overrides & Dynamic JSON Feature Bundle Checklists
         const val ARCHIVED_MODULES_JSON = "archived_modules_json_v1"
+        const val LOCAL_MODULE_OVERRIDES_JSON = "local_module_overrides_json_v1"
         const val FEATURE_CHECKLIST_JSON = "feature_bundle_checklist_json_v1"
     }
 
@@ -1167,6 +1172,9 @@ class AppCustomizationStore(context: Context) {
 
     val archivedModulesFlow: StateFlow<List<ArchivedModuleRecord>>
         get() = stateHolder.archivedModulesState.asStateFlow()
+
+    val localModuleOverridesFlow: StateFlow<List<InstalledWorkspaceModule>>
+        get() = stateHolder.localModuleOverridesState.asStateFlow()
 
     val featureChecklistFlow: StateFlow<Map<String, Boolean>>
         get() = stateHolder.featureChecklistState.asStateFlow()
@@ -1445,6 +1453,41 @@ class AppCustomizationStore(context: Context) {
         stateHolder.archivedModulesState.value = emptyList()
     }
 
+    fun upsertLocalModuleOverride(module: InstalledWorkspaceModule) {
+        val cleanKey = module.moduleKey.ifBlank { module.id }.trim()
+        if (cleanKey.isBlank()) return
+        val updated = kv.withLock {
+            val existing = readLocalModuleOverridesFromBucket(kv).toMutableList()
+            existing.removeAll { (it.moduleKey.ifBlank { it.id }).equals(cleanKey, ignoreCase = true) }
+            val nowTs = module.updatedAt ?: Timestamp.now()
+            existing.add(
+                0,
+                module.copy(
+                    id = cleanKey,
+                    moduleKey = cleanKey,
+                    createdAt = module.createdAt ?: nowTs,
+                    updatedAt = nowTs
+                )
+            )
+            val trimmed = existing.take(150)
+            writeLocalModuleOverridesToBucket(kv, trimmed)
+            trimmed
+        }
+        stateHolder.localModuleOverridesState.value = updated
+    }
+
+    fun removeLocalModuleOverride(moduleKey: String) {
+        val cleanKey = moduleKey.trim()
+        if (cleanKey.isBlank()) return
+        val updated = kv.withLock {
+            val remaining = readLocalModuleOverridesFromBucket(kv)
+                .filterNot { (it.moduleKey.ifBlank { it.id }).equals(cleanKey, ignoreCase = true) }
+            writeLocalModuleOverridesToBucket(kv, remaining)
+            remaining
+        }
+        stateHolder.localModuleOverridesState.value = updated
+    }
+
     fun toggleFeatureChecklistItem(itemKey: String): Boolean {
         val cleanKey = itemKey.trim()
         if (cleanKey.isBlank()) return false
@@ -1475,6 +1518,7 @@ class AppCustomizationStore(context: Context) {
         val calculatorRatesState = MutableStateFlow(readCalculatorRatesFromBucket(kv))
         val screenCoverState = MutableStateFlow(readScreenCoverFromBucket(kv))
         val archivedModulesState = MutableStateFlow(readArchivedModulesFromBucket(kv))
+        val localModuleOverridesState = MutableStateFlow(readLocalModuleOverridesFromBucket(kv))
         val featureChecklistState = MutableStateFlow(readFeatureChecklistFromBucket(kv))
     }
 
@@ -1862,6 +1906,7 @@ class AppCustomizationStore(context: Context) {
             return ScreenCoverPreferences(
                 enabled = kv.getBoolean(Keys.SCOVER_ENABLED, false),
                 theme = ScreenCoverTheme.fromRaw(kv.getString(Keys.SCOVER_THEME, ScreenCoverTheme.AURORA_SILK.name)),
+                customThemeId = kv.getString(Keys.SCOVER_CUSTOM_THEME_ID, ""),
                 idleTimeoutSeconds = kv.getInt(Keys.SCOVER_TIMEOUT_SEC, 60).coerceIn(0, 3600),
                 unlockMode = ScreenCoverUnlockMode.fromRaw(
                     kv.getString(Keys.SCOVER_UNLOCK_MODE, ScreenCoverUnlockMode.DOUBLE_TAP.name)
@@ -1890,6 +1935,7 @@ class AppCustomizationStore(context: Context) {
             kv.write {
                 putBoolean(Keys.SCOVER_ENABLED, sanitized.enabled)
                 putString(Keys.SCOVER_THEME, sanitized.theme.name)
+                putString(Keys.SCOVER_CUSTOM_THEME_ID, sanitized.customThemeId)
                 putInt(Keys.SCOVER_TIMEOUT_SEC, sanitized.idleTimeoutSeconds)
                 putString(Keys.SCOVER_UNLOCK_MODE, sanitized.unlockMode.name)
                 putString(Keys.SCOVER_SPEED, sanitized.animationSpeed.name)
@@ -1995,6 +2041,88 @@ class AppCustomizationStore(context: Context) {
                 }
                 map.toMap()
             }.getOrDefault(emptyMap())
+        }
+
+        private fun readLocalModuleOverridesFromBucket(kv: MmkvKvBucket): List<InstalledWorkspaceModule> {
+            val raw = kv.getString(Keys.LOCAL_MODULE_OVERRIDES_JSON, "").trim()
+            if (raw.isEmpty()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val key = obj.optString("moduleKey", "").trim()
+                        val pkg = obj.optString("packageJson", "").trim()
+                        if (key.isBlank() || pkg.isBlank()) continue
+                        val roles = mutableListOf<String>()
+                        obj.optJSONArray("targetRoles")?.let { rArr ->
+                            for (j in 0 until rArr.length()) {
+                                rArr.optString(j, "").takeIf { it.isNotBlank() }?.let { roles.add(it) }
+                            }
+                        }
+                        val accounts = mutableListOf<String>()
+                        obj.optJSONArray("targetAccountKeys")?.let { aArr ->
+                            for (j in 0 until aArr.length()) {
+                                aArr.optString(j, "").takeIf { it.isNotBlank() }?.let { accounts.add(it) }
+                            }
+                        }
+                        val updatedMs = obj.optLong("updatedAtMillis", 0L)
+                        val createdMs = obj.optLong("createdAtMillis", updatedMs)
+                        add(
+                            InstalledWorkspaceModule(
+                                id = key,
+                                userId = obj.optString("userId", ""),
+                                moduleKey = key,
+                                name = obj.optString("name", key),
+                                description = obj.optString("description", ""),
+                                category = obj.optString("category", ""),
+                                version = obj.optString("version", "1.0.0"),
+                                packageJson = pkg,
+                                enabled = obj.optBoolean("enabled", true),
+                                sourceType = obj.optString("sourceType", ModuleSourceType.LOCAL_UPLOAD.name),
+                                targetScope = obj.optString("targetScope", ModuleTargetScope.ALL.name),
+                                targetRoles = roles,
+                                targetAccountKeys = accounts,
+                                installedByUid = obj.optString("installedByUid", ""),
+                                createdAt = if (createdMs > 0L) Timestamp(java.util.Date(createdMs)) else null,
+                                updatedAt = if (updatedMs > 0L) Timestamp(java.util.Date(updatedMs)) else null
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        private fun writeLocalModuleOverridesToBucket(kv: MmkvKvBucket, modules: List<InstalledWorkspaceModule>) {
+            val arr = JSONArray()
+            modules.take(150).forEach { mod ->
+                val key = mod.moduleKey.ifBlank { mod.id }.trim()
+                if (key.isBlank()) return@forEach
+                val updatedMs = mod.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                val createdMs = mod.createdAt?.toDate()?.time ?: updatedMs
+                arr.put(
+                    JSONObject().apply {
+                        put("userId", mod.userId)
+                        put("moduleKey", key)
+                        put("name", mod.name)
+                        put("description", mod.description)
+                        put("category", mod.category)
+                        put("version", mod.version)
+                        put("packageJson", mod.packageJson)
+                        put("enabled", mod.enabled)
+                        put("sourceType", mod.sourceType)
+                        put("targetScope", mod.targetScope)
+                        put("targetRoles", JSONArray().apply { mod.targetRoles.forEach { put(it) } })
+                        put("targetAccountKeys", JSONArray().apply { mod.targetAccountKeys.forEach { put(it) } })
+                        put("installedByUid", mod.installedByUid)
+                        put("createdAtMillis", createdMs)
+                        put("updatedAtMillis", updatedMs)
+                    }
+                )
+            }
+            kv.write {
+                putString(Keys.LOCAL_MODULE_OVERRIDES_JSON, arr.toString())
+            }
         }
 
         private fun writeFeatureChecklistToBucket(kv: MmkvKvBucket, states: Map<String, Boolean>) {
