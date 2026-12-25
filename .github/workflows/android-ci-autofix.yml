@@ -2,9 +2,9 @@ name: Android CI, Static Analysis & Automated Crash Triage
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
   repository_dispatch:
     types: [ crashlytics-alert, sentry-alert ]
 
@@ -58,18 +58,18 @@ jobs:
 
       - name: Restore optional google-services.json
         env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON_INPUT: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | sed -e 's/^[[:space:]]*//')"
+          if [ -n "$GOOGLE_SERVICES_JSON_INPUT" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" | sed -e 's/^[[:space:]]*//')"
             if [[ "$TRIMMED" == \{* ]]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" > app/google-services.json
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n[:space:]' | base64 --decode > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON_INPUT" | tr -d '\r\n[:space:]' | base64 --decode > app/google-services.json
             fi
             echo "google-services.json restored from GitHub Secret."
           else
-            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 not set; generating ephemeral CI-only google-services.json for unit test & lint compilation."
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 / GOOGLE_SERVICES_JSON not set; generating ephemeral CI-only google-services.json for unit test & lint compilation."
             cat <<'EOF' > app/google-services.json
           {
             "project_info": {

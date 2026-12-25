@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -221,18 +222,26 @@ fun DashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val networkPolicy = data.effectiveNetworkModePolicy()
+                    val isLockedOffline = networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY
+                    val isLockedOnline = networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY
+                    val chipOfflineVisual = when {
+                        isLockedOffline -> true
+                        isLockedOnline -> false
+                        else -> liveManualOffline
+                    }
                     FilledTonalIconButton(
                         onClick = {
-                            onToggleManualOfflineMode(!liveManualOffline)
+                            onToggleManualOfflineMode(!chipOfflineVisual)
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = if (liveManualOffline) {
+                            containerColor = if (chipOfflineVisual) {
                                 MaterialTheme.colorScheme.errorContainer
                             } else {
                                 MaterialTheme.colorScheme.secondaryContainer
                             },
-                            contentColor = if (liveManualOffline) {
+                            contentColor = if (chipOfflineVisual) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -243,12 +252,19 @@ fun DashboardScreen(
                             .testTag("dashboard_quick_offline_chip")
                     ) {
                         Icon(
-                            imageVector = if (liveManualOffline) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
-                            contentDescription = if (liveManualOffline) "Matikan Mode Offline" else "Aktifkan Mode Offline",
+                            imageVector = if (chipOfflineVisual) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
+                            contentDescription = when {
+                                isLockedOffline -> "Hanya Mode Offline (Dikunci pengelola)"
+                                isLockedOnline -> "Hanya Mode Online (Dikunci pengelola)"
+                                chipOfflineVisual -> "Matikan Mode Offline"
+                                else -> "Aktifkan Mode Offline"
+                            },
                             modifier = Modifier.size(17.dp)
                         )
                     }
-                    if (data.permissions.canUseCalculator) {
+                    if (data.permissions.canUseCalculator &&
+                        data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_CALCULATOR)
+                    ) {
                         FilledTonalIconButton(
                             onClick = {
                                 playSound(SoundEvent.CALCULATOR_TAP)
@@ -623,11 +639,115 @@ fun DashboardScreen(
 
             // 2b. Pendaftaran Super User baru aktif otomatis 7 hari tanpa antrean persetujuan manual.
 
-            // 3. Daily Remittance (Setoran Harian) Entry Card
-            DailyRemittanceEntryCard(
-                data = data,
-                onOpenSheet = onOpenDailyRemittance
-            )
+            // 3. Daily Remittance (Setoran Harian) Entry Card (gated by built-in module toggle)
+            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DAILY_REMITTANCE)) {
+                DailyRemittanceEntryCard(
+                    data = data,
+                    onOpenSheet = onOpenDailyRemittance
+                )
+            }
+
+            // 3b. Installed & Cloud-Targeted Dashboard Widget Modules (.bkmod / .json)
+            val dashboardWidgets = remember(
+                data.installedModules,
+                data.catalogModules,
+                data.currentRole,
+                data.actorGoogleEmail
+            ) {
+                data.activeDashboardWidgetModules()
+            }
+            if (dashboardWidgets.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    dashboardWidgets.forEach { (mod, widget) ->
+                        val widgetTargetAction: (() -> Unit)? = when (widget.actionTarget) {
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.CREDITS -> onOpenCredits
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.CALCULATOR -> {
+                                if (data.permissions.canUseCalculator &&
+                                    data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_CALCULATOR)
+                                ) onOpenCalculator else null
+                            }
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.REPORTS -> onOpenReports
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.SETTINGS -> onOpenSettings
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.NONE -> null
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                            border = cardBorderForAppearance(appearance),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (widgetTargetAction != null) {
+                                        Modifier.clickable(onClick = widgetTargetAction)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("dashboard_widget_module_${mod.moduleKey}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Extension,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = widget.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (widget.badgeText.isNotBlank()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            shape = RoundedCornerShape(999.dp)
+                                        ) {
+                                            Text(
+                                                text = widget.badgeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (widget.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = widget.subtitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                if (widget.bodyText.isNotBlank()) {
+                                    Text(
+                                        text = widget.bodyText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // 4. Live Offline / Pending Auto-Sync Banner (only when offline or syncing)
             if (syncInfo.connectionState != SyncConnectionState.ONLINE_SYNCED || syncInfo.pendingWritesCount > 0) {
@@ -692,7 +812,21 @@ fun DashboardScreen(
                             }
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        if (syncInfo.isManualOfflineMode) {
+                        val bannerPolicy = data.effectiveNetworkModePolicy()
+                        if (bannerPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "Hanya Offline",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else if (syncInfo.isManualOfflineMode) {
                             FilledTonalButton(
                                 onClick = { onToggleManualOfflineMode(false) },
                                 contentPadding = PaddingValues(horizontal = 12.dp),

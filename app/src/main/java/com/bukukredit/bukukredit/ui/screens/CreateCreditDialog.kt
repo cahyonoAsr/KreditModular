@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -55,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -113,6 +115,8 @@ fun CreateCreditDialog(
     draftPrefill: CreditDraftPrefill? = null,
     calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
     canSaveDefaultTemplate: Boolean = false,
+    installedAgreementTemplates: List<Pair<com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule, com.bukukredit.bukukredit.service.ModulePackageCodec.ModulePayload.AgreementTemplate>> = emptyList(),
+    installedCustomFields: List<Pair<com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule, com.bukukredit.bukukredit.service.ModulePackageCodec.ModulePayload.CustomCreditFields>> = emptyList(),
     onSaveDefaultAgreementTemplate: ((String) -> Unit)? = null,
     onQuickAddCustomerFull: (
         name: String,
@@ -368,6 +372,8 @@ fun CreateCreditDialog(
         )
     }
     var isAgreementCustomEdited by remember { mutableStateOf(false) }
+    val customFieldValues = remember { mutableStateMapOf<String, String>() }
+    var selectedCustomAgreementModuleKey by remember { mutableStateOf<String?>(null) }
     val effectiveItemLabel = if (isHutang) {
         loanTitleText.trim().ifBlank { "Pinjaman Tunai" }
     } else {
@@ -1310,10 +1316,98 @@ fun CreateCreditDialog(
                     }
                 }
 
+                // Installed Custom Credit Fields Modules (.bkmod / .json)
+                if (installedCustomFields.isNotEmpty()) {
+                    installedCustomFields.forEach { (mod, section) ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Extension,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = section.sectionTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                section.fields.forEach { fieldSpec ->
+                                    val fieldStateKey = "${mod.moduleKey}:${fieldSpec.key}"
+                                    OutlinedTextField(
+                                        value = customFieldValues[fieldStateKey].orEmpty(),
+                                        onValueChange = { raw ->
+                                            customFieldValues[fieldStateKey] = raw.take(fieldSpec.maxLength)
+                                            errorMsg = null
+                                        },
+                                        label = {
+                                            Text(
+                                                if (fieldSpec.required) "${fieldSpec.label} *" else fieldSpec.label
+                                            )
+                                        },
+                                        placeholder = if (fieldSpec.placeholder.isNotBlank()) {
+                                            { Text(fieldSpec.placeholder) }
+                                        } else null,
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("module_field_${mod.moduleKey}_${fieldSpec.key}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Installed Agreement Template Modules (.bkmod / .json)
+                if (installedAgreementTemplates.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Template Perjanjian dari Modul:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            installedAgreementTemplates.forEach { (mod, tmpl) ->
+                                FilterChip(
+                                    selected = selectedCustomAgreementModuleKey == mod.moduleKey,
+                                    onClick = {
+                                        selectedCustomAgreementModuleKey = mod.moduleKey
+                                        selectedTemplateBody = tmpl.templateBody
+                                        isAgreementCustomEdited = false
+                                    },
+                                    label = { Text(tmpl.templateTitle.ifBlank { mod.name }, maxLines = 1) },
+                                    modifier = Modifier.testTag("module_agreement_chip_${mod.moduleKey}")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Multi-template legal agreement + Pihak Pertama + Pelanggan + Saksi I & II
                 CreditAgreementFormSection(
                     selectedTemplateId = selectedTemplateId,
                     onTemplateSelected = { tmpl ->
+                        selectedCustomAgreementModuleKey = null
                         selectedTemplateId = tmpl.id
                         selectedTemplateBody = tmpl.body
                         isAgreementCustomEdited = false
@@ -1442,42 +1536,69 @@ fun CreateCreditDialog(
                         contractSignatureBase64.ifBlank { customerProfileSignature }.isBlank() ->
                             errorMsg = "Pelanggan wajib menandatangani perjanjian $typeWord terlebih dahulu."
                         else -> {
-                            val customAmt = if (isCustomInstallment && currentPrincipal > 0L) {
-                                effectiveInstallment
-                            } else {
-                                null
+                            val missingRequiredField = installedCustomFields.firstNotNullOfOrNull { (mod, section) ->
+                                section.fields.firstOrNull { spec ->
+                                    spec.required && customFieldValues["${mod.moduleKey}:${spec.key}"].orEmpty().isBlank()
+                                }
                             }
-                            val resolvedCustomerSig = contractSignatureBase64.ifBlank { customerProfileSignature }
-                            val resolvedW1Name = witness1Name.trim().ifBlank { accountWitness1Name.trim() }
-                            val resolvedW1Sig = witness1SignatureBase64.ifBlank { accountWitness1Signature }
-                            val resolvedW2Name = witness2Name.trim().ifBlank { accountWitness2Name.trim() }
-                            val resolvedW2Sig = witness2SignatureBase64.ifBlank { accountWitness2Signature }
-                            onSave(
-                                c,
-                                normalizedKtp,
-                                resolvedProduct,
-                                total,
-                                dp,
-                                frequency,
-                                tenor,
-                                startDateMillis,
-                                dpMethod,
-                                firstDueDateMillis,
-                                finalDueDateMillis,
-                                customAmt,
-                                handoverPhotoBase64,
-                                selectedTemplateId,
-                                agreementText.trim(),
-                                resolvedCustomerSig,
-                                firstPartySignatureBase64.ifBlank { accountFirstPartySignature },
-                                resolvedW1Name,
-                                resolvedW1Sig,
-                                resolvedW2Name,
-                                resolvedW2Sig,
-                                assignedCollectorId,
-                                contractType,
-                                selectedRegionCode
-                            )
+                            if (missingRequiredField != null) {
+                                errorMsg = "Field modul \"${missingRequiredField.label}\" wajib diisi."
+                            } else {
+                                val customNotesBlock = buildString {
+                                    installedCustomFields.forEach { (mod, section) ->
+                                        val filled = section.fields.mapNotNull { spec ->
+                                            val v = customFieldValues["${mod.moduleKey}:${spec.key}"].orEmpty().trim()
+                                            if (v.isNotEmpty()) "${spec.label}: $v" else null
+                                        }
+                                        if (filled.isNotEmpty()) {
+                                            appendLine()
+                                            append("[${section.sectionTitle}] ")
+                                            append(filled.joinToString(" | "))
+                                        }
+                                    }
+                                }.trim()
+                                val finalAgreementBody = if (customNotesBlock.isNotEmpty()) {
+                                    "${agreementText.trim()}\n\n$customNotesBlock".take(5000)
+                                } else {
+                                    agreementText.trim()
+                                }
+                                val customAmt = if (isCustomInstallment && currentPrincipal > 0L) {
+                                    effectiveInstallment
+                                } else {
+                                    null
+                                }
+                                val resolvedCustomerSig = contractSignatureBase64.ifBlank { customerProfileSignature }
+                                val resolvedW1Name = witness1Name.trim().ifBlank { accountWitness1Name.trim() }
+                                val resolvedW1Sig = witness1SignatureBase64.ifBlank { accountWitness1Signature }
+                                val resolvedW2Name = witness2Name.trim().ifBlank { accountWitness2Name.trim() }
+                                val resolvedW2Sig = witness2SignatureBase64.ifBlank { accountWitness2Signature }
+                                onSave(
+                                    c,
+                                    normalizedKtp,
+                                    resolvedProduct,
+                                    total,
+                                    dp,
+                                    frequency,
+                                    tenor,
+                                    startDateMillis,
+                                    dpMethod,
+                                    firstDueDateMillis,
+                                    finalDueDateMillis,
+                                    customAmt,
+                                    handoverPhotoBase64,
+                                    selectedTemplateId,
+                                    finalAgreementBody,
+                                    resolvedCustomerSig,
+                                    firstPartySignatureBase64.ifBlank { accountFirstPartySignature },
+                                    resolvedW1Name,
+                                    resolvedW1Sig,
+                                    resolvedW2Name,
+                                    resolvedW2Sig,
+                                    assignedCollectorId,
+                                    contractType,
+                                    selectedRegionCode
+                                )
+                            }
                         }
                     }
                 },

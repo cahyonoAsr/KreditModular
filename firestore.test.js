@@ -3117,6 +3117,111 @@ test("29. Active portal storeCode propagation across Super User, User, Kolektor,
   );
 });
 
+test("30. AppModules catalog & per-workspace installedModules security rules", async () => {
+  const now = new Date(Date.now() - 5000);
+  await seedWorkspaceAndMembers(now);
+
+  const MASTER_UID = "master_owner_uid";
+  const MASTER_EMAIL = "saputragadel@gmail.com";
+  const masterDb = testEnv.authenticatedContext(MASTER_UID, { email: MASTER_EMAIL, email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const userDb = testEnv.authenticatedContext(USER_UID, { email: USER_EMAIL, email_verified: true }).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID, { email: OUTSIDER_EMAIL, email_verified: true }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const sampleJson = JSON.stringify({
+    schemaVersion: 1,
+    moduleKey: "preset_ringan",
+    name: "Preset Ringan",
+    description: "Skema kredit bunga ringan",
+    category: "CALCULATOR_PRESET",
+    version: "1.0.0",
+    authorName: "Master",
+    payload: { dailyPercent: 0.2, weeklyPercent: 1.0, monthlyPercent: 3.5, marginBasis: "FROM_CASH_PRICE", roundToThousand: true, defaultTenor: 6, defaultFrequency: "MONTHLY" }
+  });
+
+  const catalogPayload = {
+    moduleKey: "preset_ringan",
+    name: "Preset Ringan",
+    description: "Skema kredit bunga ringan",
+    category: "CALCULATOR_PRESET",
+    version: "1.0.0",
+    authorName: "Master",
+    authorEmail: MASTER_EMAIL,
+    packageJson: sampleJson,
+    active: true,
+    createdByUid: MASTER_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Only master owner can publish/update/delete global appModules; signed-in users can read
+  await assertFails(ownerDb.collection("appModules").doc("preset_ringan").set({ ...catalogPayload, createdByUid: OWNER_UID }));
+  await assertSucceeds(masterDb.collection("appModules").doc("preset_ringan").set(catalogPayload));
+  await assertSucceeds(ownerDb.collection("appModules").get());
+  await assertFails(unauthDb.collection("appModules").get());
+  await assertSucceeds(masterDb.collection("appModules").doc("preset_ringan").update({ active: false, updatedAt: new Date(Date.now() - 2000) }));
+  await assertFails(ownerDb.collection("appModules").doc("preset_ringan").delete());
+
+  // Targeted catalog module & feature toggle rules (BY_ROLE, BY_ACCOUNT, invalid role rejected)
+  await assertFails(
+    masterDb.collection("appModules").doc("bad_target").set({
+      ...catalogPayload,
+      moduleKey: "bad_target",
+      targetScope: "BY_ROLE",
+      targetRoles: ["HACKER"],
+      targetAccountKeys: [],
+    })
+  );
+  await assertSucceeds(
+    masterDb.collection("appModules").doc("targeted_colektor").set({
+      ...catalogPayload,
+      moduleKey: "targeted_colektor",
+      targetScope: "BY_ROLE",
+      targetRoles: ["USER", "COLEKTOR"],
+      targetAccountKeys: [],
+    })
+  );
+  await assertSucceeds(
+    masterDb.collection("appModules").doc("targeted_colektor").update({
+      targetScope: "BY_ACCOUNT",
+      targetRoles: [],
+      targetAccountKeys: [OWNER_EMAIL],
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertSucceeds(masterDb.collection("appModules").doc("targeted_colektor").delete());
+
+  // Workspace Super User & Master Owner can install/upload/toggle/delete targeted modules; User/Kolektor can read, outsider denied
+  const installedPayload = {
+    userId: OWNER_UID,
+    moduleKey: "preset_ringan",
+    name: "Preset Ringan",
+    description: "Skema kredit bunga ringan",
+    category: "CALCULATOR_PRESET",
+    version: "1.0.0",
+    packageJson: sampleJson,
+    enabled: true,
+    sourceType: "LOCAL_UPLOAD",
+    targetScope: "BY_ROLE",
+    targetRoles: ["SUPER_USER", "COLEKTOR"],
+    targetAccountKeys: [],
+    installedByUid: OWNER_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await assertFails(userDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("preset_ringan").set({ ...installedPayload, installedByUid: USER_UID }));
+  await assertFails(outsiderDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("preset_ringan").set({ ...installedPayload, installedByUid: OUTSIDER_UID }));
+  await assertSucceeds(ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("preset_ringan").set(installedPayload));
+  await assertSucceeds(userDb.collection("users").doc(OWNER_UID).collection("installedModules").get());
+  await assertFails(outsiderDb.collection("users").doc(OWNER_UID).collection("installedModules").get());
+  await assertSucceeds(ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("preset_ringan").update({ enabled: false, targetScope: "ALL", targetRoles: [], targetAccountKeys: [], updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(userDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("preset_ringan").update({ enabled: true, updatedAt: new Date(Date.now() - 500) }));
+  await assertSucceeds(ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("preset_ringan").delete());
+  await assertSucceeds(masterDb.collection("appModules").doc("preset_ringan").delete());
+});
+
+
 
 
 

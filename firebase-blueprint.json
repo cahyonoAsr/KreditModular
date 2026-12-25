@@ -887,6 +887,52 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AppCatalogModule": {
+      "title": "AppCatalogModule",
+      "description": "Declarative JSON module package published by master owner with optional role/account targeting.",
+      "type": "object",
+      "properties": {
+        "moduleKey": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["CALCULATOR_PRESET", "AGREEMENT_TEMPLATE", "RECEIPT_WA_PRESET", "CUSTOM_CREDIT_FIELDS", "DASHBOARD_WIDGET", "FEATURE_TOGGLE"] },
+        "version": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorEmail": { "type": "string" },
+        "packageJson": { "type": "string" },
+        "active": { "type": "boolean" },
+        "targetScope": { "type": "string", "enum": ["ALL", "BY_ROLE", "BY_ACCOUNT"] },
+        "targetRoles": { "type": "array", "items": { "type": "string", "enum": ["SUPER_USER", "USER", "COLEKTOR"] } },
+        "targetAccountKeys": { "type": "array", "items": { "type": "string" } },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["moduleKey", "name", "description", "category", "version", "authorName", "authorEmail", "packageJson", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "InstalledWorkspaceModule": {
+      "title": "InstalledWorkspaceModule",
+      "description": "Declarative module package or feature toggle installed inside a merchant workspace with role/account targeting.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "moduleKey": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["CALCULATOR_PRESET", "AGREEMENT_TEMPLATE", "RECEIPT_WA_PRESET", "CUSTOM_CREDIT_FIELDS", "DASHBOARD_WIDGET", "FEATURE_TOGGLE"] },
+        "version": { "type": "string" },
+        "packageJson": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "sourceType": { "type": "string", "enum": ["CATALOG", "LOCAL_UPLOAD", "FEATURE_TOGGLE"] },
+        "targetScope": { "type": "string", "enum": ["ALL", "BY_ROLE", "BY_ACCOUNT"] },
+        "targetRoles": { "type": "array", "items": { "type": "string", "enum": ["SUPER_USER", "USER", "COLEKTOR"] } },
+        "targetAccountKeys": { "type": "array", "items": { "type": "string" } },
+        "installedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "moduleKey", "name", "description", "category", "version", "packageJson", "enabled", "sourceType", "installedByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -981,6 +1027,14 @@
     "/users/{userId}/profileChangeRequests/{requestId}": {
       "schema": { "$ref": "#/entities/CustomerProfileChangeRequest" },
       "description": "Immutable customer biodata & KYC change history requiring store approval before updating customer records."
+    },
+    "/appModules/{moduleId}": {
+      "schema": { "$ref": "#/entities/AppCatalogModule" },
+      "description": "Global catalog of declarative JSON modules published by master owner."
+    },
+    "/users/{userId}/installedModules/{moduleId}": {
+      "schema": { "$ref": "#/entities/InstalledWorkspaceModule" },
+      "description": "Workspace-scoped installed declarative modules and built-in feature toggles."
     }
   }
 }

@@ -17,7 +17,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.ChatMediaType
+import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.service.InAppSuperUserAlert
@@ -267,7 +269,29 @@ fun SuperAdminWorkspaceHost(
                 onUpdateSecurityToggles = { reqPin, autoLock, flagSecure ->
                     viewModel.updateMasterSecurityToggles(reqPin, autoLock, flagSecure)
                 },
-                onClearAuditLog = { viewModel.clearMasterAuditLog() }
+                onClearAuditLog = { viewModel.clearMasterAuditLog() },
+                onPublishCatalogModule = { rawJson, target, alsoInstall, onDone ->
+                    viewModel.publishCatalogModuleFromJson(
+                        rawJson = rawJson,
+                        active = true,
+                        target = target,
+                        alsoInstallToOwnWorkspace = alsoInstall
+                    ) { ok, _ ->
+                        if (ok) onDone()
+                    }
+                },
+                onToggleCatalogModuleActive = { mod, active ->
+                    viewModel.toggleCatalogModuleActive(mod, active)
+                },
+                onUpdateCatalogModuleTarget = { mod, target, cb ->
+                    viewModel.updateCatalogModuleTarget(mod, target, cb)
+                },
+                onDeleteCatalogModule = { mod ->
+                    viewModel.deleteCatalogModule(mod)
+                },
+                onToggleBuiltInFeature = { feature, enabled, target ->
+                    viewModel.toggleBuiltInFeatureModule(feature, enabled, target)
+                }
             )
 
             if (showSuperUserChatSheet) {

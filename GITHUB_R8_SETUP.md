@@ -23,8 +23,8 @@ Tambahkan melalui **GitHub Repository → Settings → Secrets and variables →
 
 | Secret | Wajib? | Keterangan |
 | :--- | :---: | :--- |
-| `GOOGLE_SERVICES_JSON_BASE64` | **Wajib** | Base64 (atau isi JSON mentah) dari `app/google-services.json`. Workflow otomatis memvalidasi JSON & `package_name` `com.bukukredit.bukukredit`. |
-| `DEBUG_KEYSTORE_BASE64` | **Disarankan (R8 APK)** | Base64 dari `debug.keystore` (SHA-1 `3E:48:E3:5B:51:99:1F:CA:BC:59:63:45:44:3C:15:40:B3:BE:D4:01`). Jika belum diisi, workflow otomatis memakai `debug.keystore.base64` dari repositori (jika ada). |
+| `GOOGLE_SERVICES_JSON_BASE64` / `GOOGLE_SERVICES_JSON` | **Wajib** | Base64 atau isi JSON mentah dari `app/google-services.json`. Workflow menerima salah satu nama secret tersebut dan otomatis memvalidasi JSON & `package_name` `com.bukukredit.bukukredit`. |
+| `DEBUG_KEYSTORE_BASE64` | **Disarankan (R8 APK)** | Base64 dari `debug.keystore` (SHA-1 `51:A1:8F:AD:CB:0C:4F:39:88:1E:AE:76:3A:6C:C6:65:CD:36:17:2E`). Jika belum diisi, workflow otomatis memakai `debug.keystore.base64` dari repositori (jika ada). |
 | `RELEASE_KEYSTORE_BASE64` | Opsional (Play Store) | Base64 dari `my-upload-key.jks` untuk build `:app:bundleRelease` (`.aab`) & `:app:assembleRelease` (`.apk`). |
 | `STORE_PASSWORD` | Opsional (Play Store) | Password keystore rilis Play Store. |
 | `KEY_PASSWORD` | Opsional (Play Store) | Password key alias rilis Play Store. |

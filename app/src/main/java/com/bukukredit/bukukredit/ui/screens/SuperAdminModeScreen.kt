@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.HowToReg
@@ -89,9 +90,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.AppUpdateRelease
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.FormatUtils
+import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.StaffAllowedAppMode
 import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.SuperUserRegistrationRequest
@@ -117,6 +121,7 @@ enum class SuperAdminTab(val label: String, val icon: ImageVector) {
     USERS("User", Icons.Rounded.Group),
     BILLING("Sewa", Icons.AutoMirrored.Rounded.ReceiptLong),
     BROADCAST("Siaran", Icons.Rounded.Campaign),
+    MODULES("Modul", Icons.Rounded.Extension),
     CONTROLS("Kontrol", Icons.Rounded.Security)
 }
 
@@ -180,7 +185,12 @@ fun SuperAdminModeScreen(
     onChangeMasterPassword: (String, String, (Boolean, String) -> Unit) -> Unit,
     onConfigureMasterPin: (Boolean, String?, (Boolean, String) -> Unit) -> Unit,
     onUpdateSecurityToggles: (Boolean, Int, Boolean) -> Unit,
-    onClearAuditLog: () -> Unit
+    onClearAuditLog: () -> Unit,
+    onPublishCatalogModule: (rawJson: String, target: ModuleTargetSpec, alsoInstallToOwn: Boolean, onDone: () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onToggleCatalogModuleActive: (AppCatalogModule, Boolean) -> Unit = { _, _ -> },
+    onUpdateCatalogModuleTarget: (AppCatalogModule, ModuleTargetSpec, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
+    onDeleteCatalogModule: (AppCatalogModule) -> Unit = {},
+    onToggleBuiltInFeature: (BuiltInFeatureModule, Boolean, ModuleTargetSpec) -> Unit = { _, _, _ -> }
 ) {
     // Hard fail-closed guard: Mode Super Admin is EXCLUSIVELY for Super User Utama
     if (!data.isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
@@ -433,6 +443,17 @@ fun SuperAdminModeScreen(
                             onSaveAutoReply = onSaveAutoReply,
                             onSendExpiryReminders = onSendExpiryReminders,
                             onOpenChatThread = onOpenChat
+                        )
+
+                        SuperAdminTab.MODULES -> SuperAdminModulesTab(
+                            data = data,
+                            isMutating = isMutating,
+                            onPublishCatalogModule = onPublishCatalogModule,
+                            onToggleCatalogModuleActive = onToggleCatalogModuleActive,
+                            onUpdateCatalogModuleTarget = onUpdateCatalogModuleTarget,
+                            onDeleteCatalogModule = onDeleteCatalogModule,
+                            onToggleBuiltInFeature = onToggleBuiltInFeature,
+                            onMessage = onMessage
                         )
 
                         SuperAdminTab.CONTROLS -> SuperAdminControlsTab(

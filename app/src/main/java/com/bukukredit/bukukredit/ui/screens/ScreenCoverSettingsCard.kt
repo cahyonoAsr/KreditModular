@@ -60,6 +60,7 @@ import kotlin.math.roundToInt
 fun ScreenCoverSettingsContent(
     prefs: ScreenCoverPreferences,
     isTransactionPinConfigured: Boolean,
+    showPinUnlockOption: Boolean = true,
     onUpdatePrefs: (ScreenCoverPreferences) -> Unit,
     onLaunchNow: () -> Unit,
     onLaunchThemePreview: (ScreenCoverTheme) -> Unit
@@ -423,19 +424,21 @@ fun ScreenCoverSettingsContent(
             onCheckedChange = { onUpdatePrefs(prefs.copy(keepScreenAwakeWhileCovered = it)) },
             modifier = swipeShield
         )
-        ScreenCoverToggleRow(
-            title = "Minta PIN Sensitif Saat Membuka",
-            subtitle = if (isTransactionPinConfigured) {
-                "Wajib memasukkan PIN 6 digit sebelum kembali ke data aplikasi"
-            } else {
-                "Aktifkan PIN Transaksi 6 Digit di kartu PIN terlebih dahulu agar fitur ini bekerja"
-            },
-            checked = prefs.requirePinToUnlock && isTransactionPinConfigured,
-            enabled = isTransactionPinConfigured,
-            leadingIcon = Icons.Rounded.Lock,
-            onCheckedChange = { onUpdatePrefs(prefs.copy(requirePinToUnlock = it)) },
-            modifier = swipeShield
-        )
+        if (showPinUnlockOption) {
+            ScreenCoverToggleRow(
+                title = "Minta PIN Sensitif Saat Membuka",
+                subtitle = if (isTransactionPinConfigured) {
+                    "Wajib memasukkan PIN 6 digit sebelum kembali ke data aplikasi"
+                } else {
+                    "Aktifkan PIN Transaksi 6 Digit di kartu PIN terlebih dahulu agar fitur ini bekerja"
+                },
+                checked = prefs.requirePinToUnlock && isTransactionPinConfigured,
+                enabled = isTransactionPinConfigured,
+                leadingIcon = Icons.Rounded.Lock,
+                onCheckedChange = { onUpdatePrefs(prefs.copy(requirePinToUnlock = it)) },
+                modifier = swipeShield
+            )
+        }
     }
 }
 

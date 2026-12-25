@@ -123,6 +123,7 @@ import com.bukukredit.bukukredit.data.firebase.NetworkSyncMonitor
 import com.bukukredit.bukukredit.data.firebase.WorkspaceAccessRepository
 import com.bukukredit.bukukredit.data.firebase.configureAppCheck
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.ContractType
 import com.bukukredit.bukukredit.data.model.CreditContract
 import com.bukukredit.bukukredit.data.model.CreditStatus
@@ -196,6 +197,7 @@ import com.bukukredit.bukukredit.ui.screens.InAppAlertQuickAction
 import com.bukukredit.bukukredit.ui.screens.InAppSuperUserAlertOverlay
 import com.bukukredit.bukukredit.ui.screens.ManageRegionsDialog
 import com.bukukredit.bukukredit.ui.screens.MasterPinPromptDialog
+import com.bukukredit.bukukredit.ui.screens.ModuleStoreDialog
 import com.bukukredit.bukukredit.ui.screens.PendingSuperUserRegistration
 import com.bukukredit.bukukredit.ui.screens.ReceiptBottomSheet
 import com.bukukredit.bukukredit.ui.screens.RegionDataAssignmentDialog
@@ -457,8 +459,17 @@ class MainActivity : FragmentActivity() {
             var previewCoverTheme by remember { mutableStateOf<ScreenCoverTheme?>(null) }
             var showCoverUnlockPinDialog by remember { mutableStateOf(false) }
             var activeStoreNameForCover by remember { mutableStateOf("BukuKredit") }
+            var isFullScreenCoverModuleEnabled by remember { mutableStateOf(true) }
+            var isSensitivePinModuleEnabled by remember { mutableStateOf(true) }
             val effectiveCoverPrefs = remember(screenCoverPrefs, previewCoverTheme) {
                 previewCoverTheme?.let { screenCoverPrefs.copy(theme = it) } ?: screenCoverPrefs
+            }
+            LaunchedEffect(isFullScreenCoverModuleEnabled) {
+                if (!isFullScreenCoverModuleEnabled) {
+                    isScreenCoverCurrentlyOpen = false
+                    showCoverUnlockPinDialog = false
+                    previewCoverTheme = null
+                }
             }
             val rootAuthFlow = remember { AuthManager.authStateFlow(Firebase.auth) }
             val authUser by rootAuthFlow
@@ -474,7 +485,7 @@ class MainActivity : FragmentActivity() {
             val emergencyScreenRelease by emergencyScreenReleaseFlow.collectAsStateWithLifecycle(initialValue = false)
             val shouldKeepScreenOn = (
                 appearance.keepScreenOn ||
-                    (isScreenCoverCurrentlyOpen && effectiveCoverPrefs.keepScreenAwakeWhileCovered)
+                    (isFullScreenCoverModuleEnabled && isScreenCoverCurrentlyOpen && effectiveCoverPrefs.keepScreenAwakeWhileCovered)
                 ) && !emergencyScreenRelease
             LaunchedEffect(shouldKeepScreenOn) {
                 if (shouldKeepScreenOn) {
@@ -485,20 +496,22 @@ class MainActivity : FragmentActivity() {
             }
 
             // Full-screen immersive system bar hiding when the animated cover is visible
-            LaunchedEffect(isScreenCoverCurrentlyOpen, effectiveCoverPrefs.hideSystemBars) {
+            LaunchedEffect(isFullScreenCoverModuleEnabled, isScreenCoverCurrentlyOpen, effectiveCoverPrefs.hideSystemBars) {
                 applyFullScreenCoverImmersive(
-                    isScreenCoverCurrentlyOpen && effectiveCoverPrefs.hideSystemBars
+                    isFullScreenCoverModuleEnabled && isScreenCoverCurrentlyOpen && effectiveCoverPrefs.hideSystemBars
                 )
             }
 
             // Battery-zero-polling idle watcher: wakes up ONLY after configured idle timeout with no touch
             LaunchedEffect(
+                isFullScreenCoverModuleEnabled,
                 screenCoverPrefs.enabled,
                 screenCoverPrefs.idleTimeoutSeconds,
                 isScreenCoverCurrentlyOpen,
                 isActivityResumed
             ) {
-                if (!screenCoverPrefs.enabled ||
+                if (!isFullScreenCoverModuleEnabled ||
+                    !screenCoverPrefs.enabled ||
                     screenCoverPrefs.idleTimeoutSeconds <= 0 ||
                     isScreenCoverCurrentlyOpen ||
                     !isActivityResumed
@@ -512,7 +525,7 @@ class MainActivity : FragmentActivity() {
                     if (remaining > 0L) {
                         delay(remaining)
                     }
-                    if (isActivityResumed && !isScreenCoverCurrentlyOpen) {
+                    if (isFullScreenCoverModuleEnabled && isActivityResumed && !isScreenCoverCurrentlyOpen) {
                         previewCoverTheme = null
                         isScreenCoverCurrentlyOpen = true
                     }
@@ -684,7 +697,8 @@ class MainActivity : FragmentActivity() {
                         LocalScreenSecurityEnabled provides shouldSecureScreen,
                         LocalCrystalBackdropState provides syncedCrystalState
                     ) {
-                        val coverPinRequired = effectiveCoverPrefs.requirePinToUnlock &&
+                        val coverPinRequired = isSensitivePinModuleEnabled &&
+                            effectiveCoverPrefs.requirePinToUnlock &&
                             previewCoverTheme == null &&
                             masterSecurityPrefs.pinEnabled &&
                             masterSecurityPrefs.pinHash.isNotBlank()
@@ -701,16 +715,22 @@ class MainActivity : FragmentActivity() {
                                 pendingNotificationChatSender = pendingNotificationChatSender,
                                 pendingAutoStartUpdateDownload = pendingAutoStartUpdateDownload,
                                 onCreditScreenVisibilityChanged = { isCreditScreenActive = it },
+                                onScreenCoverModuleEnabledChanged = { isFullScreenCoverModuleEnabled = it },
+                                onSensitivePinModuleEnabledChanged = { isSensitivePinModuleEnabled = it },
                                 onActiveStoreNameChanged = { name ->
                                     if (name.isNotBlank()) activeStoreNameForCover = name
                                 },
                                 onLaunchScreenCoverNow = {
-                                    previewCoverTheme = null
-                                    isScreenCoverCurrentlyOpen = true
+                                    if (isFullScreenCoverModuleEnabled) {
+                                        previewCoverTheme = null
+                                        isScreenCoverCurrentlyOpen = true
+                                    }
                                 },
                                 onPreviewScreenCoverTheme = { theme ->
-                                    previewCoverTheme = theme
-                                    isScreenCoverCurrentlyOpen = true
+                                    if (isFullScreenCoverModuleEnabled) {
+                                        previewCoverTheme = theme
+                                        isScreenCoverCurrentlyOpen = true
+                                    }
                                 },
                                 onConsumeNotificationDestination = {
                                     pendingNotificationDestination = null
@@ -720,7 +740,7 @@ class MainActivity : FragmentActivity() {
                             )
 
                             FullScreenCoverOverlay(
-                                visible = isScreenCoverCurrentlyOpen,
+                                visible = isFullScreenCoverModuleEnabled && isScreenCoverCurrentlyOpen,
                                 prefs = effectiveCoverPrefs,
                                 storeName = activeStoreNameForCover,
                                 pinRequired = coverPinRequired,
@@ -892,6 +912,8 @@ fun AppNavigation(
     pendingNotificationChatSender: String? = null,
     pendingAutoStartUpdateDownload: Boolean = false,
     onCreditScreenVisibilityChanged: (Boolean) -> Unit = {},
+    onScreenCoverModuleEnabledChanged: (Boolean) -> Unit = {},
+    onSensitivePinModuleEnabledChanged: (Boolean) -> Unit = {},
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
     onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
@@ -943,6 +965,8 @@ fun AppNavigation(
                     pendingNotificationChatSender = pendingNotificationChatSender,
                     pendingAutoStartUpdateDownload = pendingAutoStartUpdateDownload,
                     onCreditScreenVisibilityChanged = onCreditScreenVisibilityChanged,
+                    onScreenCoverModuleEnabledChanged = onScreenCoverModuleEnabledChanged,
+                    onSensitivePinModuleEnabledChanged = onSensitivePinModuleEnabledChanged,
                     onActiveStoreNameChanged = onActiveStoreNameChanged,
                     onLaunchScreenCoverNow = onLaunchScreenCoverNow,
                     onPreviewScreenCoverTheme = onPreviewScreenCoverTheme,
@@ -994,6 +1018,8 @@ fun BukuKreditWorkspace(
     pendingNotificationChatSender: String? = null,
     pendingAutoStartUpdateDownload: Boolean = false,
     onCreditScreenVisibilityChanged: (Boolean) -> Unit = {},
+    onScreenCoverModuleEnabledChanged: (Boolean) -> Unit = {},
+    onSensitivePinModuleEnabledChanged: (Boolean) -> Unit = {},
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
     onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
@@ -1069,6 +1095,7 @@ fun BukuKreditWorkspace(
     var showDailyRemittanceDialog by remember { mutableStateOf(false) }
     var showRegionAssignmentDialog by remember { mutableStateOf(false) }
     var showManageRegionsDialog by remember { mutableStateOf(false) }
+    var showModuleStoreDialog by remember { mutableStateOf(false) }
     var isRegionDivisionModeActive by remember { mutableStateOf(false) }
     var regionDivisionInitialTab by remember { mutableStateOf(RegionDivisionTab.OVERVIEW) }
     var showTopNavMenu by remember { mutableStateOf(false) }
@@ -1114,8 +1141,11 @@ fun BukuKreditWorkspace(
                     currentAppearance = appearance
                 ).onSuccess { updatedAppearance ->
                     customizationStore.saveAppearance(updatedAppearance)
-                    val modeNow = (workspaceState as? UiState.Success)?.data?.appMode ?: AppOperatingMode.KREDIT
-                    AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+                    val activeDataNow = (workspaceState as? UiState.Success)?.data
+                    val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
+                    if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
+                        AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+                    }
                     viewModel.postMessage("Latar belakang galeri diterapkan (tajam tanpa blur) & tampilan disesuaikan otomatis")
                 }.onFailure { err ->
                     viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
@@ -1128,27 +1158,60 @@ fun BukuKreditWorkspace(
         coroutineScope.launch {
             StudioWallpaperManager.clearCustomBackground(context)
             customizationStore.resetAppearance()
-            val modeNow = (workspaceState as? UiState.Success)?.data?.appMode ?: AppOperatingMode.KREDIT
-            AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+            val activeDataNow = (workspaceState as? UiState.Success)?.data
+            val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
+            if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
+                AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+            }
             viewModel.postMessage("Tampilan dikembalikan ke default Nova Studio")
         }
     }
+
+    val activeWorkspaceDataNow = (workspaceState as? UiState.Success)?.data
+    val isSoundModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false
+    val isBottomNavModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.BOTTOM_NAVIGATION) != false
+    val isTopNavModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.TOP_NAVIGATION) != false
+    val isCoverModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.FULLSCREEN_COVER) != false
+    val isSensitivePinModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SENSITIVE_TX_PIN) != false
+    val isBackupModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.BACKUP_EXCEL) != false
+
+    LaunchedEffect(isCoverModuleEnabled) {
+        onScreenCoverModuleEnabledChanged(isCoverModuleEnabled)
+    }
+    LaunchedEffect(isSensitivePinModuleEnabled) {
+        onSensitivePinModuleEnabledChanged(isSensitivePinModuleEnabled)
+    }
+    LaunchedEffect(isSoundModuleEnabled) {
+        if (!isSoundModuleEnabled) showSoundSettingsModal = false
+    }
+    LaunchedEffect(isTopNavModuleEnabled) {
+        if (!isTopNavModuleEnabled) showTopNavMenu = false
+    }
+
+    val latestSoundModuleEnabled by rememberUpdatedState(isSoundModuleEnabled)
+    val latestSensitivePinModuleEnabled by rememberUpdatedState(isSensitivePinModuleEnabled)
 
     // Master Super User PIN Auto-Lock & Sensitive Action Gate
     var isMasterVaultLocked by remember { mutableStateOf(false) }
     var lastBackgroundAtMillis by remember { mutableLongStateOf(0L) }
     var pendingPinProtectedAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
-    val activeAppModeForAudio = (workspaceState as? UiState.Success)?.data?.appMode ?: AppOperatingMode.KREDIT
+    val activeAppModeForAudio = activeWorkspaceDataNow?.appMode ?: AppOperatingMode.KREDIT
     val latestSoundPrefs by rememberUpdatedState(soundPrefs)
     val latestAudioMode by rememberUpdatedState(activeAppModeForAudio)
     val playAppSound: (SoundEvent) -> Unit = remember {
-        { event -> AppSoundEngine.play(event, latestSoundPrefs, latestAudioMode) }
+        { event ->
+            if (latestSoundModuleEnabled) {
+                AppSoundEngine.play(event, latestSoundPrefs, latestAudioMode)
+            }
+        }
     }
 
     LaunchedEffect(viewModel) {
         viewModel.soundEvents.collect { event ->
-            AppSoundEngine.play(event, latestSoundPrefs, latestAudioMode)
+            if (latestSoundModuleEnabled) {
+                AppSoundEngine.play(event, latestSoundPrefs, latestAudioMode)
+            }
         }
     }
 
@@ -1325,6 +1388,10 @@ fun BukuKreditWorkspace(
     }
 
     fun runWithSensitiveTransactionPinGuard(actionTitle: String, block: () -> Unit) {
+        if (!latestSensitivePinModuleEnabled) {
+            block()
+            return
+        }
         if (masterSecurityPrefs.pinEnabled &&
             masterSecurityPrefs.pinHash.isNotBlank() &&
             masterSecurityPrefs.requirePinForSensitiveActions
@@ -1646,8 +1713,8 @@ fun BukuKreditWorkspace(
     }
 
     // Automatic background local SD card / storage backup: JSON + Excel in "Buku Kredit", photos in separate folder
-    LaunchedEffect(localBackupCounter, sdBackupPrefs.autoBackupEnabled) {
-        if (localBackupCounter > 0 && sdBackupPrefs.autoBackupEnabled) {
+    LaunchedEffect(localBackupCounter, sdBackupPrefs.autoBackupEnabled, isBackupModuleEnabled) {
+        if (localBackupCounter > 0 && sdBackupPrefs.autoBackupEnabled && isBackupModuleEnabled) {
             // Debounce rapid consecutive edits so we never stall or trigger duplicate full exports
             kotlinx.coroutines.delay(900L)
             val photoHint = when {
@@ -1926,23 +1993,33 @@ fun BukuKreditWorkspace(
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 700.dp
-            val showBottomNav = !useRail && !appearance.hideBottomNavBar
+            val showBottomNav = !useRail && !appearance.hideBottomNavBar && isBottomNavModuleEnabled
             val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val bottomOverlayClearance = if (showBottomNav) bottomBarOverlayClearanceFor(appearance) + navBarBottomDp else navBarBottomDp
             val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val topCurvedClearance = topCurvedBoundaryClearanceFor(statusBarTopDp)
 
+            val topNavigationHandler: (() -> Unit)? = if (isTopNavModuleEnabled) {
+                {
+                    playAppSound(SoundEvent.NAVIGATION)
+                    showTopNavMenu = true
+                }
+            } else {
+                null
+            }
+
             CompositionLocalProvider(
                 LocalBottomNavOverlayClearance provides bottomOverlayClearance,
                 LocalTopCurvedBoundaryClearance provides topCurvedClearance,
-                LocalOpenTopNavigation provides {
-                    playAppSound(SoundEvent.NAVIGATION)
-                    showTopNavMenu = true
-                },
+                LocalOpenTopNavigation provides topNavigationHandler,
                 LocalOpenBadDebtRegistry provides {
-                    playAppSound(SoundEvent.NAVIGATION)
-                    badDebtPreselectedCustomer = null
-                    showBadDebtRegistryModal = true
+                    if (activeWorkspaceData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
+                        playAppSound(SoundEvent.NAVIGATION)
+                        badDebtPreselectedCustomer = null
+                        showBadDebtRegistryModal = true
+                    } else {
+                        viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
+                    }
                 },
                 LocalBadDebtCount provides (activeWorkspaceData?.totalBadDebtBadgeCount ?: 0)
             ) {
@@ -2420,7 +2497,8 @@ fun BukuKreditWorkspace(
                                                     }
                                                 },
                                                 onConfigureTransactionPin = { enable, newPin, requireForSensitive, onResult ->
-                                                    val mustGuardExisting = masterSecurityPrefs.pinEnabled &&
+                                                    val mustGuardExisting = isSensitivePinModuleEnabled &&
+                                                        masterSecurityPrefs.pinEnabled &&
                                                         masterSecurityPrefs.pinHash.isNotBlank() &&
                                                         masterSecurityPrefs.requirePinForSensitiveActions &&
                                                         (!enable || !requireForSensitive || !newPin.isNullOrBlank())
@@ -2516,6 +2594,9 @@ fun BukuKreditWorkspace(
                                             onOpenRegionDivisionMode = { tab ->
                                                 regionDivisionInitialTab = tab
                                                 isRegionDivisionModeActive = true
+                                            },
+                                            onOpenModuleStore = {
+                                                showModuleStoreDialog = true
                                             },
                                             onToggleManualOfflineMode = { offline ->
                                                 viewModel.toggleManualOfflineMode(offline)
@@ -2686,7 +2767,7 @@ fun BukuKreditWorkspace(
                     showTopNavMenu = false
                 }
                 TopNavigationMenuOverlay(
-                    visible = showTopNavMenu,
+                    visible = isTopNavModuleEnabled && showTopNavMenu,
                     storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
                     roleLabel = topNavData?.currentRole?.labelId ?: "Super User",
                     appMode = activeAppMode,
@@ -2695,26 +2776,39 @@ fun BukuKreditWorkspace(
                     overdueCustomersCount = overdueCustomersCountForMenu,
                     isDarkMode = isDarkModeSelected,
                     hideBottomNavBar = appearance.hideBottomNavBar,
-                    canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER,
+                    canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER &&
+                        topNavData.isFeatureEnabled(BuiltInFeatureModule.REGION_DIVISION),
                     canOpenSuperAdmin = topNavData?.isMasterGoogleOwner == true &&
                         topNavData.currentRole == WorkspaceRole.SUPER_USER,
+                    canOpenSoundSettings = isSoundModuleEnabled,
+                    canToggleBottomNavBar = isBottomNavModuleEnabled,
                     onDismiss = { showTopNavMenu = false },
                     onSelectTab = { tabId ->
                         AppTab.entries.firstOrNull { it.name == tabId }?.let(::selectTab)
                     },
                     onOpenOverdueCustomers = {
-                        badDebtPreselectedCustomer = null
-                        showBadDebtRegistryModal = true
+                        if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
+                            badDebtPreselectedCustomer = null
+                            showBadDebtRegistryModal = true
+                        } else {
+                            viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
+                        }
                     },
                     onOpenCalculator = {
-                        if (topNavData?.permissions?.canUseCalculator == true) {
+                        if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_CALCULATOR) == false) {
+                            viewModel.postMessage("Modul Kalkulator Cicilan sedang dinonaktifkan di Toko Modul & Fitur")
+                        } else if (topNavData?.permissions?.canUseCalculator == true) {
                             showCalculatorSheet = true
                         } else {
                             viewModel.postMessage("Kalkulator tidak tersedia untuk peran ini")
                         }
                     },
                     onOpenDailyRemittance = {
-                        showDailyRemittanceDialog = true
+                        if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.DAILY_REMITTANCE) != false) {
+                            showDailyRemittanceDialog = true
+                        } else {
+                            viewModel.postMessage("Modul Setoran Harian sedang dinonaktifkan di Toko Modul & Fitur")
+                        }
                     },
                     onOpenRegionDivision = {
                         regionDivisionInitialTab = RegionDivisionTab.OVERVIEW
@@ -2757,7 +2851,7 @@ fun BukuKreditWorkspace(
                     }
                 )
 
-                if (showSoundSettingsModal) {
+                if (isSoundModuleEnabled && showSoundSettingsModal) {
                     SoundSettingsModalDialog(
                         soundPrefs = soundPrefs,
                         activeAppMode = activeAppMode,
@@ -2861,6 +2955,7 @@ fun BukuKreditWorkspace(
                         canCreateCredit = successData.permissions.canCreateCredit,
                         appMode = successData.appMode,
                         calculatorRates = calculatorRates,
+                        installedPresets = successData.activeCalculatorPresets(),
                         onSaveCalculatorRates = { updated ->
                             coroutineScope.launch {
                                 customizationStore.saveCalculatorDisplayOptions(
@@ -2883,6 +2978,62 @@ fun BukuKreditWorkspace(
                             preselectedProductId = prefill.productId
                             openNewCreditOnCredits = true
                             currentTab = AppTab.CREDITS
+                        },
+                        onMessage = { msg -> viewModel.postMessage(msg) }
+                    )
+                }
+                if (showModuleStoreDialog &&
+                    successData != null &&
+                    successData.isMasterGoogleOwner &&
+                    successData.currentRole == WorkspaceRole.SUPER_USER
+                ) {
+                    ModuleStoreDialog(
+                        data = successData,
+                        isMutating = isMutating,
+                        onDismiss = { showModuleStoreDialog = false },
+                        onPublishModuleJson = { json, target, alsoInstallToOwn, cb ->
+                            viewModel.publishCatalogModuleFromJson(
+                                rawJson = json,
+                                active = true,
+                                target = target,
+                                alsoInstallToOwnWorkspace = alsoInstallToOwn,
+                                onResult = cb
+                            )
+                        },
+                        onUploadModuleJson = { json, target, cb ->
+                            viewModel.uploadWorkspaceModuleFromJson(
+                                rawJson = json,
+                                target = target,
+                                onResult = cb
+                            )
+                        },
+                        onInstallCatalogModule = { catalogMod, target, cb ->
+                            viewModel.installCatalogModuleToWorkspace(
+                                module = catalogMod,
+                                target = target,
+                                onResult = cb
+                            )
+                        },
+                        onToggleInstalledModule = { installedMod, enabled ->
+                            viewModel.toggleInstalledWorkspaceModule(installedMod, enabled)
+                        },
+                        onUpdateInstalledTarget = { installedMod, target, cb ->
+                            viewModel.updateInstalledModuleTarget(installedMod, target, cb)
+                        },
+                        onUninstallModule = { installedMod ->
+                            viewModel.uninstallWorkspaceModule(installedMod)
+                        },
+                        onToggleCatalogActive = { catalogMod, active ->
+                            viewModel.toggleCatalogModuleActive(catalogMod, active)
+                        },
+                        onUpdateCatalogTarget = { catalogMod, target, cb ->
+                            viewModel.updateCatalogModuleTarget(catalogMod, target, cb)
+                        },
+                        onDeleteCatalogModule = { catalogMod ->
+                            viewModel.deleteCatalogModule(catalogMod)
+                        },
+                        onToggleBuiltInFeature = { feature, enabled, target ->
+                            viewModel.toggleBuiltInFeatureModule(feature, enabled, target)
                         },
                         onMessage = { msg -> viewModel.postMessage(msg) }
                     )

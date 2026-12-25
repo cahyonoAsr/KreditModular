@@ -703,6 +703,8 @@ fun CreditsScreen(
             draftPrefill = draftPrefill,
             calculatorRates = calculatorRates,
             canSaveDefaultTemplate = data.permissions.canManageStoreSettings,
+            installedAgreementTemplates = data.activeAgreementTemplates(),
+            installedCustomFields = data.activeCustomCreditFieldModules(),
             onSaveDefaultAgreementTemplate = onSaveDefaultAgreementTemplate,
             onQuickAddCustomerFull = onQuickAddCustomerFull,
             onQuickAddProduct = onQuickAddProduct,

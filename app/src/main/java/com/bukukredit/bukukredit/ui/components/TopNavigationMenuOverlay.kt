@@ -122,6 +122,8 @@ fun TopNavigationMenuOverlay(
     hideBottomNavBar: Boolean,
     canOpenRegionDivision: Boolean,
     canOpenSuperAdmin: Boolean,
+    canOpenSoundSettings: Boolean = true,
+    canToggleBottomNavBar: Boolean = true,
     onDismiss: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenOverdueCustomers: () -> Unit,
@@ -210,6 +212,7 @@ fun TopNavigationMenuOverlay(
         overdueCustomersCount,
         canOpenRegionDivision,
         canOpenSuperAdmin,
+        canOpenSoundSettings,
         onSelectTab,
         onOpenOverdueCustomers,
         onOpenCalculator,
@@ -274,18 +277,20 @@ fun TopNavigationMenuOverlay(
                     )
                 )
             }
-            add(
-                TopNavMenuItemSpec(
-                    id = "SOUND",
-                    section = "WORKSPACE",
-                    label = "Pengaturan Suara (50 Efek)",
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    onClick = {
-                        onOpenSoundSettings()
-                        onDismiss()
-                    }
+            if (canOpenSoundSettings) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "SOUND",
+                        section = "WORKSPACE",
+                        label = "Pengaturan Suara (50 Efek)",
+                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                        onClick = {
+                            onOpenSoundSettings()
+                            onDismiss()
+                        }
+                    )
                 )
-            )
+            }
             add(
                 TopNavMenuItemSpec(
                     id = "WALLPAPER",
@@ -650,20 +655,22 @@ fun TopNavigationMenuOverlay(
                             testTag = "top_nav_dark_mode_switch",
                             onCheckedChange = onToggleDarkMode
                         )
-                        HorizontalDivider(
-                            color = if (useDarkGlass) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
-                            thickness = 0.8.dp
-                        )
-                        NovaStudioToggleRow(
-                            icon = if (hideBottomNavBar) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            label = "Sembunyikan Navigasi Bawah",
-                            checked = hideBottomNavBar,
-                            useDarkGlass = useDarkGlass,
-                            primaryText = primaryText,
-                            accentColor = emeraldAccent,
-                            testTag = "top_nav_hide_dock_switch",
-                            onCheckedChange = onToggleHideBottomNavBar
-                        )
+                        if (canToggleBottomNavBar) {
+                            HorizontalDivider(
+                                color = if (useDarkGlass) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+                                thickness = 0.8.dp
+                            )
+                            NovaStudioToggleRow(
+                                icon = if (hideBottomNavBar) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                label = "Sembunyikan Navigasi Bawah",
+                                checked = hideBottomNavBar,
+                                useDarkGlass = useDarkGlass,
+                                primaryText = primaryText,
+                                accentColor = emeraldAccent,
+                                testTag = "top_nav_hide_dock_switch",
+                                onCheckedChange = onToggleHideBottomNavBar
+                            )
+                        }
                     }
                 }
             }

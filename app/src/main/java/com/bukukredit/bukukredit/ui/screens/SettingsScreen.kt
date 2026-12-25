@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -198,6 +199,7 @@ fun SettingsScreen(
     onSwitchAppMode: (AppOperatingMode) -> Unit = {},
     onOpenSuperAdminMode: () -> Unit = {},
     onOpenRegionDivisionMode: (RegionDivisionTab) -> Unit = {},
+    onOpenModuleStore: () -> Unit = {},
     onToggleManualOfflineMode: (Boolean) -> Unit = {},
     onSyncNow: () -> Unit = {},
     onEditOwnAccount: (
@@ -430,7 +432,16 @@ fun SettingsScreen(
             )
         }
 
+        val creditModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_MODE)
+        val hutangModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.HUTANG_PIUTANG)
+        val isBottomNavModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BOTTOM_NAVIGATION)
+        val isSoundModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.SOUND_SETTINGS)
+        val isSensitivePinModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.SENSITIVE_TX_PIN)
+        val isFullScreenCoverModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.FULLSCREEN_COVER)
+        val networkPolicy = data.effectiveNetworkModePolicy()
+
         // Mode Aplikasi Switcher (Mode Kredit Barang vs Mode Hutang Piutang — Data 100% Terpisah dalam 1 Akun)
+        if (creditModuleEnabled || hutangModuleEnabled || data.isMasterGoogleOwner || data.currentRole == WorkspaceRole.SUPER_USER) {
         Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 shape = MaterialTheme.shapes.large,
@@ -492,7 +503,13 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            AppOperatingMode.entries.forEach { modeOption ->
+                            val visibleModes = AppOperatingMode.entries.filter { modeOption ->
+                                when (modeOption) {
+                                    AppOperatingMode.KREDIT -> creditModuleEnabled || data.appMode == AppOperatingMode.KREDIT
+                                    AppOperatingMode.HUTANG_PIUTANG -> hutangModuleEnabled || data.appMode == AppOperatingMode.HUTANG_PIUTANG
+                                }
+                            }
+                            visibleModes.forEach { modeOption ->
                                 val selected = data.appMode == modeOption
                                 val accentColor = if (modeOption == AppOperatingMode.HUTANG_PIUTANG) {
                                     MaterialTheme.colorScheme.tertiary
@@ -591,101 +608,6 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        // Exclusive 3rd Workspace Mode: Mode Super Admin — ONLY rendered for Super User Utama
-                        if (data.isMasterGoogleOwner && data.currentRole == WorkspaceRole.SUPER_USER) {
-                            val pendingCount = data.pendingSuperUserRenewals.size
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                shape = MaterialTheme.shapes.medium,
-                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .clickable { onOpenSuperAdminMode() }
-                                    .testTag("switch_mode_super_admin_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AdminPanelSettings,
-                                                contentDescription = "Mode Super Admin",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "Mode Super Admin",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                                            )
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                                shape = RoundedCornerShape(999.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Eksklusif Utama",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                            if (pendingCount > 0) {
-                                                Surface(
-                                                    color = LedgerTokens.OutflowRed,
-                                                    shape = RoundedCornerShape(999.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "$pendingCount",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color.White,
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = if (pendingCount > 0) {
-                                                "Menunggu cek sewa: $pendingCount bukti perpanjangan. Total ${data.superUserLicenses.size} Super User terdaftar."
-                                            } else {
-                                                "Kelola seluruh Super User, batas fitur, tarif & bukti sewa, siaran, kebijakan cloud & keamanan utama (${data.superUserLicenses.size} Super User)."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = "Masuk Mode Super Admin",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
                     } else {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -710,7 +632,11 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Mode aplikasi untuk akun ${data.currentRole.labelId} diatur oleh Super User pada menu Edit Akun & Akses.",
+                                        text = if (!creditModuleEnabled || !hutangModuleEnabled) {
+                                            "Perpindahan mode dibatasi oleh pengaturan modul pada Toko Modul & Fitur."
+                                        } else {
+                                            "Mode aplikasi untuk akun ${data.currentRole.labelId} diatur oleh Super User pada menu Edit Akun & Akses."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -719,8 +645,105 @@ fun SettingsScreen(
                         }
                     }
 
-                    // Dedicated Mode Bagi Data ke Wilayah — available to ALL Super Users
-                    if (data.currentRole == WorkspaceRole.SUPER_USER) {
+                    // Exclusive 3rd Workspace Mode: Mode Super Admin — ONLY rendered for Super User Utama
+                    if (data.isMasterGoogleOwner && data.currentRole == WorkspaceRole.SUPER_USER) {
+                        val pendingCount = data.pendingSuperUserRenewals.size
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onOpenSuperAdminMode() }
+                                .testTag("switch_mode_super_admin_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AdminPanelSettings,
+                                            contentDescription = "Mode Super Admin",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Mode Super Admin",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(999.dp)
+                                        ) {
+                                            Text(
+                                                text = "Eksklusif Utama",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (pendingCount > 0) {
+                                            Surface(
+                                                color = LedgerTokens.OutflowRed,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = "$pendingCount",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = if (pendingCount > 0) {
+                                            "Menunggu cek sewa: $pendingCount bukti perpanjangan. Total ${data.superUserLicenses.size} Super User terdaftar."
+                                        } else {
+                                            "Kelola seluruh Super User, batas fitur, tarif & bukti sewa, siaran, kebijakan cloud & keamanan utama (${data.superUserLicenses.size} Super User)."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Masuk Mode Super Admin",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Dedicated Mode Bagi Data ke Wilayah — available to ALL Super Users when module is enabled
+                    if (data.currentRole == WorkspaceRole.SUPER_USER &&
+                        data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.REGION_DIVISION)
+                    ) {
                         val unassignedTotal = (data.regionCustomerCounts[RegionCatalog.UNASSIGNED_CODE] ?: 0) +
                             (data.regionCreditCounts[RegionCatalog.UNASSIGNED_CODE] ?: 0)
                         Surface(
@@ -798,8 +821,101 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    // Toko Modul & Fitur (Khusus Super User Utama)
+                    if (data.isMasterGoogleOwner && data.currentRole == WorkspaceRole.SUPER_USER) {
+                        val activeCustomCount = remember(
+                            data.installedModules,
+                            data.catalogModules,
+                            data.currentRole,
+                            data.actorGoogleEmail
+                        ) { data.effectiveCustomModules().size }
+                        val disabledFeatureCount = remember(
+                            data.installedModules,
+                            data.catalogModules,
+                            data.currentRole,
+                            data.actorGoogleEmail
+                        ) {
+                            com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.entries.count { !data.isFeatureEnabled(it) }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.68f),
+                            shape = MaterialTheme.shapes.medium,
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable(onClick = onOpenModuleStore)
+                                .testTag("open_module_store_button")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Extension,
+                                            contentDescription = "Toko Modul & Fitur",
+                                            tint = MaterialTheme.colorScheme.onTertiary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Toko Modul & Fitur",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        if (activeCustomCount > 0) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = "$activeCustomCount aktif",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "Upload & pasang file modul (.json/.bkmod), pasang dari Katalog Cloud, atau atur fitur toko ($disabledFeatureCount dinonaktifkan).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.86f)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = "Buka Toko Modul & Fitur",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
+        }
 
         // Direct User & Kolektor Account Management (No Invite Needed + Deep Super User Permissions + Dynamic Wilayah Isolation)
         DirectStaffManagementCard(
@@ -814,18 +930,23 @@ fun SettingsScreen(
         run {
             val liveManualOffline by com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collectAsStateWithLifecycle()
             val rawSyncInfo = data.syncStatus
-            val syncInfo = remember(rawSyncInfo, liveManualOffline) {
-                if (rawSyncInfo.isManualOfflineMode == liveManualOffline) {
+            val syncInfo = remember(rawSyncInfo, liveManualOffline, networkPolicy) {
+                val effectiveOffline = when (networkPolicy) {
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> true
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> false
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE -> liveManualOffline
+                }
+                if (rawSyncInfo.isManualOfflineMode == effectiveOffline && !networkPolicy.isLocked) {
                     rawSyncInfo
                 } else {
                     val connState = when {
-                        liveManualOffline || !rawSyncInfo.isNetworkOnline -> SyncConnectionState.OFFLINE_LOCAL
+                        effectiveOffline || !rawSyncInfo.isNetworkOnline -> SyncConnectionState.OFFLINE_LOCAL
                         rawSyncInfo.pendingWritesCount > 0 -> SyncConnectionState.SYNCING
                         else -> SyncConnectionState.ONLINE_SYNCED
                     }
                     rawSyncInfo.copy(
                         connectionState = connState,
-                        isManualOfflineMode = liveManualOffline
+                        isManualOfflineMode = effectiveOffline
                     )
                 }
             }
@@ -833,7 +954,11 @@ fun SettingsScreen(
                 SyncConnectionState.ONLINE_SYNCED -> Triple(
                     Icons.Rounded.CloudDone,
                     LedgerTokens.InflowGreen,
-                    "Online • Semua Data Tersinkron"
+                    if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY) {
+                        "Hanya Mode Online • Dikunci Pengelola"
+                    } else {
+                        "Online • Semua Data Tersinkron"
+                    }
                 )
                 SyncConnectionState.SYNCING -> Triple(
                     Icons.Rounded.Sync,
@@ -843,7 +968,12 @@ fun SettingsScreen(
                 SyncConnectionState.OFFLINE_LOCAL -> Triple(
                     Icons.Rounded.CloudOff,
                     LedgerTokens.OutflowRed,
-                    if (syncInfo.isManualOfflineMode) "Mode Offline Manual Aktif" else "Offline • Tersimpan di Memori HP"
+                    when {
+                        networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY ->
+                            "Hanya Mode Offline • Dikunci Pengelola"
+                        syncInfo.isManualOfflineMode -> "Mode Offline Manual Aktif"
+                        else -> "Offline • Tersimpan di Memori HP"
+                    }
                 )
             }
             CollapsibleSettingsDropdownCard(
@@ -852,7 +982,13 @@ fun SettingsScreen(
                 icon = sIcon,
                 iconTint = sColor,
                 subtitleColor = sColor,
-                badgeText = if (syncInfo.pendingWritesCount > 0) "${syncInfo.pendingWritesCount} tunda" else if (syncInfo.isManualOfflineMode) "Offline" else "Auto",
+                badgeText = when {
+                    networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> "Hanya Offline"
+                    networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> "Hanya Online"
+                    syncInfo.pendingWritesCount > 0 -> "${syncInfo.pendingWritesCount} tunda"
+                    syncInfo.isManualOfflineMode -> "Offline"
+                    else -> "Auto"
+                },
                 badgeContainerColor = sColor.copy(alpha = 0.14f),
                 badgeContentColor = sColor,
                 headerTestTag = "settings_dropdown_offline_sync"
@@ -875,17 +1011,68 @@ fun SettingsScreen(
                         )
                     }
 
+                    if (networkPolicy.isLocked) {
+                        Surface(
+                            color = if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                                LedgerTokens.OutflowRed.copy(alpha = 0.12f)
+                            } else {
+                                LedgerTokens.InflowGreen.copy(alpha = 0.12f)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                                        LedgerTokens.OutflowRed
+                                    } else {
+                                        LedgerTokens.InflowGreen
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                                        "Kebijakan Modul: Hanya Mode Offline — koneksi online & sinkron cloud dikunci."
+                                    } else {
+                                        "Kebijakan Modul: Hanya Mode Online — mode offline manual dikunci."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                                        LedgerTokens.OutflowRed
+                                    } else {
+                                        LedgerTokens.InflowGreen
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    val offlineSwitchLocked = networkPolicy.isLocked
+                    val offlineSwitchChecked = when (networkPolicy) {
+                        com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> true
+                        com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> false
+                        com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE -> syncInfo.isManualOfflineMode
+                    }
+
                     Surface(
-                        onClick = { onToggleManualOfflineMode(!syncInfo.isManualOfflineMode) },
+                        onClick = { onToggleManualOfflineMode(!offlineSwitchChecked) },
+                        enabled = !offlineSwitchLocked,
                         shape = RoundedCornerShape(12.dp),
-                        color = if (syncInfo.isManualOfflineMode) {
+                        color = if (offlineSwitchChecked) {
                             LedgerTokens.OutflowRed.copy(alpha = 0.10f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
                         },
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (syncInfo.isManualOfflineMode) {
+                            color = if (offlineSwitchChecked) {
                                 LedgerTokens.OutflowRed.copy(alpha = 0.40f)
                             } else {
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
@@ -917,28 +1104,33 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (syncInfo.isManualOfflineMode) {
+                                    text = if (offlineSwitchChecked) {
                                         "Mode Offline Manual: AKTIF"
                                     } else {
                                         "Mode Offline Manual (Simpan Lokal)"
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (syncInfo.isManualOfflineMode) {
+                                    color = if (offlineSwitchChecked) {
                                         LedgerTokens.OutflowRed
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     }
                                 )
                                 Text(
-                                    text = "Ketuk di mana saja pada baris ini untuk mengaktifkan/mematikan secara instan",
+                                    text = if (offlineSwitchLocked) {
+                                        networkPolicy.labelId
+                                    } else {
+                                        "Ketuk di mana saja pada baris ini untuk mengaktifkan/mematikan secara instan"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Switch(
-                                checked = syncInfo.isManualOfflineMode,
+                                checked = offlineSwitchChecked,
+                                enabled = !offlineSwitchLocked,
                                 onCheckedChange = { next -> onToggleManualOfflineMode(next) },
                                 modifier = Modifier.testTag("toggle_manual_offline_switch")
                             )
@@ -951,14 +1143,15 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilledTonalButton(
-                            onClick = { onToggleManualOfflineMode(!syncInfo.isManualOfflineMode) },
+                            onClick = { onToggleManualOfflineMode(!offlineSwitchChecked) },
+                            enabled = !offlineSwitchLocked,
                             colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (syncInfo.isManualOfflineMode) {
+                                containerColor = if (offlineSwitchChecked) {
                                     LedgerTokens.InflowGreen.copy(alpha = 0.16f)
                                 } else {
                                     LedgerTokens.OutflowRed.copy(alpha = 0.14f)
                                 },
-                                contentColor = if (syncInfo.isManualOfflineMode) {
+                                contentColor = if (offlineSwitchChecked) {
                                     LedgerTokens.InflowGreen
                                 } else {
                                     LedgerTokens.OutflowRed
@@ -970,13 +1163,18 @@ fun SettingsScreen(
                                 .testTag("toggle_manual_offline_button")
                         ) {
                             Icon(
-                                imageVector = if (syncInfo.isManualOfflineMode) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                imageVector = if (offlineSwitchChecked) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (syncInfo.isManualOfflineMode) "Kembali Online" else "Aktifkan Offline",
+                                text = when {
+                                    networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> "Terkunci Offline"
+                                    networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> "Terkunci Online"
+                                    offlineSwitchChecked -> "Kembali Online"
+                                    else -> "Aktifkan Offline"
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -984,7 +1182,7 @@ fun SettingsScreen(
 
                         OutlinedButton(
                             onClick = onSyncNow,
-                            enabled = !syncInfo.isManualOfflineMode,
+                            enabled = !offlineSwitchChecked && networkPolicy != com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -1021,7 +1219,13 @@ fun SettingsScreen(
                 subtitle = buildString {
                     append(if (hasCustomBg) "Foto galeri aktif (latar tajam)" else "Latar Nova Studio default")
                     append(" • ")
-                    append(if (appearancePrefs.hideBottomNavBar) "Dock bawah disembunyikan" else "Dock bawah tampil")
+                    append(
+                        when {
+                            !isBottomNavModuleEnabled -> "Dock bawah dinonaktifkan modul"
+                            appearancePrefs.hideBottomNavBar -> "Dock bawah disembunyikan"
+                            else -> "Dock bawah tampil"
+                        }
+                    )
                 },
                 icon = Icons.Rounded.Palette,
                 badgeText = if (hasCustomBg) "Galeri" else "Kaca",
@@ -1059,31 +1263,33 @@ fun SettingsScreen(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Sembunyikan Navigasi Bawah",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Gunakan menu Navigasi Atas untuk berpindah halaman",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    if (isBottomNavModuleEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sembunyikan Navigasi Bawah",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Gunakan menu Navigasi Atas untuk berpindah halaman",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = appearancePrefs.hideBottomNavBar,
+                                onCheckedChange = { hide ->
+                                    onSaveAppearance(appearancePrefs.copy(hideBottomNavBar = hide))
+                                },
+                                modifier = Modifier.testTag("settings_hide_bottom_nav_switch")
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
-                            checked = appearancePrefs.hideBottomNavBar,
-                            onCheckedChange = { hide ->
-                                onSaveAppearance(appearancePrefs.copy(hideBottomNavBar = hide))
-                            },
-                            modifier = Modifier.testTag("settings_hide_bottom_nav_switch")
-                        )
                     }
 
                     Button(
@@ -1116,17 +1322,19 @@ fun SettingsScreen(
         }
 
         // Pengaturan Suara Lengkap & 50 Efek Suara Unik
-        SoundSettingsCard(
-            soundPrefs = soundPrefs,
-            activeAppMode = data.appMode,
-            onSaveSoundPrefs = onSaveSoundPrefs,
-            onResetSoundPrefs = onResetSoundPrefs
-        )
+        if (isSoundModuleEnabled) {
+            SoundSettingsCard(
+                soundPrefs = soundPrefs,
+                activeAppMode = data.appMode,
+                onSaveSoundPrefs = onSaveSoundPrefs,
+                onResetSoundPrefs = onResetSoundPrefs
+            )
+        }
 
         // Keamanan Transaksi Sensitif (PIN 6 Digit + Biometrik) & Layar Tetap Menyala
         run {
             val isPinConfigured = masterSecurityPrefs.pinEnabled && masterSecurityPrefs.pinHash.isNotBlank()
-            val isSensitivePinActive = isPinConfigured && masterSecurityPrefs.requirePinForSensitiveActions
+            val isSensitivePinActive = isSensitivePinModuleEnabled && isPinConfigured && masterSecurityPrefs.requirePinForSensitiveActions
             val isKeepScreenOn = appearancePrefs.keepScreenOn
             val guardianSnap by AppIntelligenceGuardian.snapshot.collectAsStateWithLifecycle()
             val biometricAvailable = remember(context) {
@@ -1145,10 +1353,16 @@ fun SettingsScreen(
             }
 
             CollapsibleSettingsDropdownCard(
-                title = "PIN Transaksi Sensitif & Layar Menyala",
+                title = if (isSensitivePinModuleEnabled) {
+                    "PIN Transaksi Sensitif & Layar Menyala"
+                } else {
+                    "Anti-Screenshot & Layar Menyala"
+                },
                 subtitle = buildString {
-                    append(if (isSensitivePinActive) "PIN 6 digit aktif" else "PIN transaksi nonaktif")
-                    append(" • ")
+                    if (isSensitivePinModuleEnabled) {
+                        append(if (isSensitivePinActive) "PIN 6 digit aktif" else "PIN transaksi nonaktif")
+                        append(" • ")
+                    }
                     append(if (isKeepScreenOn) "Layar tetap menyala" else "Layar hemat daya")
                 },
                 icon = Icons.Rounded.Security,
@@ -1162,7 +1376,7 @@ fun SettingsScreen(
                 badgeContentColor = activeBadgeColor,
                 headerTestTag = "settings_dropdown_pin_and_screen"
             ) {
-                // 1. PIN Transaksi Sensitif (6 Digit)
+                // 1. PIN Transaksi Sensitif (6 Digit) & Anti-Screenshot
                 Surface(
                     color = if (isSensitivePinActive) {
                         LedgerTokens.InflowGreen.copy(alpha = 0.08f)
@@ -1184,6 +1398,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (isSensitivePinModuleEnabled) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1318,6 +1533,7 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        }
 
                         Row(
                             modifier = Modifier
@@ -1447,24 +1663,27 @@ fun SettingsScreen(
         }
 
         // Animasi Penutup Layar Penuh (5 Tema Animasi Unik + 1 Tema Jam Digital Hitam AMOLED)
-        CollapsibleSettingsDropdownCard(
-            title = "Animasi Penutup Layar Penuh",
-            subtitle = if (screenCoverPrefs.enabled) {
-                "Aktif • ${screenCoverPrefs.theme.labelId} (${ScreenCoverPreferences.formatTimeoutLabel(screenCoverPrefs.idleTimeoutSeconds)})"
-            } else {
-                "5 tema animasi unik + 1 tema jam digital hitam AMOLED full layar"
-            },
-            icon = Icons.Rounded.NightsStay,
-            badgeText = if (screenCoverPrefs.enabled) "Aktif" else "6 Tema",
-            headerTestTag = "settings_dropdown_screen_cover"
-        ) {
-            ScreenCoverSettingsContent(
-                prefs = screenCoverPrefs,
-                isTransactionPinConfigured = masterSecurityPrefs.pinEnabled && masterSecurityPrefs.pinHash.isNotBlank(),
-                onUpdatePrefs = onSaveScreenCover,
-                onLaunchNow = onLaunchScreenCoverNow,
-                onLaunchThemePreview = onPreviewScreenCoverTheme
-            )
+        if (isFullScreenCoverModuleEnabled) {
+            CollapsibleSettingsDropdownCard(
+                title = "Animasi Penutup Layar Penuh",
+                subtitle = if (screenCoverPrefs.enabled) {
+                    "Aktif • ${screenCoverPrefs.theme.labelId} (${ScreenCoverPreferences.formatTimeoutLabel(screenCoverPrefs.idleTimeoutSeconds)})"
+                } else {
+                    "5 tema animasi unik + 1 tema jam digital hitam AMOLED full layar"
+                },
+                icon = Icons.Rounded.NightsStay,
+                badgeText = if (screenCoverPrefs.enabled) "Aktif" else "6 Tema",
+                headerTestTag = "settings_dropdown_screen_cover"
+            ) {
+                ScreenCoverSettingsContent(
+                    prefs = screenCoverPrefs,
+                    isTransactionPinConfigured = masterSecurityPrefs.pinEnabled && masterSecurityPrefs.pinHash.isNotBlank(),
+                    showPinUnlockOption = isSensitivePinModuleEnabled,
+                    onUpdatePrefs = onSaveScreenCover,
+                    onLaunchNow = onLaunchScreenCoverNow,
+                    onLaunchThemePreview = onPreviewScreenCoverTheme
+                )
+            }
         }
 
         // Device Permissions & Stability Card (All Roles)
@@ -1549,6 +1768,40 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("receipt_footer_note_input")
                         )
+                        val installedReceiptPresets = remember(
+                            data.installedModules,
+                            data.catalogModules,
+                            data.currentRole,
+                            data.actorGoogleEmail
+                        ) {
+                            data.activeReceiptWaPresets()
+                        }
+                        if (installedReceiptPresets.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Terapkan Footer dari Modul:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    installedReceiptPresets.take(3).forEach { (mod, payload) ->
+                                        if (payload.receiptFooterNote.isNotBlank()) {
+                                            FilterChip(
+                                                selected = receiptFooterNote == payload.receiptFooterNote,
+                                                onClick = {
+                                                    receiptFooterNote = payload.receiptFooterNote
+                                                    onMessage("Footer modul \"${mod.name}\" diterapkan. Tekan Simpan Identitas untuk menyimpan.")
+                                                },
+                                                label = { Text(mod.name, maxLines = 1) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         HorizontalDivider()
 
@@ -1758,15 +2011,19 @@ fun SettingsScreen(
             }
 
             // SD Card / External Storage Backup (Folder: Buku Kredit + Foto Buku Kredit terpisah)
-            SdCardBackupCard(
-                sdCardManager = sdCardManager,
-                onBuildBackupBundle = onBuildBackupBundle,
-                onRestoreJson = onRestoreJson,
-                onMessage = onMessage,
-                canRestore = true
-            )
+            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)) {
+                SdCardBackupCard(
+                    sdCardManager = sdCardManager,
+                    onBuildBackupBundle = onBuildBackupBundle,
+                    onRestoreJson = onRestoreJson,
+                    onMessage = onMessage,
+                    canRestore = true
+                )
+            }
         } else {
-            if (data.permissions.canExportBackup) {
+            if (data.permissions.canExportBackup &&
+                data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)
+            ) {
                 SdCardBackupCard(
                     sdCardManager = sdCardManager,
                     onBuildBackupBundle = onBuildBackupBundle,
@@ -1951,6 +2208,7 @@ fun SettingsScreen(
         }
 
         // Bluetooth Printer Setup
+        if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.THERMAL_PRINTER)) {
         run {
             val isPrinterConnected = printerConnectionState is PrinterConnectionState.Connected
             CollapsibleSettingsDropdownCard(
@@ -2202,6 +2460,7 @@ fun SettingsScreen(
                     }
             }
         }
+        }
 
         // App Version Footer at the bottom of Akun screen
         Surface(
@@ -2371,8 +2630,14 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             val liveAccountManualOffline by com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collectAsStateWithLifecycle()
+                            val accountNetPolicy = data.effectiveNetworkModePolicy()
+                            val effectiveAccountOffline = when (accountNetPolicy) {
+                                com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> true
+                                com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> false
+                                com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE -> liveAccountManualOffline
+                            }
                             val effectiveSyncState = when {
-                                liveAccountManualOffline || !data.syncStatus.isNetworkOnline -> SyncConnectionState.OFFLINE_LOCAL
+                                effectiveAccountOffline || !data.syncStatus.isNetworkOnline -> SyncConnectionState.OFFLINE_LOCAL
                                 data.syncStatus.pendingWritesCount > 0 -> SyncConnectionState.SYNCING
                                 else -> SyncConnectionState.ONLINE_SYNCED
                             }
@@ -2386,7 +2651,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Surface(
-                                    onClick = { onToggleManualOfflineMode(!liveAccountManualOffline) },
+                                    onClick = { onToggleManualOfflineMode(!effectiveAccountOffline) },
                                     shape = RoundedCornerShape(999.dp),
                                     color = syncColor.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, syncColor.copy(alpha = 0.35f)),
@@ -2399,10 +2664,15 @@ fun SettingsScreen(
                                         Icon(syncIcon, contentDescription = null, tint = syncColor, modifier = Modifier.size(13.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = if (liveAccountManualOffline) {
-                                                "Mode Offline Aktif (Ketuk -> Online)"
-                                            } else {
-                                                "${effectiveSyncState.labelId} (Ketuk -> Offline)"
+                                            text = when {
+                                                accountNetPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY ->
+                                                    "Hanya Mode Offline (Dikunci)"
+                                                accountNetPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY ->
+                                                    "${effectiveSyncState.labelId} (Hanya Online)"
+                                                effectiveAccountOffline ->
+                                                    "Mode Offline Aktif (Ketuk -> Online)"
+                                                else ->
+                                                    "${effectiveSyncState.labelId} (Ketuk -> Offline)"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,

@@ -1,10 +1,15 @@
 package com.bukukredit.bukukredit.data.firebase
 
+import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppUpdateRelease
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.ChatMediaType
 import com.bukukredit.bukukredit.data.model.CustomerIdentityValidator
+import com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule
 import com.bukukredit.bukukredit.data.model.InviteStatus
 import com.bukukredit.bukukredit.data.model.JoinedWorkspace
+import com.bukukredit.bukukredit.data.model.ModuleSourceType
+import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.SharedBadDebtCustomer
 import com.bukukredit.bukukredit.data.model.StaffAllowedAppMode
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
@@ -17,6 +22,7 @@ import com.bukukredit.bukukredit.data.model.SuperUserRequestStatus
 import com.bukukredit.bukukredit.data.model.WorkspaceInvite
 import com.bukukredit.bukukredit.data.model.WorkspaceMember
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
+import com.bukukredit.bukukredit.service.ModulePackageCodec
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -2693,6 +2699,387 @@ class WorkspaceAccessRepository(
         } catch (e: Exception) {
             // Non-blocking best-effort sync (e.g., offline or trial user awaiting license)
             Result.failure(e)
+        }
+    }
+
+    // --- Declarative JSON Module Catalog & Workspace Installed Modules ---
+
+    fun observeCatalogModules(): Flow<List<AppCatalogModule>> = flow {
+        val uid = requireSignedInUid()
+        val path = "appModules"
+        val colRef = db.collection("appModules")
+        val sortCatalog: (List<AppCatalogModule>) -> List<AppCatalogModule> = { list ->
+            list.sortedWith(
+                compareByDescending<AppCatalogModule> { it.active }
+                    .thenBy { it.category }
+                    .thenBy { it.name.lowercase() }
+            )
+        }
+        emitAll(
+            colRef.snapshots()
+                .map { snap ->
+                    snap.toObjects(AppCatalogModule::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .let(sortCatalog)
+                }
+                .catchListWithLocalFallback(
+                    uid = uid,
+                    path = path,
+                    query = colRef,
+                    modelClass = AppCatalogModule::class.java,
+                    postProcess = sortCatalog
+                )
+        )
+    }
+
+    fun observeInstalledWorkspaceModules(workspaceId: String): Flow<List<InstalledWorkspaceModule>> = flow {
+        val uid = requireSignedInUid()
+        require(workspaceId.isNotBlank())
+        val path = "users/$workspaceId/installedModules"
+        val colRef = db.collection("users").document(workspaceId).collection("installedModules")
+        val sortModules: (List<InstalledWorkspaceModule>) -> List<InstalledWorkspaceModule> = { list ->
+            list.sortedWith(
+                compareBy<InstalledWorkspaceModule> { it.category }
+                    .thenBy { it.name.lowercase() }
+            )
+        }
+        emitAll(
+            colRef.snapshots()
+                .map { snap ->
+                    snap.toObjects(InstalledWorkspaceModule::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .let(sortModules)
+                }
+                .catchListWithLocalFallback(
+                    uid = uid,
+                    path = path,
+                    query = colRef,
+                    modelClass = InstalledWorkspaceModule::class.java,
+                    postProcess = sortModules
+                )
+        )
+    }
+
+    suspend fun publishOrUpdateCatalogModule(
+        parsed: ModulePackageCodec.ParsedModulePackage,
+        active: Boolean = true,
+        target: ModuleTargetSpec = parsed.target
+    ): Result<String> {
+        val normTarget = target.normalized()
+        val finalParsed = parsed.withTarget(normTarget)
+        val moduleId = finalParsed.moduleKey
+        val path = "appModules/$moduleId"
+        return try {
+            val uid = requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya Super User Utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat menerbitkan modul ke katalog global."
+            }
+            val docRef = db.collection("appModules").document(moduleId)
+            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            if (existingSnap != null && existingSnap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "moduleKey" to finalParsed.moduleKey,
+                        "name" to finalParsed.name.take(80),
+                        "description" to finalParsed.description.take(240),
+                        "category" to finalParsed.category.name,
+                        "version" to finalParsed.version.take(24),
+                        "authorName" to finalParsed.authorName.take(60),
+                        "authorEmail" to selfEmail.take(120),
+                        "packageJson" to finalParsed.normalizedJson,
+                        "active" to active,
+                        "targetScope" to normTarget.scope.name,
+                        "targetRoles" to normTarget.roles,
+                        "targetAccountKeys" to normTarget.accountKeys,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "moduleKey" to finalParsed.moduleKey,
+                        "name" to finalParsed.name.take(80),
+                        "description" to finalParsed.description.take(240),
+                        "category" to finalParsed.category.name,
+                        "version" to finalParsed.version.take(24),
+                        "authorName" to finalParsed.authorName.take(60),
+                        "authorEmail" to selfEmail.take(120),
+                        "packageJson" to finalParsed.normalizedJson,
+                        "active" to active,
+                        "targetScope" to normTarget.scope.name,
+                        "targetRoles" to normTarget.roles,
+                        "targetAccountKeys" to normTarget.accountKeys,
+                        "createdByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(moduleId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCatalogModuleTarget(
+        module: AppCatalogModule,
+        target: ModuleTargetSpec
+    ): Result<Unit> {
+        val moduleId = module.id.ifBlank { module.moduleKey }
+        val path = "appModules/$moduleId"
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya Super User Utama yang dapat mengatur sasaran modul katalog."
+            }
+            require(moduleId.isNotBlank()) { "ID modul tidak valid." }
+            val normTarget = target.normalized()
+            val updatedJson = ModulePackageCodec.parsePackageJson(module.packageJson)
+                .getOrNull()?.withTarget(normTarget)?.normalizedJson ?: module.packageJson
+            db.collection("appModules").document(moduleId).update(
+                mapOf(
+                    "packageJson" to updatedJson,
+                    "targetScope" to normTarget.scope.name,
+                    "targetRoles" to normTarget.roles,
+                    "targetAccountKeys" to normTarget.accountKeys,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleCatalogModuleActive(moduleId: String, active: Boolean): Result<Unit> {
+        val path = "appModules/$moduleId"
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya Super User Utama yang dapat mengubah status modul katalog."
+            }
+            require(moduleId.isNotBlank()) { "ID modul tidak valid." }
+            db.collection("appModules").document(moduleId).update(
+                mapOf(
+                    "active" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCatalogModule(moduleId: String): Result<Unit> {
+        val path = "appModules/$moduleId"
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya Super User Utama yang dapat menghapus modul katalog."
+            }
+            require(moduleId.isNotBlank()) { "ID modul tidak valid." }
+            db.collection("appModules").document(moduleId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun installOrUploadWorkspaceModule(
+        workspaceId: String,
+        parsed: ModulePackageCodec.ParsedModulePackage,
+        sourceType: ModuleSourceType,
+        enabled: Boolean = true,
+        target: ModuleTargetSpec = parsed.target
+    ): Result<String> {
+        val normTarget = target.normalized()
+        val finalParsed = parsed.withTarget(normTarget)
+        val moduleId = finalParsed.moduleKey
+        val path = "users/$workspaceId/installedModules/$moduleId"
+        return try {
+            val uid = requireSignedInUid()
+            require(workspaceId.isNotBlank()) { "Workspace tidak valid." }
+            val docRef = db.collection("users").document(workspaceId).collection("installedModules").document(moduleId)
+            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            if (existingSnap != null && existingSnap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "moduleKey" to finalParsed.moduleKey,
+                        "name" to finalParsed.name.take(80),
+                        "description" to finalParsed.description.take(240),
+                        "category" to finalParsed.category.name,
+                        "version" to finalParsed.version.take(24),
+                        "packageJson" to finalParsed.normalizedJson,
+                        "enabled" to enabled,
+                        "sourceType" to sourceType.name,
+                        "targetScope" to normTarget.scope.name,
+                        "targetRoles" to normTarget.roles,
+                        "targetAccountKeys" to normTarget.accountKeys,
+                        "installedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to workspaceId,
+                        "moduleKey" to finalParsed.moduleKey,
+                        "name" to finalParsed.name.take(80),
+                        "description" to finalParsed.description.take(240),
+                        "category" to finalParsed.category.name,
+                        "version" to finalParsed.version.take(24),
+                        "packageJson" to finalParsed.normalizedJson,
+                        "enabled" to enabled,
+                        "sourceType" to sourceType.name,
+                        "targetScope" to normTarget.scope.name,
+                        "targetRoles" to normTarget.roles,
+                        "targetAccountKeys" to normTarget.accountKeys,
+                        "installedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(moduleId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateInstalledWorkspaceModuleTarget(
+        workspaceId: String,
+        module: InstalledWorkspaceModule,
+        target: ModuleTargetSpec
+    ): Result<Unit> {
+        val moduleId = module.id.ifBlank { module.moduleKey }
+        val path = "users/$workspaceId/installedModules/$moduleId"
+        return try {
+            val uid = requireSignedInUid()
+            require(workspaceId.isNotBlank() && moduleId.isNotBlank())
+            val normTarget = target.normalized()
+            val updatedJson = ModulePackageCodec.parsePackageJson(module.packageJson)
+                .getOrNull()?.withTarget(normTarget)?.normalizedJson ?: module.packageJson
+            db.collection("users").document(workspaceId)
+                .collection("installedModules").document(moduleId)
+                .update(
+                    mapOf(
+                        "packageJson" to updatedJson,
+                        "targetScope" to normTarget.scope.name,
+                        "targetRoles" to normTarget.roles,
+                        "targetAccountKeys" to normTarget.accountKeys,
+                        "installedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleWorkspaceModuleEnabled(
+        workspaceId: String,
+        moduleId: String,
+        enabled: Boolean
+    ): Result<Unit> {
+        val path = "users/$workspaceId/installedModules/$moduleId"
+        return try {
+            val uid = requireSignedInUid()
+            require(workspaceId.isNotBlank() && moduleId.isNotBlank())
+            db.collection("users").document(workspaceId)
+                .collection("installedModules").document(moduleId)
+                .update(
+                    mapOf(
+                        "enabled" to enabled,
+                        "installedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uninstallWorkspaceModule(
+        workspaceId: String,
+        moduleId: String
+    ): Result<Unit> {
+        val path = "users/$workspaceId/installedModules/$moduleId"
+        return try {
+            requireSignedInUid()
+            require(workspaceId.isNotBlank() && moduleId.isNotBlank())
+            db.collection("users").document(workspaceId)
+                .collection("installedModules").document(moduleId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setBuiltInFeatureModuleEnabled(
+        workspaceId: String,
+        feature: BuiltInFeatureModule,
+        enabled: Boolean,
+        target: ModuleTargetSpec = ModuleTargetSpec()
+    ): Result<Unit> {
+        val normTarget = target.normalized()
+        val packageJson = ModulePackageCodec.buildFeatureTogglePackageJson(feature, enabled, normTarget)
+        val parsed = ModulePackageCodec.parsePackageJson(packageJson).getOrElse {
+            return Result.failure(it)
+        }
+        val selfEmail = currentEmailNormalized()
+        return if (StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+            publishOrUpdateCatalogModule(
+                parsed = parsed,
+                active = true,
+                target = normTarget
+            ).also { res ->
+                if (res.isSuccess && normTarget.scope == com.bukukredit.bukukredit.data.model.ModuleTargetScope.ALL) {
+                    // Clean up legacy local override doc if present so ALL-targeted global rule takes clean precedence
+                    runCatching {
+                        db.collection("users").document(workspaceId)
+                            .collection("installedModules").document(feature.docId)
+                            .delete().await()
+                    }
+                }
+            }.map { }
+        } else {
+            installOrUploadWorkspaceModule(
+                workspaceId = workspaceId,
+                parsed = parsed,
+                sourceType = ModuleSourceType.FEATURE_TOGGLE,
+                enabled = enabled,
+                target = normTarget
+            ).map { }
         }
     }
 }

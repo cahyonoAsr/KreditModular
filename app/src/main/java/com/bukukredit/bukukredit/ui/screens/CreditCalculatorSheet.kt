@@ -207,6 +207,7 @@ fun CreditCalculatorSheet(
     canCreateCredit: Boolean,
     appMode: AppOperatingMode = AppOperatingMode.KREDIT,
     calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
+    installedPresets: List<Pair<com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule, com.bukukredit.bukukredit.service.ModulePackageCodec.ModulePayload.CalculatorPreset>> = emptyList(),
     onSaveCalculatorRates: (CalculatorRatePreferences) -> Unit = {},
     onDismiss: () -> Unit,
     onCreateCreditFromQuote: (CreditDraftPrefill) -> Unit,
@@ -262,14 +263,33 @@ fun CreditCalculatorSheet(
         )
     }
 
-    val activePercentText = CalculatorRatePreferences.formatRateNumber(calculatorRates.rateFor(activeFreq))
+    var selectedModuleKey by remember { mutableStateOf<String?>(null) }
+    val activeModuleRates = remember(selectedModuleKey, installedPresets, calculatorRates) {
+        val found = selectedModuleKey?.let { key ->
+            installedPresets.firstOrNull { (mod, _) -> mod.moduleKey == key }?.second
+        }
+        if (found != null) {
+            calculatorRates.copy(
+                dailyPercentPerDay = found.dailyPercent,
+                weeklyPercentPer7Days = found.weeklyPercent,
+                monthlyPercentPer30Days = found.monthlyPercent,
+                marginBasis = found.marginBasis,
+                roundToThousand = found.roundToThousand,
+                selectedFrequency = found.defaultFrequency
+            )
+        } else {
+            calculatorRates
+        }
+    }
+
+    val activePercentText = CalculatorRatePreferences.formatRateNumber(activeModuleRates.rateFor(activeFreq))
     val activeTenorText = tenorByFreq[activeFreq].orEmpty()
 
     val quotesByFreq = InstallmentFrequency.entries.associateWith { freq ->
         calculateCreditQuote(
             cashPrice = cashPriceVal,
             downPayment = dpVal,
-            ratePercentPerPeriod = calculatorRates.rateFor(freq),
+            ratePercentPerPeriod = activeModuleRates.rateFor(freq),
             tenor = tenorByFreq[freq].orEmpty().toLongOrNull() ?: 1L,
             frequency = freq,
             basis = marginBasis,
@@ -413,6 +433,43 @@ fun CreditCalculatorSheet(
                         .padding(bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+            if (installedPresets.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Preset Modul Terpasang:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedModuleKey == null,
+                            onClick = { selectedModuleKey = null },
+                            label = { Text("Bawaan Toko") }
+                        )
+                        installedPresets.forEach { (mod, preset) ->
+                            FilterChip(
+                                selected = selectedModuleKey == mod.moduleKey,
+                                onClick = {
+                                    selectedModuleKey = mod.moduleKey
+                                    activeFreq = preset.defaultFrequency
+                                    marginBasis = preset.marginBasis
+                                    roundToThousand = preset.roundToThousand
+                                    tenorByFreq[preset.defaultFrequency] = preset.defaultTenor.toString()
+                                    onMessage("Preset modul \"${mod.name}\" diterapkan")
+                                },
+                                label = { Text(mod.name, maxLines = 1) },
+                                modifier = Modifier.testTag("calc_module_preset_${mod.moduleKey}")
+                            )
+                        }
+                    }
+                }
+            }
 
             // Optional Catalog Product / Paket Pinjaman Picker
             if (products.isNotEmpty()) {

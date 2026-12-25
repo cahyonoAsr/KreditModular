@@ -10,10 +10,13 @@ import com.bukukredit.bukukredit.data.firebase.NetworkSyncMonitor
 import com.bukukredit.bukukredit.data.firebase.SyncConnectionState
 import com.bukukredit.bukukredit.data.firebase.SyncStatusInfo
 import com.bukukredit.bukukredit.data.firebase.WorkspaceAccessRepository
+import com.bukukredit.bukukredit.data.model.AppCatalogModule
+import com.bukukredit.bukukredit.data.model.AppModuleCategory
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.AppUpdateRelease
 import com.bukukredit.bukukredit.data.model.AutoOverdueBadDebtCandidate
 import com.bukukredit.bukukredit.data.model.BadDebtRegistryEngine
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.CashDirection
 import com.bukukredit.bukukredit.data.model.CashflowEntry
 import com.bukukredit.bukukredit.data.model.ChatMediaType
@@ -30,12 +33,17 @@ import com.bukukredit.bukukredit.data.model.EffectivePermissions
 import com.bukukredit.bukukredit.data.model.EntryType
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
+import com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule
 import com.bukukredit.bukukredit.data.model.InviteStatus
 import com.bukukredit.bukukredit.data.model.JoinedWorkspace
+import com.bukukredit.bukukredit.data.model.ModuleSourceType
+import com.bukukredit.bukukredit.data.model.ModuleTargetScope
+import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.PaymentMethod
 import com.bukukredit.bukukredit.data.model.ProductItem
 import com.bukukredit.bukukredit.data.model.RegionCatalog
 import com.bukukredit.bukukredit.data.model.RegionItem
+import com.bukukredit.bukukredit.data.model.RegisteredModuleTargetAccount
 import com.bukukredit.bukukredit.data.model.RemittanceStatus
 import com.bukukredit.bukukredit.data.model.StaffAccount
 import com.bukukredit.bukukredit.data.model.StaffAllowedAppMode
@@ -59,6 +67,7 @@ import com.bukukredit.bukukredit.data.preferences.StaffSessionPreferences
 import com.bukukredit.bukukredit.service.AppIntelligenceGuardian
 import com.bukukredit.bukukredit.service.BackupBundle
 import com.bukukredit.bukukredit.service.ExcelBackupGenerator
+import com.bukukredit.bukukredit.service.ModulePackageCodec
 import com.bukukredit.bukukredit.service.SelfHealCheckResult
 import com.bukukredit.bukukredit.service.SoundEvent
 import com.bukukredit.bukukredit.util.InputSanitizer
@@ -189,7 +198,10 @@ data class LedgerWorkspaceData(
     val isLinkingGoogleInvite: Boolean = false,
     val registeredIdentities: List<RegisteredIdentityEntry> = emptyList(),
     val sharedBadDebtCustomers: List<SharedBadDebtCustomer> = emptyList(),
-    val unreportedAutoOverdueMacet: List<AutoOverdueBadDebtCandidate> = emptyList()
+    val unreportedAutoOverdueMacet: List<AutoOverdueBadDebtCandidate> = emptyList(),
+    val catalogModules: List<AppCatalogModule> = emptyList(),
+    val installedModules: List<InstalledWorkspaceModule> = emptyList(),
+    val actorGoogleEmail: String = ""
 ) {
     val latestActiveAppUpdate: AppUpdateRelease?
         get() = appUpdateReleases.firstOrNull { it.active }
@@ -199,6 +211,216 @@ data class LedgerWorkspaceData(
 
     val canDeleteSharedBadDebt: Boolean
         get() = isMasterGoogleOwner && currentRole == WorkspaceRole.SUPER_USER
+
+    fun actorIdentifiers(): Set<String> = buildActorIdentifiers(
+        actorGoogleEmail = actorGoogleEmail,
+        personalProfileEmail = personalProfile?.email,
+        workspaceProfileEmail = if (currentRole == WorkspaceRole.SUPER_USER) profile?.email else null,
+        currentUserId = currentUserId,
+        activeStaff = activeStaffAccount,
+        staffSession = staffSession,
+        linkedStaffUsernameHint = linkedStaffUsernameHint
+    )
+
+    fun registeredTargetAccounts(): List<RegisteredModuleTargetAccount> {
+        val byKey = linkedMapOf<String, RegisteredModuleTargetAccount>()
+        fun putAccount(
+            rawKey: String,
+            displayName: String,
+            subtitle: String,
+            role: WorkspaceRole,
+            active: Boolean
+        ) {
+            val cleanKey = rawKey.trim().lowercase()
+            if (cleanKey.isBlank()) return
+            val existing = byKey[cleanKey]
+            if (existing == null) {
+                byKey[cleanKey] = RegisteredModuleTargetAccount(
+                    key = cleanKey,
+                    displayName = displayName.trim().ifBlank { cleanKey },
+                    subtitle = subtitle.trim().ifBlank { cleanKey },
+                    role = role,
+                    active = active
+                )
+            }
+        }
+
+        putAccount(
+            rawKey = StaffAuthConstants.SUPER_USER_ID,
+            displayName = profile?.displayName?.ifBlank { "Super User Utama" } ?: "Super User Utama",
+            subtitle = StaffAuthConstants.SUPER_USER_ID,
+            role = WorkspaceRole.SUPER_USER,
+            active = true
+        )
+        superUserLicenses.forEach { lic ->
+            putAccount(
+                rawKey = lic.email,
+                displayName = lic.displayName.ifBlank { lic.email.substringBefore("@") },
+                subtitle = lic.email,
+                role = WorkspaceRole.SUPER_USER,
+                active = lic.active
+            )
+        }
+        allSuperUserRequests.forEach { req ->
+            putAccount(
+                rawKey = req.email,
+                displayName = req.displayName.ifBlank { req.email.substringBefore("@") },
+                subtitle = req.email,
+                role = WorkspaceRole.SUPER_USER,
+                active = req.statusEnum() == SuperUserRequestStatus.APPROVED
+            )
+        }
+        allStaffAccounts.forEach { st ->
+            val key = st.googleEmail.trim().lowercase().ifBlank { "@${st.username.trim().lowercase()}" }
+            val sub = buildString {
+                append("@").append(st.username.trim())
+                if (st.googleEmail.isNotBlank()) {
+                    append(" • ").append(st.googleEmail.trim().lowercase())
+                }
+            }
+            putAccount(
+                rawKey = key,
+                displayName = st.displayName.ifBlank { st.username },
+                subtitle = sub,
+                role = st.roleEnum(),
+                active = st.active
+            )
+        }
+        members.forEach { m ->
+            val key = m.email.trim().lowercase().ifBlank { m.memberUid }
+            putAccount(
+                rawKey = key,
+                displayName = m.displayName.ifBlank { m.email.ifBlank { m.memberUid } },
+                subtitle = m.email.ifBlank { m.memberUid },
+                role = m.roleEnum(),
+                active = m.active
+            )
+        }
+        return byKey.values.sortedWith(
+            compareBy<RegisteredModuleTargetAccount> { it.role.ordinal }
+                .thenBy { it.displayName.lowercase() }
+        )
+    }
+
+    fun effectiveNetworkModePolicy(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): com.bukukredit.bukukredit.data.model.NetworkModePolicy {
+        return resolveEffectiveNetworkModePolicy(
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+    }
+
+    fun isFeatureEnabled(
+        feature: BuiltInFeatureModule,
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): Boolean {
+        return when (feature) {
+            BuiltInFeatureModule.ONLINE_ONLY_MODE ->
+                effectiveNetworkModePolicy(forRole, forIdentifiers) ==
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY
+            BuiltInFeatureModule.OFFLINE_ONLY_MODE ->
+                effectiveNetworkModePolicy(forRole, forIdentifiers) ==
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY
+            BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE ->
+                effectiveNetworkModePolicy(forRole, forIdentifiers) ==
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE
+            else -> resolveFeatureRuleWinner(
+                feature = feature,
+                forRole = forRole,
+                forIdentifiers = forIdentifiers,
+                installedModules = installedModules,
+                catalogModules = catalogModules
+            ).enabled
+        }
+    }
+
+    fun effectiveCustomModules(): List<InstalledWorkspaceModule> {
+        val ids = actorIdentifiers()
+        val installedCustom = installedModules.filter { it.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE }
+        val installedByKey = installedCustom.associateBy { it.moduleKey.ifBlank { it.id } }
+
+        val activeFromInstalled = installedCustom.filter { mod ->
+            mod.enabled && mod.targetSpec().matchesActor(currentRole, ids)
+        }
+        val activeFromCatalog = catalogModules.mapNotNull { cat ->
+            if (!cat.active || cat.categoryEnum() == AppModuleCategory.FEATURE_TOGGLE) return@mapNotNull null
+            val key = cat.moduleKey.ifBlank { cat.id }
+            if (installedByKey.containsKey(key)) return@mapNotNull null
+            if (!cat.targetSpec().matchesActor(currentRole, ids)) return@mapNotNull null
+            InstalledWorkspaceModule(
+                id = key,
+                userId = activeWorkspaceId,
+                moduleKey = key,
+                name = cat.name,
+                description = cat.description,
+                category = cat.category,
+                version = cat.version,
+                packageJson = cat.packageJson,
+                enabled = true,
+                sourceType = ModuleSourceType.CATALOG.name,
+                targetScope = cat.targetScope,
+                targetRoles = cat.targetRoles,
+                targetAccountKeys = cat.targetAccountKeys,
+                installedByUid = cat.createdByUid,
+                createdAt = cat.createdAt,
+                updatedAt = cat.updatedAt
+            )
+        }
+        return (activeFromInstalled + activeFromCatalog)
+            .sortedWith(compareBy<InstalledWorkspaceModule> { it.category }.thenBy { it.name.lowercase() })
+    }
+
+    fun activeCustomModulesCount(): Int = effectiveCustomModules().size
+
+    fun activeCalculatorPresets(): List<Pair<InstalledWorkspaceModule, ModulePackageCodec.ModulePayload.CalculatorPreset>> {
+        return effectiveCustomModules().mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.CALCULATOR_PRESET) return@mapNotNull null
+            val payload = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePackageCodec.ModulePayload.CalculatorPreset ?: return@mapNotNull null
+            mod to payload
+        }
+    }
+
+    fun activeAgreementTemplates(): List<Pair<InstalledWorkspaceModule, ModulePackageCodec.ModulePayload.AgreementTemplate>> {
+        return effectiveCustomModules().mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.AGREEMENT_TEMPLATE) return@mapNotNull null
+            val payload = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePackageCodec.ModulePayload.AgreementTemplate ?: return@mapNotNull null
+            mod to payload
+        }
+    }
+
+    fun activeReceiptWaPresets(): List<Pair<InstalledWorkspaceModule, ModulePackageCodec.ModulePayload.ReceiptWaPreset>> {
+        return effectiveCustomModules().mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.RECEIPT_WA_PRESET) return@mapNotNull null
+            val payload = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePackageCodec.ModulePayload.ReceiptWaPreset ?: return@mapNotNull null
+            mod to payload
+        }
+    }
+
+    fun activeCustomCreditFieldModules(): List<Pair<InstalledWorkspaceModule, ModulePackageCodec.ModulePayload.CustomCreditFields>> {
+        return effectiveCustomModules().mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.CUSTOM_CREDIT_FIELDS) return@mapNotNull null
+            val payload = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePackageCodec.ModulePayload.CustomCreditFields ?: return@mapNotNull null
+            mod to payload
+        }
+    }
+
+    fun activeDashboardWidgetModules(): List<Pair<InstalledWorkspaceModule, ModulePackageCodec.ModulePayload.DashboardWidget>> {
+        return effectiveCustomModules().mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.DASHBOARD_WIDGET) return@mapNotNull null
+            val payload = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePackageCodec.ModulePayload.DashboardWidget ?: return@mapNotNull null
+            mod to payload
+        }
+    }
 }
 
 private data class LedgerCoreStreams(
@@ -208,7 +430,8 @@ private data class LedgerCoreStreams(
     val credits: List<CreditContract>,
     val payments: List<CashflowEntry>,
     val dailyRemittances: List<DailyRemittance> = emptyList(),
-    val regions: List<RegionItem> = emptyList()
+    val regions: List<RegionItem> = emptyList(),
+    val installedModules: List<InstalledWorkspaceModule> = emptyList()
 )
 
 private data class TeamMetaStreams(
@@ -230,7 +453,8 @@ private data class TeamMetaStreams(
     val ownSuperUserRenewals: List<SuperUserRenewalRequest> = emptyList(),
     val appUpdateReleases: List<AppUpdateRelease> = emptyList(),
     val sharedBadDebtCustomers: List<SharedBadDebtCustomer> = emptyList(),
-    val isOwnLicenseExpiredNow: Boolean = false
+    val isOwnLicenseExpiredNow: Boolean = false,
+    val catalogModules: List<AppCatalogModule> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -340,6 +564,7 @@ class MainViewModel(
     private val ownSuperUserRenewalsFlow = accessRepository.observeOwnSuperUserRenewals(currentUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val appUpdateReleasesFlow = accessRepository.observeAppUpdateReleases().onStart { emit(emptyList()) }
     private val sharedBadDebtCustomersFlow = accessRepository.observeSharedBadDebtCustomers().onStart { emit(emptyList()) }
+    private val catalogModulesFlow = accessRepository.observeCatalogModules().onStart { emit(emptyList()) }
 
     @Volatile
     private var lastObservedOnlineState: Boolean = networkMonitor.checkCurrentlyOnline()
@@ -375,6 +600,9 @@ class MainViewModel(
     private val autoAcceptedInviteIds = mutableSetOf<String>()
     private val autoMaterializedRequestIds = mutableSetOf<String>()
 
+    @Volatile
+    private var lastAppliedNetworkPolicy: com.bukukredit.bukukredit.data.model.NetworkModePolicy? = null
+
     init {
         viewModelScope.launch {
             com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collect { isOffline ->
@@ -409,6 +637,47 @@ class MainViewModel(
                         val accepted = accessRepository.acceptInvite(targetInvite)
                         if (accepted.isFailure) {
                             autoAcceptedInviteIds.remove(targetInvite.id)
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            workspaceState.collect { state ->
+                val data = (state as? UiState.Success)?.data ?: return@collect
+                val policy = data.effectiveNetworkModePolicy()
+                val prevPolicy = lastAppliedNetworkPolicy
+                lastAppliedNetworkPolicy = policy
+                when (policy) {
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> {
+                        if (!_manualOfflineMode.value || prevPolicy != policy) {
+                            _manualOfflineMode.value = true
+                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(true)
+                            launch(Dispatchers.IO) { repository.setManualOfflineMode(true) }
+                        }
+                    }
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> {
+                        if (_manualOfflineMode.value || prevPolicy != policy) {
+                            _manualOfflineMode.value = false
+                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(false)
+                            launch(Dispatchers.IO) {
+                                repository.setManualOfflineMode(false)
+                                repository.syncPendingWritesNow().onSuccess {
+                                    _lastSyncedAtMillis.value = System.currentTimeMillis()
+                                }
+                            }
+                        }
+                    }
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE -> {
+                        if (prevPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                            _manualOfflineMode.value = false
+                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(false)
+                            launch(Dispatchers.IO) {
+                                repository.setManualOfflineMode(false)
+                                repository.syncPendingWritesNow().onSuccess {
+                                    _lastSyncedAtMillis.value = System.currentTimeMillis()
+                                }
+                            }
                         }
                     }
                 }
@@ -464,6 +733,8 @@ class MainViewModel(
                 core.copy(dailyRemittances = remittances)
             }.combine(repository.observeRegions(workspaceId).onStart { emit(emptyList()) }) { core, regions ->
                 core.copy(regions = regions)
+            }.combine(accessRepository.observeInstalledWorkspaceModules(workspaceId).onStart { emit(emptyList()) }) { core, installedMods ->
+                core.copy(installedModules = installedMods)
             }.distinctUntilChanged()
 
             // Smart deadline-based expiry check: sleeps until exact license/auto-trial expiry deadline
@@ -582,6 +853,8 @@ class MainViewModel(
                 teamMeta.copy(appUpdateReleases = releases)
             }.combine(sharedBadDebtCustomersFlow) { teamMeta, badDebtList ->
                 teamMeta.copy(sharedBadDebtCustomers = badDebtList)
+            }.combine(catalogModulesFlow) { teamMeta, catalogList ->
+                teamMeta.copy(catalogModules = catalogList)
             }.distinctUntilChanged()
 
             val syncStatusFlow = combine(
@@ -783,6 +1056,18 @@ class MainViewModel(
 
     fun setAppOperatingMode(mode: AppOperatingMode) {
         val data = currentSuccessData() ?: return
+        val creditModuleOn = data.isFeatureEnabled(BuiltInFeatureModule.CREDIT_MODE)
+        val hutangModuleOn = data.isFeatureEnabled(BuiltInFeatureModule.HUTANG_PIUTANG)
+        if (mode == AppOperatingMode.KREDIT && !creditModuleOn) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = "Modul Mode Kredit sedang dinonaktifkan di Toko Modul & Fitur."
+            return
+        }
+        if (mode == AppOperatingMode.HUTANG_PIUTANG && !hutangModuleOn) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = "Modul Mode Hutang Piutang sedang dinonaktifkan di Toko Modul & Fitur."
+            return
+        }
         if (!data.canSwitchAppMode) {
             emitSound(SoundEvent.WARNING_ERROR)
             _snackbarMessage.value = "Mode aplikasi akun ini diatur oleh Super User (${data.staffAllowedAppMode.labelId})."
@@ -926,16 +1211,53 @@ class MainViewModel(
         val resolvedActorRegionCode = RegionCatalog.normalizeCode(matchedStaff?.regionCode)
         val resolvedActorAllowedRegions = matchedStaff?.effectiveAllowedRegionCodes().orEmpty()
 
-        // Resolve active operating mode (Kredit vs Hutang Piutang) per role & Super Admin license restriction
-        val staffAllowedMode = when {
+        // Resolve active operating mode (Kredit vs Hutang Piutang) per role, license & Toko Modul switches
+        val baseStaffAllowedMode = when {
             effectiveRole == WorkspaceRole.SUPER_USER && isMasterGoogleOwner -> StaffAllowedAppMode.BOTH
             effectiveRole == WorkspaceRole.SUPER_USER ->
                 team.ownSuperUserLicense?.allowedAppModeEnum() ?: StaffAllowedAppMode.BOTH
             matchedStaff != null -> matchedStaff.allowedAppModeEnum()
             else -> StaffAllowedAppMode.KREDIT
         }
+        val activeGoogleEmailEarly = currentUserEmail
+            .ifBlank { team.personalProfile?.email.orEmpty() }
+            .trim()
+            .lowercase()
+        val earlyActorIds = buildActorIdentifiers(
+            actorGoogleEmail = activeGoogleEmailEarly,
+            personalProfileEmail = team.personalProfile?.email,
+            workspaceProfileEmail = if (effectiveRole == WorkspaceRole.SUPER_USER) core.profile?.email else null,
+            currentUserId = currentUserId,
+            activeStaff = matchedStaff,
+            staffSession = effectiveStaffSession,
+            linkedStaffUsernameHint = ""
+        )
+        val creditModuleEnabled = resolveFeatureRuleWinner(
+            feature = BuiltInFeatureModule.CREDIT_MODE,
+            forRole = effectiveRole,
+            forIdentifiers = earlyActorIds,
+            installedModules = core.installedModules,
+            catalogModules = team.catalogModules
+        ).enabled
+        val hutangModuleEnabled = resolveFeatureRuleWinner(
+            feature = BuiltInFeatureModule.HUTANG_PIUTANG,
+            forRole = effectiveRole,
+            forIdentifiers = earlyActorIds,
+            installedModules = core.installedModules,
+            catalogModules = team.catalogModules
+        ).enabled
+        val staffAllowedMode = when {
+            creditModuleEnabled && hutangModuleEnabled -> baseStaffAllowedMode
+            creditModuleEnabled && !hutangModuleEnabled -> StaffAllowedAppMode.KREDIT
+            !creditModuleEnabled && hutangModuleEnabled -> StaffAllowedAppMode.HUTANG_PIUTANG
+            else -> if (baseStaffAllowedMode == StaffAllowedAppMode.HUTANG_PIUTANG) {
+                StaffAllowedAppMode.HUTANG_PIUTANG
+            } else {
+                StaffAllowedAppMode.KREDIT
+            }
+        }
         val activeAppMode = staffAllowedMode.resolveMode(preferredAppMode)
-        val canSwitchAppMode = staffAllowedMode.canSwitchModes()
+        val canSwitchAppMode = staffAllowedMode.canSwitchModes() && creditModuleEnabled && hutangModuleEnabled
         val effectiveSuperAdminMode = isMasterGoogleOwner &&
             effectiveRole == WorkspaceRole.SUPER_USER &&
             superAdminModePref
@@ -1252,7 +1574,10 @@ class MainViewModel(
                 credits = scopedCredits,
                 customers = scopedCustomers,
                 sharedRecords = team.sharedBadDebtCustomers
-            )
+            ),
+            catalogModules = team.catalogModules,
+            installedModules = core.installedModules,
+            actorGoogleEmail = activeGoogleEmailNorm
         )
     }
 
@@ -1723,6 +2048,18 @@ class MainViewModel(
     }
 
     fun toggleManualOfflineMode(offline: Boolean) {
+        val networkPolicy = currentSuccessData()?.effectiveNetworkModePolicy()
+            ?: com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE
+        if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY && offline) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = "Modul \"Hanya Mode Online\" aktif — mode offline dikunci oleh pengelola."
+            return
+        }
+        if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY && !offline) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = "Modul \"Hanya Mode Offline\" aktif — koneksi online dikunci oleh pengelola."
+            return
+        }
         // 0ms synchronous state flip on caller thread — never wait for coroutine dispatch or gRPC socket teardown
         _manualOfflineMode.value = offline
         com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(offline)
@@ -1745,6 +2082,13 @@ class MainViewModel(
 
     fun syncNow() {
         viewModelScope.launch {
+            val networkPolicy = currentSuccessData()?.effectiveNetworkModePolicy()
+                ?: com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE
+            if (networkPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = "Modul \"Hanya Mode Offline\" aktif — sinkronisasi cloud dinonaktifkan."
+                return@launch
+            }
             if (_manualOfflineMode.value) {
                 _snackbarMessage.value = "Matikan Mode Offline Manual untuk menyinkronkan ke cloud."
                 return@launch
@@ -5335,6 +5679,568 @@ class MainViewModel(
             }
         }
     }
+
+    // --- Declarative JSON Module Catalog & Targeted Per-Account/Role Module Management ---
+
+    fun publishCatalogModuleFromJson(
+        rawJson: String,
+        active: Boolean = true,
+        target: ModuleTargetSpec? = null,
+        alsoInstallToOwnWorkspace: Boolean = false,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (!isMasterGoogleOwner) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = "Hanya Super User Utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat menerbitkan modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val parsed = ModulePackageCodec.parsePackageJson(rawJson).getOrElse { err ->
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = err.localizedMessage ?: "Paket JSON modul tidak valid."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val resolvedTarget = (target ?: parsed.target).normalized()
+        if (!resolvedTarget.isValidSelection()) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = "Pilih minimal satu peran atau akun terdaftar untuk sasaran modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val data = currentSuccessData()
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.publishOrUpdateCatalogModule(
+                parsed = parsed,
+                active = active,
+                target = resolvedTarget
+            )
+            if (res.isSuccess && alsoInstallToOwnWorkspace && data != null) {
+                accessRepository.installOrUploadWorkspaceModule(
+                    workspaceId = data.activeWorkspaceId,
+                    parsed = parsed,
+                    sourceType = ModuleSourceType.CATALOG,
+                    enabled = true,
+                    target = resolvedTarget
+                )
+            }
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                val msg = "Modul \"${parsed.name}\" diterbitkan untuk ${resolvedTarget.summaryLabel()}."
+                _snackbarMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                val msg = err.localizedMessage ?: "Gagal menerbitkan modul."
+                _snackbarMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun updateCatalogModuleTarget(
+        module: AppCatalogModule,
+        target: ModuleTargetSpec,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (!isMasterGoogleOwner) {
+            onResult(false, "Hanya Super User Utama yang dapat mengatur sasaran modul.")
+            return
+        }
+        val normTarget = target.normalized()
+        if (!normTarget.isValidSelection()) {
+            val msg = "Pilih minimal satu peran atau akun terdaftar."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.updateCatalogModuleTarget(module, normTarget)
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                val msg = "Sasaran modul \"${module.name}\" diubah ke ${normTarget.summaryLabel()}."
+                _snackbarMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                val msg = err.localizedMessage ?: "Gagal mengubah sasaran modul."
+                _snackbarMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun toggleCatalogModuleActive(module: AppCatalogModule, active: Boolean) {
+        if (!isMasterGoogleOwner) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat mengubah status modul."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.toggleCatalogModuleActive(module.id, active)
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = if (active) {
+                    "Modul \"${module.name}\" (${module.targetSpec().summaryLabel()}) diaktifkan."
+                } else {
+                    "Modul \"${module.name}\" (${module.targetSpec().summaryLabel()}) dimatikan."
+                }
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal memperbarui modul katalog."
+            }
+        }
+    }
+
+    fun deleteCatalogModule(module: AppCatalogModule) {
+        if (!isMasterGoogleOwner) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat menghapus modul."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.deleteCatalogModule(module.id)
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = "Modul \"${module.name}\" dihapus dari distribusi cloud."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal menghapus modul katalog."
+            }
+        }
+    }
+
+    fun uploadWorkspaceModuleFromJson(
+        rawJson: String,
+        target: ModuleTargetSpec? = null,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val data = currentSuccessData() ?: run {
+            onResult(false, "Workspace belum siap.")
+            return
+        }
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = "Hanya Super User Utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat mengakses Toko Modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val parsed = ModulePackageCodec.parsePackageJson(rawJson).getOrElse { err ->
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = err.localizedMessage ?: "File modul tidak valid."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val resolvedTarget = (target ?: parsed.target).normalized()
+        if (!resolvedTarget.isValidSelection()) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = "Pilih minimal satu peran atau akun terdaftar untuk sasaran modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.installOrUploadWorkspaceModule(
+                workspaceId = data.activeWorkspaceId,
+                parsed = parsed,
+                sourceType = ModuleSourceType.LOCAL_UPLOAD,
+                enabled = true,
+                target = resolvedTarget
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                val msg = "Modul \"${parsed.name}\" dipasang untuk ${resolvedTarget.summaryLabel()}."
+                _snackbarMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                val msg = err.localizedMessage ?: "Gagal memasang modul."
+                _snackbarMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun installCatalogModuleToWorkspace(
+        module: AppCatalogModule,
+        target: ModuleTargetSpec? = null,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val data = currentSuccessData() ?: run {
+            onResult(false, "Workspace belum siap.")
+            return
+        }
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = "Hanya Super User Utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat mengakses Toko Modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val parsed = ModulePackageCodec.parsePackageJson(module.packageJson).getOrElse { err ->
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = err.localizedMessage ?: "Isi paket modul katalog rusak."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val resolvedTarget = (target ?: module.targetSpec()).normalized()
+        if (!resolvedTarget.isValidSelection()) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            val msg = "Pilih minimal satu peran atau akun terdaftar untuk sasaran modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.installOrUploadWorkspaceModule(
+                workspaceId = data.activeWorkspaceId,
+                parsed = parsed,
+                sourceType = ModuleSourceType.CATALOG,
+                enabled = true,
+                target = resolvedTarget
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                val msg = "Modul \"${parsed.name}\" dipasang (${resolvedTarget.summaryLabel()})."
+                _snackbarMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                val msg = err.localizedMessage ?: "Gagal memasang modul dari katalog."
+                _snackbarMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun updateInstalledModuleTarget(
+        module: InstalledWorkspaceModule,
+        target: ModuleTargetSpec,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            onResult(false, "Hanya Super User Utama yang dapat mengubah sasaran modul.")
+            return
+        }
+        val normTarget = target.normalized()
+        if (!normTarget.isValidSelection()) {
+            val msg = "Pilih minimal satu peran atau akun terdaftar."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.updateInstalledWorkspaceModuleTarget(
+                workspaceId = data.activeWorkspaceId,
+                module = module,
+                target = normTarget
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                val msg = "Sasaran modul \"${module.name}\" diubah ke ${normTarget.summaryLabel()}."
+                _snackbarMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                val msg = err.localizedMessage ?: "Gagal mengubah sasaran modul."
+                _snackbarMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun toggleInstalledWorkspaceModule(module: InstalledWorkspaceModule, enabled: Boolean) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat mengubah saklar modul."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.toggleWorkspaceModuleEnabled(
+                workspaceId = data.activeWorkspaceId,
+                moduleId = module.id.ifBlank { module.moduleKey },
+                enabled = enabled
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = if (enabled) {
+                    "Modul \"${module.name}\" diaktifkan."
+                } else {
+                    "Modul \"${module.name}\" dinonaktifkan."
+                }
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mengubah status modul."
+            }
+        }
+    }
+
+    fun uninstallWorkspaceModule(module: InstalledWorkspaceModule) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat menghapus modul."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.uninstallWorkspaceModule(
+                workspaceId = data.activeWorkspaceId,
+                moduleId = module.id.ifBlank { module.moduleKey }
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = "Modul \"${module.name}\" dihapus."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal menghapus modul."
+            }
+        }
+    }
+
+    fun toggleBuiltInFeatureModule(
+        feature: BuiltInFeatureModule,
+        enabled: Boolean,
+        target: ModuleTargetSpec = ModuleTargetSpec()
+    ) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat mengatur saklar modul fitur."
+            return
+        }
+        val normTarget = target.normalized()
+        if (!normTarget.isValidSelection()) {
+            _snackbarMessage.value = "Pilih minimal satu peran atau akun terdaftar."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val isNetworkSwitch = feature == BuiltInFeatureModule.ONLINE_ONLY_MODE ||
+                feature == BuiltInFeatureModule.OFFLINE_ONLY_MODE ||
+                feature == BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE
+
+            val res: Result<Unit> = if (isNetworkSwitch) {
+                val (wantOnlineOnly, wantOfflineOnly, wantBoth) = when (feature) {
+                    BuiltInFeatureModule.ONLINE_ONLY_MODE ->
+                        if (enabled) Triple(true, false, false) else Triple(false, false, true)
+                    BuiltInFeatureModule.OFFLINE_ONLY_MODE ->
+                        if (enabled) Triple(false, true, false) else Triple(false, false, true)
+                    else ->
+                        if (enabled) Triple(false, false, true) else Triple(true, false, false)
+                }
+                val r1 = accessRepository.setBuiltInFeatureModuleEnabled(
+                    workspaceId = data.activeWorkspaceId,
+                    feature = BuiltInFeatureModule.ONLINE_ONLY_MODE,
+                    enabled = wantOnlineOnly,
+                    target = normTarget
+                )
+                val r2 = if (r1.isSuccess) accessRepository.setBuiltInFeatureModuleEnabled(
+                    workspaceId = data.activeWorkspaceId,
+                    feature = BuiltInFeatureModule.OFFLINE_ONLY_MODE,
+                    enabled = wantOfflineOnly,
+                    target = normTarget
+                ) else r1
+                val r3 = if (r2.isSuccess) accessRepository.setBuiltInFeatureModuleEnabled(
+                    workspaceId = data.activeWorkspaceId,
+                    feature = BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE,
+                    enabled = wantBoth,
+                    target = normTarget
+                ) else r2
+                r3
+            } else {
+                accessRepository.setBuiltInFeatureModuleEnabled(
+                    workspaceId = data.activeWorkspaceId,
+                    feature = feature,
+                    enabled = enabled,
+                    target = normTarget
+                )
+            }
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = if (isNetworkSwitch) {
+                    val activePolicyLabel = when {
+                        feature == BuiltInFeatureModule.ONLINE_ONLY_MODE && enabled -> BuiltInFeatureModule.ONLINE_ONLY_MODE.title
+                        feature == BuiltInFeatureModule.OFFLINE_ONLY_MODE && enabled -> BuiltInFeatureModule.OFFLINE_ONLY_MODE.title
+                        feature == BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE && !enabled -> BuiltInFeatureModule.ONLINE_ONLY_MODE.title
+                        else -> BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE.title
+                    }
+                    "Kebijakan jaringan \"$activePolicyLabel\" AKTIF untuk ${normTarget.summaryLabel()}."
+                } else if (enabled) {
+                    "Saklar \"${feature.title}\" AKTIF untuk ${normTarget.summaryLabel()}."
+                } else {
+                    "Saklar \"${feature.title}\" NONAKTIF untuk ${normTarget.summaryLabel()}."
+                }
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mengubah saklar modul fitur."
+            }
+        }
+    }
+}
+
+internal data class FeatureRuleWinner(
+    val rank: Int,
+    val updatedAtMillis: Long,
+    val enabled: Boolean,
+    val explicit: Boolean
+)
+
+internal fun buildActorIdentifiers(
+    actorGoogleEmail: String,
+    personalProfileEmail: String?,
+    workspaceProfileEmail: String?,
+    currentUserId: String,
+    activeStaff: StaffAccount?,
+    staffSession: StaffSessionPreferences,
+    linkedStaffUsernameHint: String
+): Set<String> {
+    return buildSet {
+        fun addId(raw: String?) {
+            val clean = raw?.trim()?.lowercase().orEmpty()
+            if (clean.isNotEmpty()) {
+                add(clean)
+                add(clean.removePrefix("@"))
+            }
+        }
+        addId(actorGoogleEmail)
+        addId(personalProfileEmail)
+        addId(workspaceProfileEmail)
+        addId(currentUserId)
+        addId(activeStaff?.id)
+        addId(activeStaff?.googleEmail)
+        addId(activeStaff?.username)
+        addId(staffSession.username)
+        if (staffSession.staffAccountId != StaffAuthConstants.SUPER_USER_ACCOUNT_ID) {
+            addId(staffSession.staffAccountId)
+        }
+        addId(staffSession.firebaseUid)
+        addId(linkedStaffUsernameHint)
+    }
+}
+
+internal fun resolveFeatureRuleWinner(
+    feature: BuiltInFeatureModule,
+    forRole: WorkspaceRole,
+    forIdentifiers: Set<String>,
+    installedModules: List<InstalledWorkspaceModule>,
+    catalogModules: List<AppCatalogModule>
+): FeatureRuleWinner {
+    var bestRank = -1
+    var bestTime = Long.MIN_VALUE
+    var bestEnabled = feature.defaultEnabled
+    var hasExplicit = false
+
+    fun consider(rank: Int, updatedAtMillis: Long, enabledValue: Boolean) {
+        if (!hasExplicit || rank > bestRank || (rank == bestRank && updatedAtMillis >= bestTime)) {
+            hasExplicit = true
+            bestRank = rank
+            bestTime = updatedAtMillis
+            bestEnabled = enabledValue
+        }
+    }
+
+    installedModules.forEach { mod ->
+        if (mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+        val parsedToggle = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+            as? ModulePackageCodec.ModulePayload.FeatureToggle
+        val matchesFeature = parsedToggle?.feature == feature ||
+            mod.id == feature.docId ||
+            mod.moduleKey == feature.docId
+        if (!matchesFeature) return@forEach
+        val spec = mod.targetSpec()
+        if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
+        val updatedMillis = mod.updatedAt?.toDate()?.time ?: mod.createdAt?.toDate()?.time ?: 0L
+        consider(spec.specificityRank(), updatedMillis, mod.enabled)
+    }
+
+    catalogModules.forEach { cat ->
+        if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+        val parsedToggle = ModulePackageCodec.parsePackageJson(cat.packageJson).getOrNull()?.payload
+            as? ModulePackageCodec.ModulePayload.FeatureToggle ?: return@forEach
+        if (parsedToggle.feature != feature) return@forEach
+        val spec = cat.targetSpec()
+        if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
+        val updatedMillis = cat.updatedAt?.toDate()?.time ?: cat.createdAt?.toDate()?.time ?: 0L
+        consider(spec.specificityRank(), updatedMillis, parsedToggle.defaultEnabled)
+    }
+
+    return FeatureRuleWinner(
+        rank = bestRank,
+        updatedAtMillis = bestTime,
+        enabled = bestEnabled,
+        explicit = hasExplicit
+    )
+}
+
+internal fun resolveEffectiveNetworkModePolicy(
+    forRole: WorkspaceRole,
+    forIdentifiers: Set<String>,
+    installedModules: List<InstalledWorkspaceModule>,
+    catalogModules: List<AppCatalogModule>
+): com.bukukredit.bukukredit.data.model.NetworkModePolicy {
+    val offlineOnly = resolveFeatureRuleWinner(
+        feature = BuiltInFeatureModule.OFFLINE_ONLY_MODE,
+        forRole = forRole,
+        forIdentifiers = forIdentifiers,
+        installedModules = installedModules,
+        catalogModules = catalogModules
+    )
+    val onlineOnly = resolveFeatureRuleWinner(
+        feature = BuiltInFeatureModule.ONLINE_ONLY_MODE,
+        forRole = forRole,
+        forIdentifiers = forIdentifiers,
+        installedModules = installedModules,
+        catalogModules = catalogModules
+    )
+    val bothModes = resolveFeatureRuleWinner(
+        feature = BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE,
+        forRole = forRole,
+        forIdentifiers = forIdentifiers,
+        installedModules = installedModules,
+        catalogModules = catalogModules
+    )
+
+    val activeRules = buildList {
+        if (offlineOnly.explicit && offlineOnly.enabled) {
+            add(Triple(com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY, offlineOnly, 3))
+        }
+        if (onlineOnly.explicit && onlineOnly.enabled) {
+            add(Triple(com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY, onlineOnly, 2))
+        }
+        if (bothModes.explicit && bothModes.enabled) {
+            add(Triple(com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE, bothModes, 1))
+        }
+    }
+    if (activeRules.isEmpty()) {
+        return com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE
+    }
+    return activeRules.maxWith(
+        compareBy<Triple<com.bukukredit.bukukredit.data.model.NetworkModePolicy, FeatureRuleWinner, Int>> { it.second.rank }
+            .thenBy { it.second.updatedAtMillis }
+            .thenBy { it.third }
+    ).first
 }
 
 private data class SuperUserLicenseBundle(

@@ -992,6 +992,59 @@ service cloud.firestore {
              data.reportedAtMillis is int && data.reportedAtMillis > 0;
     }
 
+    function isValidModuleRole(r) {
+      return r is string && r in ['SUPER_USER', 'USER', 'COLEKTOR'];
+    }
+
+    function isValidModuleTargeting(data) {
+      return (!('targetScope' in data) || data.targetScope in ['ALL', 'BY_ROLE', 'BY_ACCOUNT']) &&
+             (!('targetRoles' in data) || (
+               data.targetRoles is list &&
+               data.targetRoles.size() <= 3 &&
+               (data.targetRoles.size() <= 0 || isValidModuleRole(data.targetRoles[0])) &&
+               (data.targetRoles.size() <= 1 || isValidModuleRole(data.targetRoles[1])) &&
+               (data.targetRoles.size() <= 2 || isValidModuleRole(data.targetRoles[2]))
+             )) &&
+             (!('targetAccountKeys' in data) || (
+               data.targetAccountKeys is list &&
+               data.targetAccountKeys.size() <= 100
+             ));
+    }
+
+    function isValidAppCatalogModule(data) {
+      return data.moduleKey is string && data.moduleKey.size() >= 2 && data.moduleKey.size() <= 64 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 240 &&
+             data.category is string && data.category in [
+               'CALCULATOR_PRESET', 'AGREEMENT_TEMPLATE', 'RECEIPT_WA_PRESET',
+               'CUSTOM_CREDIT_FIELDS', 'DASHBOARD_WIDGET', 'FEATURE_TOGGLE'
+             ] &&
+             data.version is string && data.version.size() >= 1 && data.version.size() <= 24 &&
+             data.authorName is string && data.authorName.size() <= 60 &&
+             data.authorEmail is string && data.authorEmail.size() <= 120 &&
+             data.packageJson is string && data.packageJson.size() >= 10 && data.packageJson.size() <= 65536 &&
+             data.active is bool &&
+             isValidModuleTargeting(data) &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128;
+    }
+
+    function isValidInstalledWorkspaceModule(data, workspaceId) {
+      return data.userId == workspaceId &&
+             data.moduleKey is string && data.moduleKey.size() >= 2 && data.moduleKey.size() <= 64 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.description is string && data.description.size() <= 240 &&
+             data.category is string && data.category in [
+               'CALCULATOR_PRESET', 'AGREEMENT_TEMPLATE', 'RECEIPT_WA_PRESET',
+               'CUSTOM_CREDIT_FIELDS', 'DASHBOARD_WIDGET', 'FEATURE_TOGGLE'
+             ] &&
+             data.version is string && data.version.size() >= 1 && data.version.size() <= 24 &&
+             data.packageJson is string && data.packageJson.size() >= 10 && data.packageJson.size() <= 65536 &&
+             data.enabled is bool &&
+             data.sourceType is string && data.sourceType in ['CATALOG', 'LOCAL_UPLOAD', 'FEATURE_TOGGLE'] &&
+             isValidModuleTargeting(data) &&
+             data.installedByUid is string && data.installedByUid.size() >= 1 && data.installedByUid.size() <= 128;
+    }
+
     // Public store directory for Online Credit & Loan Customer Portal (non-PII store metadata only)
     match /onlineStoreDirectory/{workspaceId} {
       allow get: if isSignedIn() && isValidId(workspaceId);
@@ -1513,6 +1566,44 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isMasterOwner() && isValidId(releaseId);
+    }
+
+    // Declarative JSON module catalog published by saputragadel@gmail.com and readable by signed-in users
+    match /appModules/{moduleId} {
+      allow get: if isSignedIn() && isValidId(moduleId);
+      allow list: if isSignedIn();
+
+      allow create: if isMasterOwner() &&
+                       isValidId(moduleId) &&
+                       isValidAppCatalogModule(incoming()) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'moduleKey', 'name', 'description', 'category', 'version',
+                         'authorName', 'authorEmail', 'packageJson', 'active',
+                         'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'moduleKey', 'name', 'description', 'category', 'version',
+                         'authorName', 'authorEmail', 'packageJson', 'active',
+                         'targetScope', 'targetRoles', 'targetAccountKeys',
+                         'createdByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isMasterOwner() &&
+                       isValidId(moduleId) &&
+                       isValidAppCatalogModule(incoming()) &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'moduleKey', 'name', 'description', 'category', 'version',
+                         'authorName', 'authorEmail', 'packageJson', 'active',
+                         'targetScope', 'targetRoles', 'targetAccountKeys', 'updatedAt'
+                       ]);
+
+      allow delete: if isMasterOwner() && isValidId(moduleId);
     }
 
     // Online Application APK releases & history published, downloaded in-app, toggled, and deleted exclusively by saputragadel@gmail.com
@@ -2606,6 +2697,45 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isMasterOwner() && isOwner(userId) && isValidId(txId);
+      }
+
+      // Per-workspace installed modules & feature switches managed by workspace Super User or Master Owner
+      match /installedModules/{moduleId} {
+        allow get: if (isWorkspaceMember(userId) || isMasterOwner()) && isValidId(moduleId);
+        allow list: if isWorkspaceMember(userId) || isMasterOwner();
+
+        allow create: if (isWorkspaceSuperUser(userId) || isMasterOwner()) &&
+                         isValidId(moduleId) &&
+                         isValidInstalledWorkspaceModule(incoming(), userId) &&
+                         incoming().installedByUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'moduleKey', 'name', 'description', 'category', 'version',
+                           'packageJson', 'enabled', 'sourceType', 'installedByUid',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'moduleKey', 'name', 'description', 'category', 'version',
+                           'packageJson', 'enabled', 'sourceType',
+                           'targetScope', 'targetRoles', 'targetAccountKeys',
+                           'installedByUid', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+        allow update: if (isWorkspaceSuperUser(userId) || isMasterOwner()) &&
+                         isValidId(moduleId) &&
+                         isValidInstalledWorkspaceModule(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'moduleKey', 'name', 'description', 'category', 'version',
+                           'packageJson', 'enabled', 'sourceType',
+                           'targetScope', 'targetRoles', 'targetAccountKeys',
+                           'installedByUid', 'updatedAt'
+                         ]);
+
+        allow delete: if (isWorkspaceSuperUser(userId) || isMasterOwner()) && isValidId(moduleId);
       }
     }
   }
