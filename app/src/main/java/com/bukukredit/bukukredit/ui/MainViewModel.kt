@@ -603,88 +603,6 @@ class MainViewModel(
     @Volatile
     private var lastAppliedNetworkPolicy: com.bukukredit.bukukredit.data.model.NetworkModePolicy? = null
 
-    init {
-        viewModelScope.launch {
-            com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collect { isOffline ->
-                if (_manualOfflineMode.value != isOffline) {
-                    _manualOfflineMode.value = isOffline
-                }
-            }
-        }
-        viewModelScope.launch {
-            com.bukukredit.bukukredit.service.OfflineAiConnectivity.quotaExhaustedFlow.collect { exhausted ->
-                if (exhausted) {
-                    _manualOfflineMode.value = true
-                    repository.setManualOfflineMode(true)
-                    _snackbarMessage.value =
-                        "Kuota baca harian Cloud penuh — otomatis beralih ke Mode Offline Lokal (semua data & fitur aman di HP)."
-                }
-            }
-        }
-        viewModelScope.launch {
-            repository.ensureUserProfile(currentUserId)
-            // Automatically connect Google accounts registered as User or Kolektor by a Super User
-            if (!isMasterGoogleOwner) {
-                pendingInvitesFlow.collect { invites ->
-                    val targetInvite = invites.firstOrNull { invite ->
-                        invite.id.isNotBlank() &&
-                            invite.statusEnum() == InviteStatus.PENDING &&
-                            (invite.roleEnum() == WorkspaceRole.USER || invite.roleEnum() == WorkspaceRole.COLEKTOR) &&
-                            invite.id !in autoAcceptedInviteIds
-                    }
-                    if (targetInvite != null) {
-                        autoAcceptedInviteIds.add(targetInvite.id)
-                        val accepted = accessRepository.acceptInvite(targetInvite)
-                        if (accepted.isFailure) {
-                            autoAcceptedInviteIds.remove(targetInvite.id)
-                        }
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            workspaceState.collect { state ->
-                val data = (state as? UiState.Success)?.data ?: return@collect
-                val policy = data.effectiveNetworkModePolicy()
-                val prevPolicy = lastAppliedNetworkPolicy
-                lastAppliedNetworkPolicy = policy
-                when (policy) {
-                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> {
-                        if (!_manualOfflineMode.value || prevPolicy != policy) {
-                            _manualOfflineMode.value = true
-                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(true)
-                            launch(Dispatchers.IO) { repository.setManualOfflineMode(true) }
-                        }
-                    }
-                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> {
-                        if (_manualOfflineMode.value || prevPolicy != policy) {
-                            _manualOfflineMode.value = false
-                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(false)
-                            launch(Dispatchers.IO) {
-                                repository.setManualOfflineMode(false)
-                                repository.syncPendingWritesNow().onSuccess {
-                                    _lastSyncedAtMillis.value = System.currentTimeMillis()
-                                }
-                            }
-                        }
-                    }
-                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE -> {
-                        if (prevPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
-                            _manualOfflineMode.value = false
-                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(false)
-                            launch(Dispatchers.IO) {
-                                repository.setManualOfflineMode(false)
-                                repository.syncPendingWritesNow().onSuccess {
-                                    _lastSyncedAtMillis.value = System.currentTimeMillis()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     private val resolvedWorkspaceAndRoleFlow = personalProfileFlow
         .map { profile ->
             profile?.activeWorkspaceId?.takeIf { it.isNotBlank() } ?: currentUserId
@@ -974,6 +892,88 @@ class MainViewModel(
             started = SharingStarted.Eagerly,
             initialValue = UiState.Loading
         )
+
+    init {
+        viewModelScope.launch {
+            com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collect { isOffline ->
+                if (_manualOfflineMode.value != isOffline) {
+                    _manualOfflineMode.value = isOffline
+                }
+            }
+        }
+        viewModelScope.launch {
+            com.bukukredit.bukukredit.service.OfflineAiConnectivity.quotaExhaustedFlow.collect { exhausted ->
+                if (exhausted) {
+                    _manualOfflineMode.value = true
+                    repository.setManualOfflineMode(true)
+                    _snackbarMessage.value =
+                        "Kuota baca harian Cloud penuh — otomatis beralih ke Mode Offline Lokal (semua data & fitur aman di HP)."
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.ensureUserProfile(currentUserId)
+            // Automatically connect Google accounts registered as User or Kolektor by a Super User
+            if (!isMasterGoogleOwner) {
+                pendingInvitesFlow.collect { invites ->
+                    val targetInvite = invites.firstOrNull { invite ->
+                        invite.id.isNotBlank() &&
+                            invite.statusEnum() == InviteStatus.PENDING &&
+                            (invite.roleEnum() == WorkspaceRole.USER || invite.roleEnum() == WorkspaceRole.COLEKTOR) &&
+                            invite.id !in autoAcceptedInviteIds
+                    }
+                    if (targetInvite != null) {
+                        autoAcceptedInviteIds.add(targetInvite.id)
+                        val accepted = accessRepository.acceptInvite(targetInvite)
+                        if (accepted.isFailure) {
+                            autoAcceptedInviteIds.remove(targetInvite.id)
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            workspaceState.collect { state ->
+                val data = (state as? UiState.Success)?.data ?: return@collect
+                val policy = data.effectiveNetworkModePolicy()
+                val prevPolicy = lastAppliedNetworkPolicy
+                lastAppliedNetworkPolicy = policy
+                when (policy) {
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY -> {
+                        if (!_manualOfflineMode.value || prevPolicy != policy) {
+                            _manualOfflineMode.value = true
+                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(true)
+                            launch(Dispatchers.IO) { repository.setManualOfflineMode(true) }
+                        }
+                    }
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY -> {
+                        if (_manualOfflineMode.value || prevPolicy != policy) {
+                            _manualOfflineMode.value = false
+                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(false)
+                            launch(Dispatchers.IO) {
+                                repository.setManualOfflineMode(false)
+                                repository.syncPendingWritesNow().onSuccess {
+                                    _lastSyncedAtMillis.value = System.currentTimeMillis()
+                                }
+                            }
+                        }
+                    }
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE -> {
+                        if (prevPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
+                            _manualOfflineMode.value = false
+                            com.bukukredit.bukukredit.service.OfflineAiConnectivity.setManualOffline(false)
+                            launch(Dispatchers.IO) {
+                                repository.setManualOfflineMode(false)
+                                repository.syncPendingWritesNow().onSuccess {
+                                    _lastSyncedAtMillis.value = System.currentTimeMillis()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private fun currentSuccessData(): LedgerWorkspaceData? =
         (workspaceState.value as? UiState.Success)?.data

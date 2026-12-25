@@ -124,6 +124,13 @@ fun TopNavigationMenuOverlay(
     canOpenSuperAdmin: Boolean,
     canOpenSoundSettings: Boolean = true,
     canToggleBottomNavBar: Boolean = true,
+    showCreditsTab: Boolean = true,
+    showCatalogTab: Boolean = true,
+    showReportsTab: Boolean = true,
+    canOpenOverdueCustomers: Boolean = true,
+    canOpenCalculator: Boolean = true,
+    canOpenDailyRemittance: Boolean = true,
+    canCustomizeAppearance: Boolean = true,
     onDismiss: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenOverdueCustomers: () -> Unit,
@@ -155,64 +162,85 @@ fun TopNavigationMenuOverlay(
         activeTabId,
         isHutang,
         activeCreditsCount,
+        showCreditsTab,
+        showCatalogTab,
+        showReportsTab,
         onSelectTab,
         onDismiss
     ) {
-        listOf(
-            TopNavMenuItemSpec(
-                id = "DASHBOARD",
-                section = "UTAMA",
-                label = "Beranda",
-                icon = Icons.Rounded.GridView,
-                selected = activeTabId == "DASHBOARD",
-                onClick = {
-                    onSelectTab("DASHBOARD")
-                    onDismiss()
-                }
-            ),
-            TopNavMenuItemSpec(
-                id = "CREDITS",
-                section = "UTAMA",
-                label = if (isHutang) "Hutang Piutang" else "Kredit",
-                icon = if (isHutang) Icons.Rounded.AccountBalanceWallet else Icons.Rounded.CalendarToday,
-                selected = activeTabId == "CREDITS",
-                badgeCount = activeCreditsCount,
-                onClick = {
-                    onSelectTab("CREDITS")
-                    onDismiss()
-                }
-            ),
-            TopNavMenuItemSpec(
-                id = "CATALOG",
-                section = "UTAMA",
-                label = if (isHutang) "Debitur & Paket" else "Data & Pelanggan",
-                icon = Icons.Rounded.Layers,
-                selected = activeTabId == "CATALOG",
-                onClick = {
-                    onSelectTab("CATALOG")
-                    onDismiss()
-                }
-            ),
-            TopNavMenuItemSpec(
-                id = "REPORTS",
-                section = "UTAMA",
-                label = "Laporan",
-                icon = Icons.Rounded.BarChart,
-                selected = activeTabId == "REPORTS",
-                onClick = {
-                    onSelectTab("REPORTS")
-                    onDismiss()
-                }
+        buildList {
+            add(
+                TopNavMenuItemSpec(
+                    id = "DASHBOARD",
+                    section = "UTAMA",
+                    label = "Beranda",
+                    icon = Icons.Rounded.GridView,
+                    selected = activeTabId == "DASHBOARD",
+                    onClick = {
+                        onSelectTab("DASHBOARD")
+                        onDismiss()
+                    }
+                )
             )
-        )
+            if (showCreditsTab) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "CREDITS",
+                        section = "UTAMA",
+                        label = if (isHutang) "Hutang Piutang" else "Kredit",
+                        icon = if (isHutang) Icons.Rounded.AccountBalanceWallet else Icons.Rounded.CalendarToday,
+                        selected = activeTabId == "CREDITS",
+                        badgeCount = activeCreditsCount,
+                        onClick = {
+                            onSelectTab("CREDITS")
+                            onDismiss()
+                        }
+                    )
+                )
+            }
+            if (showCatalogTab) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "CATALOG",
+                        section = "UTAMA",
+                        label = if (isHutang) "Debitur & Paket" else "Data & Pelanggan",
+                        icon = Icons.Rounded.Layers,
+                        selected = activeTabId == "CATALOG",
+                        onClick = {
+                            onSelectTab("CATALOG")
+                            onDismiss()
+                        }
+                    )
+                )
+            }
+            if (showReportsTab) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "REPORTS",
+                        section = "UTAMA",
+                        label = "Laporan",
+                        icon = Icons.Rounded.BarChart,
+                        selected = activeTabId == "REPORTS",
+                        onClick = {
+                            onSelectTab("REPORTS")
+                            onDismiss()
+                        }
+                    )
+                )
+            }
+        }
     }
 
     val workspaceItems = remember(
         activeTabId,
         overdueCustomersCount,
+        canOpenOverdueCustomers,
+        canOpenCalculator,
+        canOpenDailyRemittance,
         canOpenRegionDivision,
         canOpenSuperAdmin,
         canOpenSoundSettings,
+        canCustomizeAppearance,
         onSelectTab,
         onOpenOverdueCustomers,
         onOpenCalculator,
@@ -225,44 +253,50 @@ fun TopNavigationMenuOverlay(
         onDismiss
     ) {
         buildList {
-            add(
-                TopNavMenuItemSpec(
-                    id = "OVERDUE",
-                    section = "WORKSPACE",
-                    label = "Pelanggan Macet",
-                    icon = Icons.Rounded.WarningAmber,
-                    badgeCount = overdueCustomersCount,
-                    isAlertBadge = overdueCustomersCount > 0,
-                    onClick = {
-                        onOpenOverdueCustomers()
-                        onDismiss()
-                    }
+            if (canOpenOverdueCustomers) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "OVERDUE",
+                        section = "WORKSPACE",
+                        label = "Pelanggan Macet",
+                        icon = Icons.Rounded.WarningAmber,
+                        badgeCount = overdueCustomersCount,
+                        isAlertBadge = overdueCustomersCount > 0,
+                        onClick = {
+                            onOpenOverdueCustomers()
+                            onDismiss()
+                        }
+                    )
                 )
-            )
-            add(
-                TopNavMenuItemSpec(
-                    id = "CALCULATOR",
-                    section = "WORKSPACE",
-                    label = "Kalkulator Cicilan",
-                    icon = Icons.Rounded.Calculate,
-                    onClick = {
-                        onOpenCalculator()
-                        onDismiss()
-                    }
+            }
+            if (canOpenCalculator) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "CALCULATOR",
+                        section = "WORKSPACE",
+                        label = "Kalkulator Cicilan",
+                        icon = Icons.Rounded.Calculate,
+                        onClick = {
+                            onOpenCalculator()
+                            onDismiss()
+                        }
+                    )
                 )
-            )
-            add(
-                TopNavMenuItemSpec(
-                    id = "REMITTANCE",
-                    section = "WORKSPACE",
-                    label = "Setoran Harian",
-                    icon = Icons.Rounded.Payments,
-                    onClick = {
-                        onOpenDailyRemittance()
-                        onDismiss()
-                    }
+            }
+            if (canOpenDailyRemittance) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "REMITTANCE",
+                        section = "WORKSPACE",
+                        label = "Setoran Harian",
+                        icon = Icons.Rounded.Payments,
+                        onClick = {
+                            onOpenDailyRemittance()
+                            onDismiss()
+                        }
+                    )
                 )
-            )
+            }
             if (canOpenRegionDivision) {
                 add(
                     TopNavMenuItemSpec(
@@ -291,30 +325,32 @@ fun TopNavigationMenuOverlay(
                     )
                 )
             }
-            add(
-                TopNavMenuItemSpec(
-                    id = "WALLPAPER",
-                    section = "WORKSPACE",
-                    label = "Ganti Latar Belakang",
-                    icon = Icons.Rounded.Image,
-                    onClick = {
-                        onPickGalleryBackground()
-                        onDismiss()
-                    }
+            if (canCustomizeAppearance) {
+                add(
+                    TopNavMenuItemSpec(
+                        id = "WALLPAPER",
+                        section = "WORKSPACE",
+                        label = "Ganti Latar Belakang",
+                        icon = Icons.Rounded.Image,
+                        onClick = {
+                            onPickGalleryBackground()
+                            onDismiss()
+                        }
+                    )
                 )
-            )
-            add(
-                TopNavMenuItemSpec(
-                    id = "RESET_APPEARANCE",
-                    section = "WORKSPACE",
-                    label = "Kembali ke Default Tampilan",
-                    icon = Icons.Rounded.Refresh,
-                    onClick = {
-                        onResetDefaultAppearance()
-                        onDismiss()
-                    }
+                add(
+                    TopNavMenuItemSpec(
+                        id = "RESET_APPEARANCE",
+                        section = "WORKSPACE",
+                        label = "Kembali ke Default Tampilan",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = {
+                            onResetDefaultAppearance()
+                            onDismiss()
+                        }
+                    )
                 )
-            )
+            }
             add(
                 TopNavMenuItemSpec(
                     id = "SETTINGS",
@@ -633,43 +669,49 @@ fun TopNavigationMenuOverlay(
                     }
 
                     // 3. Floating Bottom Controls Card (`Mode Malam` + `Sembunyikan Navigasi Bawah`)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .crystalGlassBackdrop(
-                                cornerRadiusDp = 26.dp,
-                                tintColor = glassTint,
-                                tintAlpha = glassAlpha,
-                                drawCrystalRim = true
-                            )
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                            .testTag("top_nav_bottom_controls_card")
-                    ) {
-                        NovaStudioToggleRow(
-                            icon = if (useDarkGlass) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                            label = "Mode Malam",
-                            checked = isDarkMode,
-                            useDarkGlass = useDarkGlass,
-                            primaryText = primaryText,
-                            accentColor = emeraldAccent,
-                            testTag = "top_nav_dark_mode_switch",
-                            onCheckedChange = onToggleDarkMode
-                        )
-                        if (canToggleBottomNavBar) {
-                            HorizontalDivider(
-                                color = if (useDarkGlass) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
-                                thickness = 0.8.dp
-                            )
-                            NovaStudioToggleRow(
-                                icon = if (hideBottomNavBar) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                label = "Sembunyikan Navigasi Bawah",
-                                checked = hideBottomNavBar,
-                                useDarkGlass = useDarkGlass,
-                                primaryText = primaryText,
-                                accentColor = emeraldAccent,
-                                testTag = "top_nav_hide_dock_switch",
-                                onCheckedChange = onToggleHideBottomNavBar
-                            )
+                    if (canCustomizeAppearance || canToggleBottomNavBar) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .crystalGlassBackdrop(
+                                    cornerRadiusDp = 26.dp,
+                                    tintColor = glassTint,
+                                    tintAlpha = glassAlpha,
+                                    drawCrystalRim = true
+                                )
+                                .padding(horizontal = 18.dp, vertical = 10.dp)
+                                .testTag("top_nav_bottom_controls_card")
+                        ) {
+                            if (canCustomizeAppearance) {
+                                NovaStudioToggleRow(
+                                    icon = if (useDarkGlass) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                    label = "Mode Malam",
+                                    checked = isDarkMode,
+                                    useDarkGlass = useDarkGlass,
+                                    primaryText = primaryText,
+                                    accentColor = emeraldAccent,
+                                    testTag = "top_nav_dark_mode_switch",
+                                    onCheckedChange = onToggleDarkMode
+                                )
+                            }
+                            if (canCustomizeAppearance && canToggleBottomNavBar) {
+                                HorizontalDivider(
+                                    color = if (useDarkGlass) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+                                    thickness = 0.8.dp
+                                )
+                            }
+                            if (canToggleBottomNavBar) {
+                                NovaStudioToggleRow(
+                                    icon = if (hideBottomNavBar) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    label = "Sembunyikan Navigasi Bawah",
+                                    checked = hideBottomNavBar,
+                                    useDarkGlass = useDarkGlass,
+                                    primaryText = primaryText,
+                                    accentColor = emeraldAccent,
+                                    testTag = "top_nav_hide_dock_switch",
+                                    onCheckedChange = onToggleHideBottomNavBar
+                                )
+                            }
                         }
                     }
                 }

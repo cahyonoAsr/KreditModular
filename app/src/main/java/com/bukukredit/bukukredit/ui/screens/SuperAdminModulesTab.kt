@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppModuleCategory
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureGroup
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.service.ModuleDependencyAnalyzer
@@ -99,8 +100,37 @@ fun SuperAdminModulesTab(
     var inspectedJson by remember { mutableStateOf<Pair<String, String>?>(null) }
     var retargetingCatalog by remember { mutableStateOf<AppCatalogModule?>(null) }
     var featureTargetSpec by remember { mutableStateOf(ModuleTargetSpec()) }
+    var featureSearchQuery by remember { mutableStateOf("") }
+    var selectedFeatureGroup by remember { mutableStateOf<BuiltInFeatureGroup?>(null) }
+    var showHiddenFeaturesOnly by remember { mutableStateOf(false) }
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
     var pendingImpactAction by remember { mutableStateOf<Pair<ModuleImpactReport, () -> Unit>?>(null) }
+
+    val hiddenFeaturesCount = remember(data, featureTargetSpec, registeredAccounts) {
+        BuiltInFeatureModule.entries.count { feat ->
+            !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts)
+        }
+    }
+    val filteredBuiltInFeatures = remember(
+        featureSearchQuery,
+        selectedFeatureGroup,
+        showHiddenFeaturesOnly,
+        data,
+        featureTargetSpec,
+        registeredAccounts
+    ) {
+        val q = featureSearchQuery.trim().lowercase()
+        BuiltInFeatureModule.entries.filter { feat ->
+            val matchesQuery = q.isEmpty() ||
+                feat.title.lowercase().contains(q) ||
+                feat.description.lowercase().contains(q) ||
+                feat.group.labelId.lowercase().contains(q)
+            val matchesGroup = selectedFeatureGroup == null || feat.group == selectedFeatureGroup
+            val matchesHidden = !showHiddenFeaturesOnly ||
+                !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts)
+            matchesQuery && matchesGroup && matchesHidden
+        }
+    }
 
     fun confirmWithImpactCheck(report: ModuleImpactReport, proceed: () -> Unit) {
         if (report.shouldWarn) {
@@ -236,7 +266,7 @@ fun SuperAdminModulesTab(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Saklar Fitur Bawaan Per Target",
+                        text = "Kontrol Tampilan Modul Bawaan (${BuiltInFeatureModule.entries.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -245,132 +275,135 @@ fun SuperAdminModulesTab(
                     selectedTarget = featureTargetSpec,
                     registeredAccounts = registeredAccounts,
                     onTargetChanged = { featureTargetSpec = it },
-                    title = "Sasaran Saklar Fitur"
+                    title = "Sasaran Tampil / Sembunyi Modul"
+                )
+                BuiltInModuleFilterBar(
+                    searchQuery = featureSearchQuery,
+                    onSearchQueryChange = { featureSearchQuery = it },
+                    selectedGroup = selectedFeatureGroup,
+                    showHiddenOnly = showHiddenFeaturesOnly,
+                    totalCount = BuiltInFeatureModule.entries.size,
+                    hiddenForTargetCount = hiddenFeaturesCount,
+                    onSelectAll = {
+                        selectedFeatureGroup = null
+                        showHiddenFeaturesOnly = false
+                    },
+                    onSelectHiddenOnly = {
+                        showHiddenFeaturesOnly = true
+                        selectedFeatureGroup = null
+                    },
+                    onSelectGroup = { grp ->
+                        showHiddenFeaturesOnly = false
+                        selectedFeatureGroup = if (selectedFeatureGroup == grp) null else grp
+                    },
+                    testTagPrefix = "admin_module_filter"
                 )
             }
         }
 
-        items(BuiltInFeatureModule.entries, key = { "admin_feat_${it.docId}" }) { feature ->
-            val targetValid = featureTargetSpec.isValidSelection()
-            val previewEnabled = remember(data, feature, featureTargetSpec, registeredAccounts) {
-                evaluateFeaturePreviewForTarget(data, feature, featureTargetSpec, registeredAccounts)
-            }
-            val expectedRuleKey = remember(feature, featureTargetSpec) {
-                ModulePackageCodec.buildFeatureRuleModuleKey(feature, featureTargetSpec)
-            }
-            val explicitCatalogRule = remember(data.catalogModules, expectedRuleKey) {
-                data.catalogModules.firstOrNull { it.id == expectedRuleKey || it.moduleKey == expectedRuleKey }
-            }
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+        if (filteredBuiltInFeatures.isEmpty()) {
+            item(key = "admin_feat_empty_filter") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        ) {
-                            Text(
-                                text = feature.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (explicitCatalogRule != null) {
-                                    "Aturan aktif: ${featureTargetSpec.summaryLabel()}"
-                                } else {
-                                    "Mengikuti aturan warisan (${featureTargetSpec.summaryLabel()})"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (explicitCatalogRule != null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        Switch(
-                            checked = previewEnabled,
-                            onCheckedChange = { checked ->
-                                val needsCheck = !checked ||
-                                    feature == BuiltInFeatureModule.OFFLINE_ONLY_MODE ||
-                                    feature == BuiltInFeatureModule.ONLINE_ONLY_MODE
-                                if (needsCheck) {
-                                    confirmWithImpactCheck(
-                                        ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
-                                            feature = feature,
-                                            isDeleteRule = false,
-                                            targetTurningEnabled = checked,
-                                            target = featureTargetSpec,
-                                            data = data
-                                        )
-                                    ) {
-                                        onToggleBuiltInFeature(feature, checked, featureTargetSpec)
-                                    }
-                                } else {
-                                    onToggleBuiltInFeature(feature, true, featureTargetSpec)
-                                }
-                            },
-                            enabled = !isMutating && targetValid
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                val json = ModulePackageCodec.buildFeatureTogglePackageJson(
+                    Text(
+                        text = "Tidak ada modul yang cocok dengan filter atau pencarian saat ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            items(filteredBuiltInFeatures, key = { "admin_feat_${it.docId}" }) { feature ->
+                val previewEnabled = remember(data, feature, featureTargetSpec, registeredAccounts) {
+                    evaluateFeaturePreviewForTarget(data, feature, featureTargetSpec, registeredAccounts)
+                }
+                val expectedRuleKey = remember(feature, featureTargetSpec) {
+                    ModulePackageCodec.buildFeatureRuleModuleKey(feature, featureTargetSpec)
+                }
+                val explicitCatalogRule = remember(data.catalogModules, expectedRuleKey) {
+                    data.catalogModules.firstOrNull { it.id == expectedRuleKey || it.moduleKey == expectedRuleKey }
+                }
+                BuiltInModuleVisibilityCard(
+                    feature = feature,
+                    data = data,
+                    selectedTarget = featureTargetSpec,
+                    registeredAccounts = registeredAccounts,
+                    hasExplicitRule = explicitCatalogRule != null,
+                    isMutating = isMutating,
+                    switchTestTag = "admin_builtin_switch_${feature.name.lowercase()}",
+                    roleChipTagPrefix = "admin_role_vis",
+                    onToggleForSelectedTarget = { checked ->
+                        val needsCheck = !checked ||
+                            feature == BuiltInFeatureModule.OFFLINE_ONLY_MODE ||
+                            feature == BuiltInFeatureModule.ONLINE_ONLY_MODE
+                        if (needsCheck) {
+                            confirmWithImpactCheck(
+                                ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
                                     feature = feature,
-                                    enabled = previewEnabled,
-                                    target = featureTargetSpec
+                                    isDeleteRule = false,
+                                    targetTurningEnabled = checked,
+                                    target = featureTargetSpec,
+                                    data = data
                                 )
-                                pendingExportContent = json
-                                exportModuleLauncher.launch("${expectedRuleKey}.bkmod.json")
-                            },
-                            enabled = targetValid,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ekspor")
-                        }
-                        if (explicitCatalogRule != null) {
-                            TextButton(
-                                onClick = {
-                                    confirmWithImpactCheck(
-                                        ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
-                                            feature = feature,
-                                            isDeleteRule = true,
-                                            targetTurningEnabled = false,
-                                            target = featureTargetSpec,
-                                            data = data
-                                        )
-                                    ) {
-                                        onDeleteCatalogModule(explicitCatalogRule)
-                                    }
-                                },
-                                enabled = !isMutating,
-                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Hapus Aturan", color = MaterialTheme.colorScheme.error)
+                                onToggleBuiltInFeature(feature, checked, featureTargetSpec)
+                            }
+                        } else {
+                            onToggleBuiltInFeature(feature, true, featureTargetSpec)
+                        }
+                    },
+                    onToggleForRole = { role, nextVisible ->
+                        val roleTarget = singleRoleTargetSpec(role)
+                        val needsCheck = !nextVisible ||
+                            feature == BuiltInFeatureModule.OFFLINE_ONLY_MODE ||
+                            feature == BuiltInFeatureModule.ONLINE_ONLY_MODE
+                        if (needsCheck) {
+                            confirmWithImpactCheck(
+                                ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
+                                    feature = feature,
+                                    isDeleteRule = false,
+                                    targetTurningEnabled = nextVisible,
+                                    target = roleTarget,
+                                    data = data
+                                )
+                            ) {
+                                onToggleBuiltInFeature(feature, nextVisible, roleTarget)
+                            }
+                        } else {
+                            onToggleBuiltInFeature(feature, true, roleTarget)
+                        }
+                    },
+                    onExport = {
+                        val json = ModulePackageCodec.buildFeatureTogglePackageJson(
+                            feature = feature,
+                            enabled = previewEnabled,
+                            target = featureTargetSpec
+                        )
+                        pendingExportContent = json
+                        exportModuleLauncher.launch("${expectedRuleKey}.bkmod.json")
+                    },
+                    onDeleteExplicitRule = if (explicitCatalogRule != null) {
+                        {
+                            confirmWithImpactCheck(
+                                ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
+                                    feature = feature,
+                                    isDeleteRule = true,
+                                    targetTurningEnabled = false,
+                                    target = featureTargetSpec,
+                                    data = data
+                                )
+                            ) {
+                                onDeleteCatalogModule(explicitCatalogRule)
                             }
                         }
+                    } else {
+                        null
                     }
-                }
+                )
             }
         }
 
@@ -435,17 +468,23 @@ fun SuperAdminModulesTab(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.padding(top = 4.dp)
+                                Row(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "Sasaran: $targetLabel",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = "Sasaran: $targetLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    ModuleVisibilityBadge(visible = cat.active)
                                 }
                             }
                             Switch(

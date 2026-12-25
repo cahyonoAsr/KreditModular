@@ -461,6 +461,7 @@ class MainActivity : FragmentActivity() {
             var activeStoreNameForCover by remember { mutableStateOf("BukuKredit") }
             var isFullScreenCoverModuleEnabled by remember { mutableStateOf(true) }
             var isSensitivePinModuleEnabled by remember { mutableStateOf(true) }
+            var isScreenPrivacyGuardModuleEnabled by remember { mutableStateOf(true) }
             val effectiveCoverPrefs = remember(screenCoverPrefs, previewCoverTheme) {
                 previewCoverTheme?.let { screenCoverPrefs.copy(theme = it) } ?: screenCoverPrefs
             }
@@ -484,7 +485,7 @@ class MainActivity : FragmentActivity() {
             }
             val emergencyScreenRelease by emergencyScreenReleaseFlow.collectAsStateWithLifecycle(initialValue = false)
             val shouldKeepScreenOn = (
-                appearance.keepScreenOn ||
+                (isScreenPrivacyGuardModuleEnabled && appearance.keepScreenOn) ||
                     (isFullScreenCoverModuleEnabled && isScreenCoverCurrentlyOpen && effectiveCoverPrefs.keepScreenAwakeWhileCovered)
                 ) && !emergencyScreenRelease
             LaunchedEffect(shouldKeepScreenOn) {
@@ -567,8 +568,10 @@ class MainActivity : FragmentActivity() {
             // Anti-Screenshot & Screen-Recording protection (FLAG_SECURE):
             // Active automatically on the Kredit/Piutang information page (when enabled)
             // or across the entire app when full-app screen protection is turned on.
-            val shouldSecureScreen = masterSecurityPrefs.screenSecurityFlagEnabled ||
-                (isCreditScreenActive && creditScreenAntiScreenshot)
+            val shouldSecureScreen = isScreenPrivacyGuardModuleEnabled && (
+                masterSecurityPrefs.screenSecurityFlagEnabled ||
+                    (isCreditScreenActive && creditScreenAntiScreenshot)
+                )
             LaunchedEffect(shouldSecureScreen, privacyCurtainEnabled) {
                 // Defer clearing FLAG_SECURE past the tab-exit slide animation so WindowManager
                 // surface sync never drops frames when tapping/swiping away from Kredit.
@@ -717,6 +720,7 @@ class MainActivity : FragmentActivity() {
                                 onCreditScreenVisibilityChanged = { isCreditScreenActive = it },
                                 onScreenCoverModuleEnabledChanged = { isFullScreenCoverModuleEnabled = it },
                                 onSensitivePinModuleEnabledChanged = { isSensitivePinModuleEnabled = it },
+                                onScreenPrivacyGuardModuleEnabledChanged = { isScreenPrivacyGuardModuleEnabled = it },
                                 onActiveStoreNameChanged = { name ->
                                     if (name.isNotBlank()) activeStoreNameForCover = name
                                 },
@@ -914,6 +918,7 @@ fun AppNavigation(
     onCreditScreenVisibilityChanged: (Boolean) -> Unit = {},
     onScreenCoverModuleEnabledChanged: (Boolean) -> Unit = {},
     onSensitivePinModuleEnabledChanged: (Boolean) -> Unit = {},
+    onScreenPrivacyGuardModuleEnabledChanged: (Boolean) -> Unit = {},
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
     onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
@@ -967,6 +972,7 @@ fun AppNavigation(
                     onCreditScreenVisibilityChanged = onCreditScreenVisibilityChanged,
                     onScreenCoverModuleEnabledChanged = onScreenCoverModuleEnabledChanged,
                     onSensitivePinModuleEnabledChanged = onSensitivePinModuleEnabledChanged,
+                    onScreenPrivacyGuardModuleEnabledChanged = onScreenPrivacyGuardModuleEnabledChanged,
                     onActiveStoreNameChanged = onActiveStoreNameChanged,
                     onLaunchScreenCoverNow = onLaunchScreenCoverNow,
                     onPreviewScreenCoverTheme = onPreviewScreenCoverTheme,
@@ -985,13 +991,14 @@ private fun AmbientBlurBackdrop(appearance: AppAppearancePreferences) {
 @Composable
 private fun KeepAliveTabHost(
     currentTab: AppTab,
+    visibleTabs: List<AppTab> = AppTab.entries,
     onTabSelected: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
     tabContent: @Composable (AppTab) -> Unit
 ) {
     SmoothKeepAliveTabHost(
         currentTab = currentTab,
-        allTabs = AppTab.entries,
+        allTabs = visibleTabs,
         modifier = modifier,
         prewarmIdleTabs = true,
         onTabSelected = onTabSelected,
@@ -1020,6 +1027,7 @@ fun BukuKreditWorkspace(
     onCreditScreenVisibilityChanged: (Boolean) -> Unit = {},
     onScreenCoverModuleEnabledChanged: (Boolean) -> Unit = {},
     onSensitivePinModuleEnabledChanged: (Boolean) -> Unit = {},
+    onScreenPrivacyGuardModuleEnabledChanged: (Boolean) -> Unit = {},
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
     onPreviewScreenCoverTheme: (ScreenCoverTheme) -> Unit = {},
@@ -1173,19 +1181,71 @@ fun BukuKreditWorkspace(
     val isTopNavModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.TOP_NAVIGATION) != false
     val isCoverModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.FULLSCREEN_COVER) != false
     val isSensitivePinModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SENSITIVE_TX_PIN) != false
+    val isScreenPrivacyGuardModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SCREEN_PRIVACY_GUARD) != false
     val isBackupModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.BACKUP_EXCEL) != false
+    val isCreditOrHutangModuleEnabled = (activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_MODE) != false) ||
+        (activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.HUTANG_PIUTANG) != false)
+    val isCatalogTabModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.CATALOG_TAB) != false
+    val isReportsTabModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.REPORTS_TAB) != false
+    val isBadDebtModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false
+    val isCalculatorModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_CALCULATOR) != false
+    val isDailyRemittanceModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.DAILY_REMITTANCE) != false
+    val isThermalPrinterModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.THERMAL_PRINTER) != false
+    val isReceiptCustomizationModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.RECEIPT_CUSTOMIZATION) != false
+    val isAppearanceThemeModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.APPEARANCE_THEME) != false
+    val isSuperUserChatModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SUPER_USER_CHAT) != false
+    val isRegionDivisionModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.REGION_DIVISION) != false
 
+    val visibleTabs = remember(
+        isCreditOrHutangModuleEnabled,
+        isCatalogTabModuleEnabled,
+        isReportsTabModuleEnabled
+    ) {
+        AppTab.entries.filter { tab ->
+            when (tab) {
+                AppTab.DASHBOARD -> true
+                AppTab.CREDITS -> isCreditOrHutangModuleEnabled
+                AppTab.CATALOG -> isCatalogTabModuleEnabled
+                AppTab.REPORTS -> isReportsTabModuleEnabled
+                AppTab.SETTINGS -> true
+            }
+        }
+    }
+
+    LaunchedEffect(visibleTabs, currentTab) {
+        if (currentTab !in visibleTabs) {
+            currentTab = AppTab.DASHBOARD
+        }
+    }
     LaunchedEffect(isCoverModuleEnabled) {
         onScreenCoverModuleEnabledChanged(isCoverModuleEnabled)
     }
     LaunchedEffect(isSensitivePinModuleEnabled) {
         onSensitivePinModuleEnabledChanged(isSensitivePinModuleEnabled)
     }
+    LaunchedEffect(isScreenPrivacyGuardModuleEnabled) {
+        onScreenPrivacyGuardModuleEnabledChanged(isScreenPrivacyGuardModuleEnabled)
+    }
     LaunchedEffect(isSoundModuleEnabled) {
         if (!isSoundModuleEnabled) showSoundSettingsModal = false
     }
     LaunchedEffect(isTopNavModuleEnabled) {
         if (!isTopNavModuleEnabled) showTopNavMenu = false
+    }
+    LaunchedEffect(isBadDebtModuleEnabled) {
+        if (!isBadDebtModuleEnabled) showBadDebtRegistryModal = false
+    }
+    LaunchedEffect(isCalculatorModuleEnabled) {
+        if (!isCalculatorModuleEnabled) showCalculatorSheet = false
+    }
+    LaunchedEffect(isDailyRemittanceModuleEnabled) {
+        if (!isDailyRemittanceModuleEnabled) showDailyRemittanceDialog = false
+    }
+    LaunchedEffect(isSuperUserChatModuleEnabled) {
+        if (!isSuperUserChatModuleEnabled) showSuperUserChatSheet = false
+    }
+    LaunchedEffect(isRegionDivisionModuleEnabled) {
+        if (!isRegionDivisionModuleEnabled) isRegionDivisionModeActive = false
     }
 
     val latestSoundModuleEnabled by rememberUpdatedState(isSoundModuleEnabled)
@@ -2008,20 +2068,22 @@ fun BukuKreditWorkspace(
                 null
             }
 
+            val badDebtHandler: (() -> Unit)? = if (isBadDebtModuleEnabled) {
+                {
+                    playAppSound(SoundEvent.NAVIGATION)
+                    badDebtPreselectedCustomer = null
+                    showBadDebtRegistryModal = true
+                }
+            } else {
+                null
+            }
+
             CompositionLocalProvider(
                 LocalBottomNavOverlayClearance provides bottomOverlayClearance,
                 LocalTopCurvedBoundaryClearance provides topCurvedClearance,
                 LocalOpenTopNavigation provides topNavigationHandler,
-                LocalOpenBadDebtRegistry provides {
-                    if (activeWorkspaceData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
-                        playAppSound(SoundEvent.NAVIGATION)
-                        badDebtPreselectedCustomer = null
-                        showBadDebtRegistryModal = true
-                    } else {
-                        viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
-                    }
-                },
-                LocalBadDebtCount provides (activeWorkspaceData?.totalBadDebtBadgeCount ?: 0)
+                LocalOpenBadDebtRegistry provides badDebtHandler,
+                LocalBadDebtCount provides (if (isBadDebtModuleEnabled) activeWorkspaceData?.totalBadDebtBadgeCount ?: 0 else 0)
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -2032,7 +2094,7 @@ fun BukuKreditWorkspace(
                             windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            AppTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 val selected = currentTab == tab
                                 val tabLabel = tab.labelForMode(isHutangMode)
                                 TactileNavItem(
@@ -2099,6 +2161,7 @@ fun BukuKreditWorkspace(
                                 }
                                 KeepAliveTabHost(
                                     currentTab = currentTab,
+                                    visibleTabs = visibleTabs,
                                     onTabSelected = ::selectTab
                                 ) { tab ->
                                     when (tab) {
@@ -2318,7 +2381,8 @@ fun BukuKreditWorkspace(
                                             onPayInstallment = { credit, amount, method, notes ->
                                                 viewModel.recordInstallmentPayment(credit, amount, method, notes) { receipt ->
                                                     val targetPrinter = printerSettings.savedPrinter
-                                                    if (printerSettings.autoPrintOnPayment &&
+                                                    if (isThermalPrinterModuleEnabled &&
+                                                        printerSettings.autoPrintOnPayment &&
                                                         targetPrinter != null &&
                                                         printerManager.hasPermissions()
                                                     ) {
@@ -2451,9 +2515,13 @@ fun BukuKreditWorkspace(
                                                 openNewCreditOnCredits = true
                                                 currentTab = AppTab.CREDITS
                                             },
-                                            onReportCustomerBadDebt = { customer ->
-                                                badDebtPreselectedCustomer = customer
-                                                showBadDebtRegistryModal = true
+                                            onReportCustomerBadDebt = if (isBadDebtModuleEnabled) {
+                                                { customer ->
+                                                    badDebtPreselectedCustomer = customer
+                                                    showBadDebtRegistryModal = true
+                                                }
+                                            } else {
+                                                null
                                             }
                                         )
 
@@ -2712,8 +2780,8 @@ fun BukuKreditWorkspace(
 
                 if (showBottomNav) {
                     val latestSelectTab by rememberUpdatedState(::selectTab)
-                    val bottomNavTabs = remember(currentTab, appearance.iconPack, isHutangMode) {
-                        AppTab.entries.map { tab ->
+                    val bottomNavTabs = remember(currentTab, appearance.iconPack, isHutangMode, visibleTabs) {
+                        visibleTabs.map { tab ->
                             val selected = currentTab == tab
                             StyledNavTabSpec(
                                 id = tab.name,
@@ -2777,14 +2845,21 @@ fun BukuKreditWorkspace(
                     isDarkMode = isDarkModeSelected,
                     hideBottomNavBar = appearance.hideBottomNavBar,
                     canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER &&
-                        topNavData.isFeatureEnabled(BuiltInFeatureModule.REGION_DIVISION),
+                        isRegionDivisionModuleEnabled,
                     canOpenSuperAdmin = topNavData?.isMasterGoogleOwner == true &&
                         topNavData.currentRole == WorkspaceRole.SUPER_USER,
                     canOpenSoundSettings = isSoundModuleEnabled,
                     canToggleBottomNavBar = isBottomNavModuleEnabled,
+                    showCreditsTab = isCreditOrHutangModuleEnabled,
+                    showCatalogTab = isCatalogTabModuleEnabled,
+                    showReportsTab = isReportsTabModuleEnabled,
+                    canOpenOverdueCustomers = isBadDebtModuleEnabled,
+                    canOpenCalculator = isCalculatorModuleEnabled && (topNavData?.permissions?.canUseCalculator != false),
+                    canOpenDailyRemittance = isDailyRemittanceModuleEnabled,
+                    canCustomizeAppearance = isAppearanceThemeModuleEnabled,
                     onDismiss = { showTopNavMenu = false },
                     onSelectTab = { tabId ->
-                        AppTab.entries.firstOrNull { it.name == tabId }?.let(::selectTab)
+                        visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
                     },
                     onOpenOverdueCustomers = {
                         if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
@@ -2944,11 +3019,13 @@ fun BukuKreditWorkspace(
                         } else {
                             null
                         },
+                        thermalPrinterEnabled = isThermalPrinterModuleEnabled,
+                        receiptCustomizationEnabled = isReceiptCustomizationModuleEnabled,
                         onDismiss = { viewModel.closeReceipt() },
                         onMessage = { msg -> viewModel.postMessage(msg) }
                     )
                 }
-                if (showCalculatorSheet && successData != null && successData.permissions.canUseCalculator) {
+                if (isCalculatorModuleEnabled && showCalculatorSheet && successData != null && successData.permissions.canUseCalculator) {
                     CreditCalculatorSheet(
                         products = successData.products,
                         storeName = currentProfile?.storeName.orEmpty(),
@@ -3038,7 +3115,8 @@ fun BukuKreditWorkspace(
                         onMessage = { msg -> viewModel.postMessage(msg) }
                     )
                 }
-                if (showSuperUserChatSheet &&
+                if (isSuperUserChatModuleEnabled &&
+                    showSuperUserChatSheet &&
                     successData != null &&
                     successData.currentRole == WorkspaceRole.SUPER_USER
                 ) {

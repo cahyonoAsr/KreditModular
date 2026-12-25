@@ -438,6 +438,14 @@ fun SettingsScreen(
         val isSoundModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.SOUND_SETTINGS)
         val isSensitivePinModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.SENSITIVE_TX_PIN)
         val isFullScreenCoverModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.FULLSCREEN_COVER)
+        val isAppearanceThemeModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.APPEARANCE_THEME)
+        val isScreenPrivacyGuardModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.SCREEN_PRIVACY_GUARD)
+        val isStaffManagementModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT)
+        val isDevicePermissionsModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DEVICE_PERMISSIONS_CARD)
+        val isCalculatorModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_CALCULATOR)
+        val isReceiptCustomizationModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.RECEIPT_CUSTOMIZATION)
+        val isStoreIdentityModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.STORE_IDENTITY)
+        val isAutoRemindersModuleEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.AUTO_REMINDERS)
         val networkPolicy = data.effectiveNetworkModePolicy()
 
         // Mode Aplikasi Switcher (Mode Kredit Barang vs Mode Hutang Piutang — Data 100% Terpisah dalam 1 Akun)
@@ -918,13 +926,15 @@ fun SettingsScreen(
         }
 
         // Direct User & Kolektor Account Management (No Invite Needed + Deep Super User Permissions + Dynamic Wilayah Isolation)
-        DirectStaffManagementCard(
-            data = data,
-            onSaveStaffAccount = onSaveDirectStaffAccount,
-            onDeleteStaffAccount = onDeleteDirectStaffAccount,
-            onOpenRegionAssignment = { onOpenRegionDivisionMode(RegionDivisionTab.TRANSFER) },
-            onOpenManageRegions = { onOpenRegionDivisionMode(RegionDivisionTab.OVERVIEW) }
-        )
+        if (isStaffManagementModuleEnabled) {
+            DirectStaffManagementCard(
+                data = data,
+                onSaveStaffAccount = onSaveDirectStaffAccount,
+                onDeleteStaffAccount = onDeleteDirectStaffAccount,
+                onOpenRegionAssignment = { onOpenRegionDivisionMode(RegionDivisionTab.TRANSFER) },
+                onOpenManageRegions = { onOpenRegionDivisionMode(RegionDivisionTab.OVERVIEW) }
+            )
+        }
 
         // Mode Offline & Sinkronisasi Otomatis Card
         run {
@@ -1205,7 +1215,7 @@ fun SettingsScreen(
         }
 
         // Tampilan Kaca Kristal, Latar Galeri (Tajam Tanpa Blur), Mode Malam & Sembunyikan Navigasi Bawah
-        run {
+        if (isAppearanceThemeModuleEnabled) {
             val isDarkSelected = appearancePrefs.themeMode == AppThemeMode.DARK ||
                 appearancePrefs.themeMode == AppThemeMode.GLASS_DARK ||
                 appearancePrefs.themeMode == AppThemeMode.AMOLED ||
@@ -1332,10 +1342,10 @@ fun SettingsScreen(
         }
 
         // Keamanan Transaksi Sensitif (PIN 6 Digit + Biometrik) & Layar Tetap Menyala
-        run {
+        if (isSensitivePinModuleEnabled || isScreenPrivacyGuardModuleEnabled) {
             val isPinConfigured = masterSecurityPrefs.pinEnabled && masterSecurityPrefs.pinHash.isNotBlank()
             val isSensitivePinActive = isSensitivePinModuleEnabled && isPinConfigured && masterSecurityPrefs.requirePinForSensitiveActions
-            val isKeepScreenOn = appearancePrefs.keepScreenOn
+            val isKeepScreenOn = isScreenPrivacyGuardModuleEnabled && appearancePrefs.keepScreenOn
             val guardianSnap by AppIntelligenceGuardian.snapshot.collectAsStateWithLifecycle()
             val biometricAvailable = remember(context) {
                 BiometricAuthHelper.checkAvailability(context) == BiometricAvailability.AVAILABLE
@@ -1353,17 +1363,19 @@ fun SettingsScreen(
             }
 
             CollapsibleSettingsDropdownCard(
-                title = if (isSensitivePinModuleEnabled) {
-                    "PIN Transaksi Sensitif & Layar Menyala"
-                } else {
-                    "Anti-Screenshot & Layar Menyala"
+                title = when {
+                    isSensitivePinModuleEnabled && isScreenPrivacyGuardModuleEnabled -> "PIN Transaksi Sensitif & Layar Menyala"
+                    isSensitivePinModuleEnabled -> "PIN Transaksi Sensitif"
+                    else -> "Anti-Screenshot & Layar Menyala"
                 },
                 subtitle = buildString {
                     if (isSensitivePinModuleEnabled) {
                         append(if (isSensitivePinActive) "PIN 6 digit aktif" else "PIN transaksi nonaktif")
-                        append(" • ")
+                        if (isScreenPrivacyGuardModuleEnabled) append(" • ")
                     }
-                    append(if (isKeepScreenOn) "Layar tetap menyala" else "Layar hemat daya")
+                    if (isScreenPrivacyGuardModuleEnabled) {
+                        append(if (isKeepScreenOn) "Layar tetap menyala" else "Layar hemat daya")
+                    }
                 },
                 icon = Icons.Rounded.Security,
                 iconTint = if (isSensitivePinActive) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.primary,
@@ -1535,6 +1547,7 @@ fun SettingsScreen(
                         }
                         }
 
+                        if (isScreenPrivacyGuardModuleEnabled) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1582,10 +1595,12 @@ fun SettingsScreen(
                                 modifier = Modifier.testTag("settings_full_anti_screenshot_switch")
                             )
                         }
+                        }
                     }
                 }
 
                 // 2. Layar Tetap Menyala (Keep Screen On)
+                if (isScreenPrivacyGuardModuleEnabled) {
                 Surface(
                     onClick = { onToggleKeepScreenOn(!isKeepScreenOn) },
                     color = if (isKeepScreenOn) {
@@ -1659,6 +1674,7 @@ fun SettingsScreen(
                         )
                     }
                 }
+                }
             }
         }
 
@@ -1687,10 +1703,12 @@ fun SettingsScreen(
         }
 
         // Device Permissions & Stability Card (All Roles)
-        DevicePermissionsSettingsCard(onMessage = onMessage)
+        if (isDevicePermissionsModuleEnabled) {
+            DevicePermissionsSettingsCard(onMessage = onMessage)
+        }
 
         // Pengaturan Bunga Kalkulator Harian, Mingguan & Bulanan (Khusus Super User)
-        if (data.currentRole == WorkspaceRole.SUPER_USER) {
+        if (data.currentRole == WorkspaceRole.SUPER_USER && isCalculatorModuleEnabled) {
             CalculatorRateSettingsCard(
                 calculatorRates = calculatorRates,
                 masterSecurityPrefs = masterSecurityPrefs,
@@ -1699,28 +1717,31 @@ fun SettingsScreen(
         }
 
         // Tampilan Kwitansi Digital (terpisah dari Paket Tema)
-        CollapsibleSettingsDropdownCard(
-            title = "Tampilan Kwitansi Digital",
-            subtitle = "Atur header, stempel, dan informasi pada kwitansi",
-            icon = Icons.AutoMirrored.Rounded.ReceiptLong,
-            badgeText = "Kwitansi",
-            headerTestTag = "settings_dropdown_receipt_appearance"
-        ) {
-            OutlinedButton(
-                onClick = { showReceiptCustomizeDialog = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("open_receipt_appearance_button")
+        if (isReceiptCustomizationModuleEnabled) {
+            CollapsibleSettingsDropdownCard(
+                title = "Tampilan Kwitansi Digital",
+                subtitle = "Atur header, stempel, dan informasi pada kwitansi",
+                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                badgeText = "Kwitansi",
+                headerTestTag = "settings_dropdown_receipt_appearance"
             ) {
-                PackButtonIcon(action = ButtonActionIcon.RECEIPT, iconSize = 18.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Atur Tampilan Kwitansi", maxLines = 1)
+                OutlinedButton(
+                    onClick = { showReceiptCustomizeDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_receipt_appearance_button")
+                ) {
+                    PackButtonIcon(action = ButtonActionIcon.RECEIPT, iconSize = 18.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Atur Tampilan Kwitansi", maxLines = 1)
+                }
             }
         }
 
         if (data.permissions.canManageStoreSettings) {
             // Identitas Usaha, Logo Usaha, Catatan Bawah Kwitansi & TTD Pihak Pertama
+            if (isStoreIdentityModuleEnabled) {
             CollapsibleSettingsDropdownCard(
                 title = "Identitas Usaha & Header Kwitansi",
                 subtitle = "${storeName.ifBlank { "Belum diatur" }} • Logo, TTD, Saksi & Template",
@@ -2009,6 +2030,7 @@ fun SettingsScreen(
                             Text("Template Perjanjian Kredit Hukum Indonesia")
                         }
             }
+            }
 
             // SD Card / External Storage Backup (Folder: Buku Kredit + Foto Buku Kredit terpisah)
             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)) {
@@ -2032,31 +2054,33 @@ fun SettingsScreen(
                     canRestore = false
                 )
             }
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (isStoreIdentityModuleEnabled) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Identitas Usaha & Pemulihan Terkunci", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = "Anda login sebagai ${data.currentRole.labelId}. Hanya Super User yang dapat mengubah identitas toko atau memulihkan cadangan data.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Identitas Usaha & Pemulihan Terkunci", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Anda login sebagai ${data.currentRole.labelId}. Hanya Super User yang dapat mengubah identitas toko atau memulihkan cadangan data.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
         }
 
         // Notification Settings (Due Date + Always-On Super User Background Alerts)
-        run {
+        if (isAutoRemindersModuleEnabled) {
             var superBgEnabled by remember {
                 mutableStateOf(SuperUserNotificationStateStore.isBackgroundAlertsEnabled(context))
             }

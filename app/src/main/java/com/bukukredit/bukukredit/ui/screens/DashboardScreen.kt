@@ -283,7 +283,9 @@ fun DashboardScreen(
                             )
                         }
                     }
-                    if (data.currentRole == WorkspaceRole.SUPER_USER) {
+                    if (data.currentRole == WorkspaceRole.SUPER_USER &&
+                        data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.SUPER_USER_CHAT)
+                    ) {
                         val hasUnread = unreadChatCount > 0
                         Box(
                             modifier = Modifier.size(34.dp),
@@ -442,22 +444,24 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                             )
-                            IconButton(
-                                onClick = { onToggleHideBalances(!appearance.hideBalancesOnDashboard) },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("dashboard_privacy_eye_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (appearance.hideBalancesOnDashboard) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = if (appearance.hideBalancesOnDashboard) "Tampilkan Saldo" else "Sembunyikan Saldo",
-                                    tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BALANCE_PRIVACY_EYE)) {
+                                IconButton(
+                                    onClick = { onToggleHideBalances(!appearance.hideBalancesOnDashboard) },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("dashboard_privacy_eye_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (appearance.hideBalancesOnDashboard) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = if (appearance.hideBalancesOnDashboard) "Tampilkan Saldo" else "Sembunyikan Saldo",
+                                        tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                         Surface(
@@ -510,91 +514,69 @@ fun DashboardScreen(
                         }
                     }
 
-                    if (appearance.showQuickActions) {
+                    val canShowCreditsShortcut = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_MODE) ||
+                        data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.HUTANG_PIUTANG)
+                    val canShowReportsShortcut = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.REPORTS_TAB)
+                    if (appearance.showQuickActions && (canShowCreditsShortcut || canShowReportsShortcut)) {
                         Spacer(modifier = Modifier.height(16.dp))
-                        if (data.permissions.canCreateCredit) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        playSound(SoundEvent.NAVIGATION)
-                                        if (isHutangMode) onOpenNewHutang() else onOpenNewCredit()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    ),
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(appearance.buttonSize.heightDp.dp)
-                                        .tactilePressScale()
-                                        .testTag(if (isHutangMode) "dashboard_new_hutang_button" else "dashboard_new_credit_button")
-                                ) {
-                                    PackButtonIcon(
-                                        action = ButtonActionIcon.ADD_NEW,
-                                        isHutangMode = isHutangMode,
-                                        iconSize = 18.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isHutangMode) "Hutang Baru" else "Kredit Baru", maxLines = 1)
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        playSound(SoundEvent.NAVIGATION)
-                                        onOpenReports()
-                                    },
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = Color.White.copy(alpha = 0.18f),
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(appearance.buttonSize.heightDp.dp)
-                                        .tactilePressScale()
-                                        .testTag("dashboard_open_reports_button")
-                                ) {
-                                    PackButtonIcon(
-                                        action = ButtonActionIcon.CASHFLOW_REPORTS,
-                                        isHutangMode = isHutangMode,
-                                        iconSize = 18.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Arus Kas", maxLines = 1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (canShowCreditsShortcut) {
+                                if (data.permissions.canCreateCredit) {
+                                    Button(
+                                        onClick = {
+                                            playSound(SoundEvent.NAVIGATION)
+                                            if (isHutangMode) onOpenNewHutang() else onOpenNewCredit()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(appearance.buttonSize.heightDp.dp)
+                                            .tactilePressScale()
+                                            .testTag(if (isHutangMode) "dashboard_new_hutang_button" else "dashboard_new_credit_button")
+                                    ) {
+                                        PackButtonIcon(
+                                            action = ButtonActionIcon.ADD_NEW,
+                                            isHutangMode = isHutangMode,
+                                            iconSize = 18.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isHutangMode) "Hutang Baru" else "Kredit Baru", maxLines = 1)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            playSound(SoundEvent.NAVIGATION)
+                                            onOpenCredits()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(appearance.buttonSize.heightDp.dp)
+                                            .tactilePressScale()
+                                            .testTag("dashboard_due_credits_button")
+                                    ) {
+                                        PackButtonIcon(
+                                            action = ButtonActionIcon.PAY_INSTALLMENT,
+                                            isHutangMode = isHutangMode,
+                                            iconSize = 18.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Tagihan Aktif", maxLines = 1)
+                                    }
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = {
-                                        playSound(SoundEvent.NAVIGATION)
-                                        onOpenCredits()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                    ),
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(appearance.buttonSize.heightDp.dp)
-                                        .tactilePressScale()
-                                        .testTag("dashboard_due_credits_button")
-                                ) {
-                                    PackButtonIcon(
-                                        action = ButtonActionIcon.PAY_INSTALLMENT,
-                                        isHutangMode = isHutangMode,
-                                        iconSize = 18.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Tagihan Aktif", maxLines = 1)
-                                }
+                            if (canShowReportsShortcut) {
                                 FilledTonalButton(
                                     onClick = {
                                         playSound(SoundEvent.NAVIGATION)
@@ -626,16 +608,18 @@ fun DashboardScreen(
             }
 
             // 2. SIDE-BY-SIDE ATTRACTIVE DROPDOWN FILTERS: Semua Wilayah & Semua Data
-            DashboardDualFilterSection(
-                data = data,
-                userAccountsForFilter = userAccountsForFilter,
-                collectorAccountsForSuperUser = collectorAccountsForSuperUser,
-                myCollectorsForUser = myCollectorsForUser,
-                onSelectFilter = { filterKey ->
-                    playSound(SoundEvent.NAVIGATION)
-                    onSelectSuperUserTenantFilter(filterKey)
-                }
-            )
+            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_FILTERS)) {
+                DashboardDualFilterSection(
+                    data = data,
+                    userAccountsForFilter = userAccountsForFilter,
+                    collectorAccountsForSuperUser = collectorAccountsForSuperUser,
+                    myCollectorsForUser = myCollectorsForUser,
+                    onSelectFilter = { filterKey ->
+                        playSound(SoundEvent.NAVIGATION)
+                        onSelectSuperUserTenantFilter(filterKey)
+                    }
+                )
+            }
 
             // 2b. Pendaftaran Super User baru aktif otomatis 7 hari tanpa antrean persetujuan manual.
 
@@ -657,16 +641,21 @@ fun DashboardScreen(
                 data.activeDashboardWidgetModules()
             }
             if (dashboardWidgets.isNotEmpty()) {
+                val widgetCreditsEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_MODE) ||
+                    data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.HUTANG_PIUTANG)
+                val widgetReportsEnabled = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.REPORTS_TAB)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     dashboardWidgets.forEach { (mod, widget) ->
                         val widgetTargetAction: (() -> Unit)? = when (widget.actionTarget) {
-                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.CREDITS -> onOpenCredits
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.CREDITS ->
+                                if (widgetCreditsEnabled) onOpenCredits else null
                             com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.CALCULATOR -> {
                                 if (data.permissions.canUseCalculator &&
                                     data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_CALCULATOR)
                                 ) onOpenCalculator else null
                             }
-                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.REPORTS -> onOpenReports
+                            com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.REPORTS ->
+                                if (widgetReportsEnabled) onOpenReports else null
                             com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.SETTINGS -> onOpenSettings
                             com.bukukredit.bukukredit.service.ModulePackageCodec.DashboardWidgetAction.NONE -> null
                         }
@@ -851,10 +840,12 @@ fun DashboardScreen(
                 }
             }
 
-            // 5. Device Permissions Quick Banner (auto-hides once granted)
-            DevicePermissionsQuickBanner(
-                onPermissionsUpdated = onMessage
-            )
+            // 5. Device Permissions Quick Banner (auto-hides once granted or when module disabled)
+            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DEVICE_PERMISSIONS_CARD)) {
+                DevicePermissionsQuickBanner(
+                    onPermissionsUpdated = onMessage
+                )
+            }
 
             // 6. App Update Available Card (non-master Super Users when newer APK exists)
             if (!data.isMasterGoogleOwner &&
@@ -1073,24 +1064,27 @@ private fun DashboardDualFilterSection(
                     accountOptions.first()
                 }
 
+                val isRegionModuleOn = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.REGION_DIVISION)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    PolishedFilterDropdownCard(
-                        caption = "WILAYAH",
-                        selectedLabel = selectedRegionOption.label,
-                        isFiltered = isRegionFiltered,
-                        leadingIcon = if (isRegionFiltered) Icons.Rounded.LocationOn else Icons.Rounded.Public,
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        accentContainer = MaterialTheme.colorScheme.primaryContainer,
-                        options = regionOptions,
-                        selectedKey = if (isRegionFiltered) selectedRegionOption.key else null,
-                        menuHeaderTitle = "Filter Wilayah",
-                        testTag = "dashboard_dropdown_region",
-                        onSelect = onSelectFilter,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (isRegionModuleOn) {
+                        PolishedFilterDropdownCard(
+                            caption = "WILAYAH",
+                            selectedLabel = selectedRegionOption.label,
+                            isFiltered = isRegionFiltered,
+                            leadingIcon = if (isRegionFiltered) Icons.Rounded.LocationOn else Icons.Rounded.Public,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            accentContainer = MaterialTheme.colorScheme.primaryContainer,
+                            options = regionOptions,
+                            selectedKey = if (isRegionFiltered) selectedRegionOption.key else null,
+                            menuHeaderTitle = "Filter Wilayah",
+                            testTag = "dashboard_dropdown_region",
+                            onSelect = onSelectFilter,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     PolishedFilterDropdownCard(
                         caption = "SEMUA DATA",
                         selectedLabel = selectedAccountOption.label,
@@ -1120,7 +1114,8 @@ private fun DashboardDualFilterSection(
             }
 
             WorkspaceRole.USER -> {
-                val showRegionDropdown = data.permittedRegionsForActor.size >= 2
+                val showRegionDropdown = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.REGION_DIVISION) &&
+                    data.permittedRegionsForActor.size >= 2
                 val showCollectorDropdown = myCollectorsForUser.isNotEmpty()
 
                 if (showRegionDropdown || showCollectorDropdown) {

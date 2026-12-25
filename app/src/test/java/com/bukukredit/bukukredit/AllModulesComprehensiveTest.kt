@@ -11,6 +11,7 @@ import com.bukukredit.bukukredit.data.firebase.SyncConnectionState
 import com.bukukredit.bukukredit.data.firebase.SyncStatusInfo
 import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppModuleCategory
+import com.bukukredit.bukukredit.data.model.BuiltInFeatureGroup
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.CashflowEntry
 import com.bukukredit.bukukredit.data.model.ContractType
@@ -41,6 +42,8 @@ import com.bukukredit.bukukredit.service.ModulePackageCodec
 import com.bukukredit.bukukredit.ui.LedgerWorkspaceData
 import com.bukukredit.bukukredit.ui.buildActorIdentifiers
 import com.bukukredit.bukukredit.ui.resolveFeatureRuleWinner
+import com.bukukredit.bukukredit.ui.screens.BuiltInModuleFilterBar
+import com.bukukredit.bukukredit.ui.screens.BuiltInModuleVisibilityCard
 import com.bukukredit.bukukredit.ui.screens.ModuleDependencyWarningDialog
 import com.bukukredit.bukukredit.ui.screens.evaluateFeaturePreviewForTarget
 import com.google.firebase.Timestamp
@@ -63,32 +66,46 @@ class AllModulesComprehensiveTest {
     val composeTestRule = createComposeRule()
 
     // =========================================================================
-    // 1. ALL 17 BUILT-IN FEATURE MODULES: KEYS, DEFAULTS, TARGETING & RESOLUTION
+    // 1. ALL 30 BUILT-IN FEATURE MODULES: KEYS, DEFAULTS, TARGETING & RESOLUTION
     // =========================================================================
 
     @Test
-    fun all17BuiltInModules_haveUniqueDocIdsDefaultsAndKeyLookup() {
+    fun all30BuiltInModules_haveUniqueDocIdsDefaultsAndKeyLookup() {
         val expectedFeatures = setOf(
             BuiltInFeatureModule.CREDIT_MODE,
             BuiltInFeatureModule.HUTANG_PIUTANG,
-            BuiltInFeatureModule.REGION_DIVISION,
+            BuiltInFeatureModule.GENERAL_CASHFLOW,
             BuiltInFeatureModule.DAILY_REMITTANCE,
-            BuiltInFeatureModule.BAD_DEBT_REGISTRY,
-            BuiltInFeatureModule.THERMAL_PRINTER,
-            BuiltInFeatureModule.BACKUP_EXCEL,
             BuiltInFeatureModule.CREDIT_CALCULATOR,
-            BuiltInFeatureModule.ONLINE_PORTAL,
-            BuiltInFeatureModule.SOUND_SETTINGS,
             BuiltInFeatureModule.BOTTOM_NAVIGATION,
             BuiltInFeatureModule.TOP_NAVIGATION,
+            BuiltInFeatureModule.REPORTS_TAB,
+            BuiltInFeatureModule.CATALOG_TAB,
+            BuiltInFeatureModule.DASHBOARD_FILTERS,
+            BuiltInFeatureModule.APPEARANCE_THEME,
             BuiltInFeatureModule.FULLSCREEN_COVER,
+            BuiltInFeatureModule.BALANCE_PRIVACY_EYE,
+            BuiltInFeatureModule.SOUND_SETTINGS,
+            BuiltInFeatureModule.THERMAL_PRINTER,
+            BuiltInFeatureModule.RECEIPT_CUSTOMIZATION,
+            BuiltInFeatureModule.STORE_IDENTITY,
+            BuiltInFeatureModule.BACKUP_EXCEL,
+            BuiltInFeatureModule.REGION_DIVISION,
+            BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT,
+            BuiltInFeatureModule.BAD_DEBT_REGISTRY,
+            BuiltInFeatureModule.AUTO_REMINDERS,
+            BuiltInFeatureModule.SUPER_USER_CHAT,
+            BuiltInFeatureModule.ONLINE_PORTAL,
+            BuiltInFeatureModule.DEVICE_PERMISSIONS_CARD,
             BuiltInFeatureModule.SENSITIVE_TX_PIN,
+            BuiltInFeatureModule.SCREEN_PRIVACY_GUARD,
             BuiltInFeatureModule.ONLINE_ONLY_MODE,
             BuiltInFeatureModule.OFFLINE_ONLY_MODE,
             BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE
         )
         assertEquals(expectedFeatures, BuiltInFeatureModule.entries.toSet())
-        assertEquals(17, BuiltInFeatureModule.entries.map { it.docId }.distinct().size)
+        assertEquals(30, BuiltInFeatureModule.entries.map { it.docId }.distinct().size)
+        assertEquals(BuiltInFeatureGroup.entries.toSet(), BuiltInFeatureModule.entries.map { it.group }.toSet())
 
         BuiltInFeatureModule.entries.forEach { feature ->
             assertEquals(feature, BuiltInFeatureModule.fromKey(feature.name))
@@ -109,7 +126,7 @@ class AllModulesComprehensiveTest {
     }
 
     @Test
-    fun all17BuiltInModules_canBeToggledPerAllRoleAndAccountIndependently() {
+    fun all30BuiltInModules_canBeToggledPerAllRoleAndAccountIndependently() {
         val nonNetworkModules = BuiltInFeatureModule.entries.filterNot {
             it == BuiltInFeatureModule.ONLINE_ONLY_MODE ||
                 it == BuiltInFeatureModule.OFFLINE_ONLY_MODE ||
@@ -799,6 +816,116 @@ class AllModulesComprehensiveTest {
         composeTestRule.onNodeWithText("Batal").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun perRoleVisibilityControls_isolateSuperUserUserAndKolektorIndependently() {
+        val hideReportsForCollector = catalogFeatureRule(
+            feature = BuiltInFeatureModule.REPORTS_TAB,
+            enabled = false,
+            target = ModuleTargetSpec(ModuleTargetScope.BY_ROLE, roles = listOf(WorkspaceRole.COLEKTOR.name))
+        )
+        val hideStaffForUser = catalogFeatureRule(
+            feature = BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT,
+            enabled = false,
+            target = ModuleTargetSpec(ModuleTargetScope.BY_ROLE, roles = listOf(WorkspaceRole.USER.name))
+        )
+        val hideChatForSpecificSuperUser = catalogFeatureRule(
+            feature = BuiltInFeatureModule.SUPER_USER_CHAT,
+            enabled = false,
+            target = ModuleTargetSpec(ModuleTargetScope.BY_ACCOUNT, accountKeys = listOf("mitra2@toko.id"))
+        )
+        val rules = listOf(hideReportsForCollector, hideStaffForUser, hideChatForSpecificSuperUser)
+
+        val superUser1 = buildWorkspaceData(
+            currentRole = WorkspaceRole.SUPER_USER,
+            actorGoogleEmail = "mitra1@toko.id",
+            catalogModules = rules
+        )
+        val superUser2 = buildWorkspaceData(
+            currentRole = WorkspaceRole.SUPER_USER,
+            actorGoogleEmail = "mitra2@toko.id",
+            catalogModules = rules
+        )
+        val userWs = buildWorkspaceData(
+            currentRole = WorkspaceRole.USER,
+            actorGoogleEmail = "kasir@toko.id",
+            catalogModules = rules
+        )
+        val collectorWs = buildWorkspaceData(
+            currentRole = WorkspaceRole.COLEKTOR,
+            staffSession = StaffSessionPreferences(username = "kol_1"),
+            catalogModules = rules
+        )
+
+        assertTrue(superUser1.isFeatureEnabled(BuiltInFeatureModule.REPORTS_TAB))
+        assertTrue(userWs.isFeatureEnabled(BuiltInFeatureModule.REPORTS_TAB))
+        assertFalse(collectorWs.isFeatureEnabled(BuiltInFeatureModule.REPORTS_TAB))
+
+        assertTrue(superUser1.isFeatureEnabled(BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT))
+        assertFalse(userWs.isFeatureEnabled(BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT))
+        assertTrue(collectorWs.isFeatureEnabled(BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT))
+
+        assertTrue(superUser1.isFeatureEnabled(BuiltInFeatureModule.SUPER_USER_CHAT))
+        assertFalse(superUser2.isFeatureEnabled(BuiltInFeatureModule.SUPER_USER_CHAT))
+    }
+
+    @Test
+    fun builtInModuleVisibilityCard_displaysPerRoleChipsAndDispatchesRoleTargetToggle() {
+        val hideReportsForCollector = catalogFeatureRule(
+            feature = BuiltInFeatureModule.REPORTS_TAB,
+            enabled = false,
+            target = ModuleTargetSpec(ModuleTargetScope.BY_ROLE, roles = listOf(WorkspaceRole.COLEKTOR.name))
+        )
+        val ws = buildWorkspaceData(catalogModules = listOf(hideReportsForCollector))
+        var toggledRole: Pair<WorkspaceRole, Boolean>? = null
+        var hiddenFilterClicked = false
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    BuiltInModuleFilterBar(
+                        searchQuery = "",
+                        onSearchQueryChange = {},
+                        selectedGroup = null,
+                        showHiddenOnly = false,
+                        totalCount = BuiltInFeatureModule.entries.size,
+                        hiddenForTargetCount = 1,
+                        onSelectAll = {},
+                        onSelectHiddenOnly = { hiddenFilterClicked = true },
+                        onSelectGroup = {},
+                        testTagPrefix = "test_filter"
+                    )
+                    BuiltInModuleVisibilityCard(
+                        feature = BuiltInFeatureModule.REPORTS_TAB,
+                        data = ws,
+                        selectedTarget = ModuleTargetSpec(ModuleTargetScope.ALL),
+                        registeredAccounts = emptyList(),
+                        hasExplicitRule = false,
+                        isMutating = false,
+                        switchTestTag = "test_switch_reports_tab",
+                        roleChipTagPrefix = "test_role_vis",
+                        onToggleForSelectedTarget = {},
+                        onToggleForRole = { role, nextVisible -> toggledRole = role to nextVisible },
+                        onExport = {},
+                        onDeleteExplicitRule = null
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Super User: Tampil").assertIsDisplayed()
+        composeTestRule.onNodeWithText("User: Tampil").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Kolektor: Sembunyi").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("test_role_vis_colektor_reports_tab").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(WorkspaceRole.COLEKTOR to true, toggledRole)
+
+        composeTestRule.onNodeWithTag("test_filter_chip_hidden").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(hiddenFilterClicked)
     }
 
     // =========================================================================

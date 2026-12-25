@@ -114,6 +114,8 @@ fun ReceiptBottomSheet(
     onSaveReceiptPrefs: (ReceiptDisplayPreferences) -> Unit = {},
     canCancelInstallment: Boolean = false,
     onCancelInstallment: (() -> Unit)? = null,
+    thermalPrinterEnabled: Boolean = true,
+    receiptCustomizationEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit
 ) {
@@ -292,18 +294,20 @@ fun ReceiptBottomSheet(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { showCustomizeReceipt = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("edit_receipt_appearance_button")
-                        ) {
-                            PackButtonIcon(
-                                action = ButtonActionIcon.EDIT_STYLE,
-                                contentDescription = "Atur tampilan kwitansi",
-                                isHutangMode = isHutangReceipt,
-                                iconSize = 20.dp
-                            )
+                        if (receiptCustomizationEnabled) {
+                            IconButton(
+                                onClick = { showCustomizeReceipt = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("edit_receipt_appearance_button")
+                            ) {
+                                PackButtonIcon(
+                                    action = ButtonActionIcon.EDIT_STYLE,
+                                    contentDescription = "Atur tampilan kwitansi",
+                                    isHutangMode = isHutangReceipt,
+                                    iconSize = 20.dp
+                                )
+                            }
                         }
                         IconButton(
                             onClick = onDismiss,
@@ -423,59 +427,61 @@ fun ReceiptBottomSheet(
                     }
 
                     // Printer connection status / easy one-tap selector
-                    Surface(
-                        color = scheme.surfaceContainerLow,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                if (printerManager.hasPermissions()) {
-                                    showPrinterPicker = true
-                                } else {
-                                    btPermissionLauncher.launch(BluetoothPrinterManager.requiredPermissions())
-                                }
-                            }
-                            .testTag("select_bluetooth_printer_row")
-                    ) {
-                        Row(
+                    if (thermalPrinterEnabled) {
+                        Surface(
+                            color = scheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (printerManager.hasPermissions()) {
+                                        showPrinterPicker = true
+                                    } else {
+                                        btPermissionLauncher.launch(BluetoothPrinterManager.requiredPermissions())
+                                    }
+                                }
+                                .testTag("select_bluetooth_printer_row")
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bluetooth,
-                                    contentDescription = null,
-                                    tint = scheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bluetooth,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (savedPrinter != null) {
+                                            "Printer: ${savedPrinter.name} (${printerSettings.paperWidth.label})"
+                                        } else {
+                                            "Printer Bluetooth belum dipilih"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (savedPrinter != null) {
-                                        "Printer: ${savedPrinter.name} (${printerSettings.paperWidth.label})"
-                                    } else {
-                                        "Printer Bluetooth belum dipilih"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = if (savedPrinter != null) "Ganti" else "Pilih",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = scheme.primary
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (savedPrinter != null) "Ganti" else "Pilih",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.primary
-                            )
                         }
                     }
 
@@ -575,38 +581,40 @@ fun ReceiptBottomSheet(
                         Text("Bagikan", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
-                    Button(
-                        onClick = {
-                            if (!printerManager.hasPermissions()) {
-                                btPermissionLauncher.launch(BluetoothPrinterManager.requiredPermissions())
-                            } else if (savedPrinter != null) {
-                                printTo(savedPrinter)
+                    if (thermalPrinterEnabled) {
+                        Button(
+                            onClick = {
+                                if (!printerManager.hasPermissions()) {
+                                    btPermissionLauncher.launch(BluetoothPrinterManager.requiredPermissions())
+                                } else if (savedPrinter != null) {
+                                    printTo(savedPrinter)
+                                } else {
+                                    showPrinterPicker = true
+                                }
+                            },
+                            enabled = !isPrinting,
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .height(48.dp)
+                                .testTag("print_bluetooth_button")
+                        ) {
+                            if (isPrinting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = scheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Mencetak...", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             } else {
-                                showPrinterPicker = true
+                                PackButtonIcon(
+                                    action = ButtonActionIcon.PRINT_RECEIPT,
+                                    isHutangMode = isHutangReceipt,
+                                    iconSize = 18.dp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Cetak", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        },
-                        enabled = !isPrinting,
-                        modifier = Modifier
-                            .weight(1.15f)
-                            .height(48.dp)
-                            .testTag("print_bluetooth_button")
-                    ) {
-                        if (isPrinting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                color = scheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mencetak...", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        } else {
-                            PackButtonIcon(
-                                action = ButtonActionIcon.PRINT_RECEIPT,
-                                isHutangMode = isHutangReceipt,
-                                iconSize = 18.dp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cetak", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -614,7 +622,7 @@ fun ReceiptBottomSheet(
         }
     }
 
-    if (showPrinterPicker) {
+    if (thermalPrinterEnabled && showPrinterPicker) {
         BluetoothPrinterPickerDialog(
             printerManager = printerManager,
             selectedAddress = savedPrinter?.address,
@@ -627,7 +635,7 @@ fun ReceiptBottomSheet(
         )
     }
 
-    if (showCustomizeReceipt) {
+    if (receiptCustomizationEnabled && showCustomizeReceipt) {
         ReceiptCustomizationDialog(
             current = receiptPrefs,
             previewEntry = entry,

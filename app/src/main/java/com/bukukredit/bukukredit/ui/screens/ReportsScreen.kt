@@ -355,7 +355,9 @@ fun ReportsScreen(
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            if (data.currentRole.canRecordGeneralCashflow) {
+            if (data.currentRole.canRecordGeneralCashflow &&
+                data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.GENERAL_CASHFLOW)
+            ) {
                 com.bukukredit.bukukredit.ui.theme.StyledFloatingActionButton(
                     onClick = { showAddCashflowDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -439,10 +441,12 @@ fun ReportsScreen(
                         ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    DailyRemittanceEntryCard(
-                        data = data,
-                        onOpenSheet = onOpenDailyRemittance
-                    )
+                    if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DAILY_REMITTANCE)) {
+                        DailyRemittanceEntryCard(
+                            data = data,
+                            onOpenSheet = onOpenDailyRemittance
+                        )
+                    }
 
                     // Period Selector or Custom Date Range Picker (instant, lightweight switch)
                     if (reportMode == 2) {
@@ -696,17 +700,19 @@ fun ReportsScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Bagikan")
                                 }
-                                OutlinedButton(
-                                    onClick = {
-                                        val safeName = periodLabel.replace(" ", "_").replace("/", "-")
-                                        val prefix = if (isHutangMode) "Laporan_HutangPiutang" else "Laporan_BukuKredit"
-                                        csvLauncher.launch("${prefix}_$safeName.csv")
-                                    },
-                                    modifier = Modifier.weight(1f).height(48.dp)
-                                ) {
-                                    PackButtonIcon(action = ButtonActionIcon.EXPORT_CSV, isHutangMode = isHutangMode, iconSize = 16.dp)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Ekspor CSV")
+                                if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val safeName = periodLabel.replace(" ", "_").replace("/", "-")
+                                            val prefix = if (isHutangMode) "Laporan_HutangPiutang" else "Laporan_BukuKredit"
+                                            csvLauncher.launch("${prefix}_$safeName.csv")
+                                        },
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) {
+                                        PackButtonIcon(action = ButtonActionIcon.EXPORT_CSV, isHutangMode = isHutangMode, iconSize = 16.dp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Ekspor CSV")
+                                    }
                                 }
                             }
                         }

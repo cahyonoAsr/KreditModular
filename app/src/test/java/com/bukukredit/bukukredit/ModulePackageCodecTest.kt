@@ -95,7 +95,7 @@ class ModulePackageCodecTest {
             assertTrue("Duplicate key $kAcct", generatedRuleKeys.add(kAcct))
         }
 
-        assertEquals(17, BuiltInFeatureModule.entries.size)
+        assertEquals(30, BuiltInFeatureModule.entries.size)
         val allKey = ModulePackageCodec.buildFeatureRuleModuleKey(BuiltInFeatureModule.HUTANG_PIUTANG, ModuleTargetSpec())
         val roleKey = ModulePackageCodec.buildFeatureRuleModuleKey(BuiltInFeatureModule.HUTANG_PIUTANG, roleTarget)
         val acctKey = ModulePackageCodec.buildFeatureRuleModuleKey(BuiltInFeatureModule.HUTANG_PIUTANG, accountTarget)

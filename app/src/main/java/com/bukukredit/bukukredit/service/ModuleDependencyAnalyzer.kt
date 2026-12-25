@@ -544,6 +544,124 @@ object ModuleDependencyAnalyzer {
                 }
             }
 
+            BuiltInFeatureModule.REPORTS_TAB -> {
+                connected.add("Modul ${BuiltInFeatureModule.GENERAL_CASHFLOW.title} & ${BuiltInFeatureModule.BACKUP_EXCEL.title} (Ekspor CSV)")
+                connected.add("Modul ${BuiltInFeatureModule.DAILY_REMITTANCE.title} (kartu setoran di Laporan)")
+                val widgetRep = data.activeDashboardWidgetModules().filter {
+                    it.second.actionTarget == ModulePackageCodec.DashboardWidgetAction.REPORTS
+                }
+                if (widgetRep.isNotEmpty()) {
+                    connected.add("Widget Beranda: ${widgetRep.joinToString { "\"${it.first.name}\"" }}")
+                }
+                if (includeUnavailableEffects) {
+                    unavailable.add("Tab Laporan di navigasi bawah/atas & tombol Arus Kas di Beranda")
+                    unavailable.add("Ringkasan arus kas harian/bulanan, riwayat mutasi & ekspor CSV")
+                }
+            }
+
+            BuiltInFeatureModule.CATALOG_TAB -> {
+                connected.add("Modul ${BuiltInFeatureModule.CREDIT_MODE.title} & ${BuiltInFeatureModule.HUTANG_PIUTANG.title}")
+                connected.add("Data terhubung: ${data.customers.size} pelanggan/debitur & ${data.products.size} barang/paket")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Tab Data & Pelanggan / Debitur & Paket di navigasi bawah & menu atas")
+                    unavailable.add("Penambahan, pengeditan & pencarian katalog pelanggan/barang secara langsung")
+                }
+            }
+
+            BuiltInFeatureModule.GENERAL_CASHFLOW -> {
+                connected.add("Modul ${BuiltInFeatureModule.REPORTS_TAB.title} (Halaman Laporan Arus Kas)")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Tombol catat pemasukan umum & pengeluaran/modal manual di Laporan")
+                }
+            }
+
+            BuiltInFeatureModule.DASHBOARD_FILTERS -> {
+                connected.add("Modul ${BuiltInFeatureModule.REGION_DIVISION.title} & ${BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT.title}")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Dropdown filter Semua Wilayah & Semua Data (User/Kolektor) di Beranda")
+                }
+            }
+
+            BuiltInFeatureModule.BALANCE_PRIVACY_EYE -> {
+                connected.add("Banner Total Piutang Berjalan di Beranda")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Tombol ikon mata untuk menyamarkan/menampilkan nominal saldo di Beranda")
+                }
+            }
+
+            BuiltInFeatureModule.APPEARANCE_THEME -> {
+                connected.add("Modul ${BuiltInFeatureModule.TOP_NAVIGATION.title} (Mode Malam & Latar Galeri)")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Kartu Tampilan Kaca Kristal & Latar Galeri di Pengaturan")
+                    unavailable.add("Saklar Mode Malam, Ganti Latar Galeri & Reset Tampilan di Menu Atas")
+                }
+            }
+
+            BuiltInFeatureModule.SCREEN_PRIVACY_GUARD -> {
+                connected.add("Modul ${BuiltInFeatureModule.SENSITIVE_TX_PIN.title} (Keamanan Perangkat)")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Kontrol & proteksi Anti-Screenshot (FLAG_SECURE) seluruh layar")
+                    unavailable.add("Saklar Layar Tetap Menyala di halaman Pengaturan")
+                }
+            }
+
+            BuiltInFeatureModule.RECEIPT_CUSTOMIZATION -> {
+                connected.add("Modul ${BuiltInFeatureModule.THERMAL_PRINTER.title} & Kwitansi Digital")
+                if (receiptMods.isNotEmpty()) {
+                    connected.add("${receiptMods.size} modul Template Kwitansi & WA terpasang")
+                }
+                if (includeUnavailableEffects) {
+                    unavailable.add("Kartu Tampilan Kwitansi Digital di Pengaturan & tombol edit gaya di lembar Kwitansi")
+                }
+            }
+
+            BuiltInFeatureModule.STORE_IDENTITY -> {
+                connected.add("Modul ${BuiltInFeatureModule.RECEIPT_CUSTOMIZATION.title} & PDF Perjanjian Kredit")
+                if (agreementMods.isNotEmpty()) {
+                    connected.add("${agreementMods.size} modul Template Perjanjian terpasang")
+                }
+                if (includeUnavailableEffects) {
+                    unavailable.add("Kartu Identitas Usaha, Logo, TTD Pihak Pertama, Saksi & Template Akad di Pengaturan")
+                }
+            }
+
+            BuiltInFeatureModule.AUTO_REMINDERS -> {
+                connected.add("Notifikasi Jatuh Tempo Harian & Monitor Latar Belakang Super User")
+                if (data.dueReminders.isNotEmpty()) {
+                    connected.add("${data.dueReminders.size} pengingat jatuh tempo aktif saat ini")
+                }
+                if (includeUnavailableEffects) {
+                    unavailable.add("Kartu pengaturan Notifikasi & Pengingat Otomatis di halaman Pengaturan")
+                }
+            }
+
+            BuiltInFeatureModule.STAFF_TEAM_MANAGEMENT -> {
+                connected.add("Modul ${BuiltInFeatureModule.REGION_DIVISION.title} & ${BuiltInFeatureModule.DASHBOARD_FILTERS.title}")
+                if (data.allStaffAccounts.isNotEmpty()) {
+                    connected.add("${data.allStaffAccounts.size} akun User & Kolektor terdaftar")
+                }
+                if (includeUnavailableEffects) {
+                    unavailable.add("Kartu Manajemen Akun User & Kolektor (tambah/edit/hapus akun & izin staff) di Pengaturan")
+                }
+            }
+
+            BuiltInFeatureModule.SUPER_USER_CHAT -> {
+                connected.add("Notifikasi Pesan Super User & Beranda Super User")
+                if (data.superUserChats.isNotEmpty()) {
+                    connected.add("${data.superUserChats.size} riwayat pesan obrolan Super User")
+                }
+                if (includeUnavailableEffects) {
+                    unavailable.add("Tombol Chat, lencana belum dibaca & ruang obrolan Super User di Beranda")
+                }
+            }
+
+            BuiltInFeatureModule.DEVICE_PERMISSIONS_CARD -> {
+                connected.add("Banner Izin Cepat Beranda & Kartu Izin Perangkat di Pengaturan")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Banner cek izin perangkat di Beranda & kartu Izin & Stabilitas di Pengaturan")
+                }
+            }
+
             BuiltInFeatureModule.ONLINE_ONLY_MODE,
             BuiltInFeatureModule.OFFLINE_ONLY_MODE,
             BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE -> {
