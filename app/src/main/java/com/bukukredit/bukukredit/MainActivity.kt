@@ -198,6 +198,7 @@ import com.bukukredit.bukukredit.ui.screens.InAppSuperUserAlertOverlay
 import com.bukukredit.bukukredit.ui.screens.ManageRegionsDialog
 import com.bukukredit.bukukredit.ui.screens.MasterPinPromptDialog
 import com.bukukredit.bukukredit.ui.screens.ModuleStoreDialog
+import com.bukukredit.bukukredit.ui.screens.PendingRegistrationSessionHolder
 import com.bukukredit.bukukredit.ui.screens.PendingSuperUserRegistration
 import com.bukukredit.bukukredit.ui.screens.ReceiptBottomSheet
 import com.bukukredit.bukukredit.ui.screens.RegionDataAssignmentDialog
@@ -929,7 +930,9 @@ fun AppNavigation(
     val currentUser by authFlow
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
     var useLocalMasterAccount by rememberSaveable { mutableStateOf(false) }
-    var pendingPreLoginRegistration by remember { mutableStateOf<PendingSuperUserRegistration?>(null) }
+    var pendingPreLoginRegistration by remember {
+        mutableStateOf<PendingSuperUserRegistration?>(PendingRegistrationSessionHolder.draft)
+    }
 
     val user = currentUser
     when {
@@ -940,7 +943,10 @@ fun AppNavigation(
             AuthScreen(
                 onBeforeGoogleSignIn = { customizationStore.clearStaffSession() },
                 onContinueAsMasterSuperUser = { useLocalMasterAccount = true },
-                onPendingRegistrationPrepared = { pendingPreLoginRegistration = it },
+                onPendingRegistrationPrepared = {
+                    PendingRegistrationSessionHolder.draft = it
+                    pendingPreLoginRegistration = it
+                },
                 onAuthSuccess = {}
             )
         }
@@ -948,17 +954,22 @@ fun AppNavigation(
         else -> {
             val isLocalMasterSession = user == null && useLocalMasterAccount
             val effectiveUserId = user?.uid ?: StaffAuthConstants.LOCAL_MASTER_UID
-            val effectiveGoogleEmail = user?.email.orEmpty().ifBlank {
-                if (isLocalMasterSession) StaffAuthConstants.SUPER_USER_ID else ""
-            }
+            val effectiveGoogleEmail = user?.email?.takeIf { it.isNotBlank() }
+                ?: user?.providerData?.firstOrNull { !it.email.isNullOrBlank() }?.email.orEmpty().ifBlank {
+                    if (isLocalMasterSession) StaffAuthConstants.SUPER_USER_ID else ""
+                }
+            val effectivePendingReg = pendingPreLoginRegistration ?: PendingRegistrationSessionHolder.draft
             key(effectiveUserId) {
                 BukuKreditWorkspace(
                     currentUserId = effectiveUserId,
                     googleEmail = effectiveGoogleEmail,
                     isLocalMasterSession = isLocalMasterSession,
                     onSwitchToGoogleAuth = { useLocalMasterAccount = false },
-                    pendingPreLoginRegistration = pendingPreLoginRegistration,
-                    onConsumePendingRegistration = { pendingPreLoginRegistration = null },
+                    pendingPreLoginRegistration = effectivePendingReg,
+                    onConsumePendingRegistration = {
+                        PendingRegistrationSessionHolder.draft = null
+                        pendingPreLoginRegistration = null
+                    },
                     customizationStore = customizationStore,
                     appearance = appearance,
                     soundPrefs = soundPrefs,
@@ -1112,11 +1123,16 @@ fun BukuKreditWorkspace(
     var badDebtPreselectedCustomer by remember { mutableStateOf<com.bukukredit.bukukredit.data.model.Customer?>(null) }
     var filterOverdueOnCredits by remember { mutableStateOf(false) }
 
+    var isAutoSubmittingPreLoginReg by remember { mutableStateOf(false) }
+    var autoRegistrationFeedbackError by remember { mutableStateOf<String?>(null) }
+
     // Auto-submit pre-login 7-day Super User registration immediately after Google authentication
     LaunchedEffect(pendingPreLoginRegistration, currentUserId, googleEmail) {
         val reg = pendingPreLoginRegistration ?: return@LaunchedEffect
         if (googleEmail.isNotBlank() && !StaffAuthConstants.isMasterGoogleAccount(googleEmail)) {
             onConsumePendingRegistration()
+            isAutoSubmittingPreLoginReg = true
+            autoRegistrationFeedbackError = null
             viewModel.submitSuperUserRegistration(
                 emailInput = googleEmail,
                 displayName = reg.fullName,
@@ -1129,7 +1145,11 @@ fun BukuKreditWorkspace(
                 fullAddress = reg.fullAddress,
                 additionalNotes = reg.additionalNotes,
                 autoLoginAfterRegister = true
-            ) { _, msg ->
+            ) { ok, msg ->
+                isAutoSubmittingPreLoginReg = false
+                if (!ok) {
+                    autoRegistrationFeedbackError = msg
+                }
                 viewModel.postMessage(msg)
             }
         } else if (StaffAuthConstants.isMasterGoogleAccount(googleEmail)) {
@@ -1855,11 +1875,73 @@ fun BukuKreditWorkspace(
                 },
                 onOpenRenewalSheet = { showSuperUserRenewalSheet = true },
                 onSwitchGoogleAccount = {
+                    autoRegistrationFeedbackError = null
                     viewModel.logoutStaffSession()
                     AuthManager.signOut(credentialManager, coroutineScope)
                     onSwitchToGoogleAuth()
                 }
             )
+            if (isAutoSubmittingPreLoginReg) {
+                Surface(
+                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(20.dp),
+                            shadowElevation = 8.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                Text(
+                                    text = "Mengaktifkan akun Super User 7 hari...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!autoRegistrationFeedbackError.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(16.dp),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = autoRegistrationFeedbackError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { autoRegistrationFeedbackError = null },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup pesan error pendaftaran",
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
             if (showSuperUserRenewalSheet && !successState.data.isMasterGoogleOwner) {
                 SuperUserRenewalSheet(
                     billingConfig = successState.data.superUserBillingConfig,
@@ -2255,6 +2337,10 @@ fun BukuKreditWorkspace(
                                             onOpenManageRegions = {
                                                 regionDivisionInitialTab = RegionDivisionTab.OVERVIEW
                                                 isRegionDivisionModeActive = true
+                                            },
+                                            onOpenCatalog = { selectTab(AppTab.CATALOG) },
+                                            onToggleFeatureChecklistItem = { key ->
+                                                viewModel.toggleFeatureBundleChecklistItem(key)
                                             },
                                             onMessage = { msg -> viewModel.postMessage(msg) }
                                         )
@@ -3033,6 +3119,7 @@ fun BukuKreditWorkspace(
                         appMode = successData.appMode,
                         calculatorRates = calculatorRates,
                         installedPresets = successData.activeCalculatorPresets(),
+                        hotfixRoundingUnit = successData.effectiveHotfix().calculatorRoundingUnit,
                         onSaveCalculatorRates = { updated ->
                             coroutineScope.launch {
                                 customizationStore.saveCalculatorDisplayOptions(
@@ -3111,6 +3198,24 @@ fun BukuKreditWorkspace(
                         },
                         onToggleBuiltInFeature = { feature, enabled, target ->
                             viewModel.toggleBuiltInFeatureModule(feature, enabled, target)
+                        },
+                        onPermanentUninstallBuiltIn = { feature, target ->
+                            viewModel.permanentlyUninstallBuiltInModule(feature, target)
+                        },
+                        onReinstallBuiltIn = { feature, target ->
+                            viewModel.reinstallBuiltInModule(feature, target)
+                        },
+                        onPermanentUninstallInstalled = { installedMod ->
+                            viewModel.permanentlyUninstallCustomModule(installedMod)
+                        },
+                        onPermanentUninstallCatalog = { catalogMod ->
+                            viewModel.permanentlyUninstallCatalogModule(catalogMod)
+                        },
+                        onReinstallArchived = { rec, publishToCloud, cb ->
+                            viewModel.reinstallArchivedModule(rec, publishToCloud, cb)
+                        },
+                        onDeleteArchivedForever = { key ->
+                            viewModel.deleteArchivedModuleForever(key)
                         },
                         onMessage = { msg -> viewModel.postMessage(msg) }
                     )

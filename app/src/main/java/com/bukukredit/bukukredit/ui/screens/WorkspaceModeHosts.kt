@@ -291,6 +291,21 @@ fun SuperAdminWorkspaceHost(
                 },
                 onToggleBuiltInFeature = { feature, enabled, target ->
                     viewModel.toggleBuiltInFeatureModule(feature, enabled, target)
+                },
+                onPermanentUninstallBuiltIn = { feature, target ->
+                    viewModel.permanentlyUninstallBuiltInModule(feature, target)
+                },
+                onReinstallBuiltIn = { feature, target ->
+                    viewModel.reinstallBuiltInModule(feature, target)
+                },
+                onPermanentUninstallCatalogModule = { mod ->
+                    viewModel.permanentlyUninstallCatalogModule(mod)
+                },
+                onReinstallArchivedModule = { rec, publishToCloud, cb ->
+                    viewModel.reinstallArchivedModule(rec, publishToCloud, cb)
+                },
+                onDeleteArchivedModuleForever = { key ->
+                    viewModel.deleteArchivedModuleForever(key)
                 }
             )
 

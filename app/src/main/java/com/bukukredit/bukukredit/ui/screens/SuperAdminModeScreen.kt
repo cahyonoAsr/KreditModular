@@ -190,7 +190,12 @@ fun SuperAdminModeScreen(
     onToggleCatalogModuleActive: (AppCatalogModule, Boolean) -> Unit = { _, _ -> },
     onUpdateCatalogModuleTarget: (AppCatalogModule, ModuleTargetSpec, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
     onDeleteCatalogModule: (AppCatalogModule) -> Unit = {},
-    onToggleBuiltInFeature: (BuiltInFeatureModule, Boolean, ModuleTargetSpec) -> Unit = { _, _, _ -> }
+    onToggleBuiltInFeature: (BuiltInFeatureModule, Boolean, ModuleTargetSpec) -> Unit = { _, _, _ -> },
+    onPermanentUninstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
+    onReinstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
+    onPermanentUninstallCatalogModule: (AppCatalogModule) -> Unit = onDeleteCatalogModule,
+    onReinstallArchivedModule: (com.bukukredit.bukukredit.data.model.ArchivedModuleRecord, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
+    onDeleteArchivedModuleForever: (String) -> Unit = {}
 ) {
     // Hard fail-closed guard: Mode Super Admin is EXCLUSIVELY for Super User Utama
     if (!data.isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
@@ -453,6 +458,11 @@ fun SuperAdminModeScreen(
                             onUpdateCatalogModuleTarget = onUpdateCatalogModuleTarget,
                             onDeleteCatalogModule = onDeleteCatalogModule,
                             onToggleBuiltInFeature = onToggleBuiltInFeature,
+                            onPermanentUninstallBuiltIn = onPermanentUninstallBuiltIn,
+                            onReinstallBuiltIn = onReinstallBuiltIn,
+                            onPermanentUninstallCatalogModule = onPermanentUninstallCatalogModule,
+                            onReinstallArchivedModule = onReinstallArchivedModule,
+                            onDeleteArchivedModuleForever = onDeleteArchivedModuleForever,
                             onMessage = onMessage
                         )
 

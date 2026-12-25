@@ -46,6 +46,138 @@ object ModulePackageCodec {
         val maxLength: Int = 120
     )
 
+    enum class HotfixBannerSeverity(val labelId: String) {
+        INFO("Info"),
+        WARNING("Peringatan"),
+        CRITICAL("Penting");
+
+        companion object {
+            fun fromRaw(raw: String?): HotfixBannerSeverity {
+                return entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: INFO
+            }
+        }
+    }
+
+    data class HotfixBanner(
+        val title: String,
+        val message: String,
+        val severity: HotfixBannerSeverity = HotfixBannerSeverity.INFO,
+        val dismissible: Boolean = true
+    )
+
+    data class HotfixValidationRules(
+        val minDownPaymentPercent: Double? = null,
+        val maxTenor: Int? = null,
+        val maxCreditAmount: Long? = null,
+        val requireCustomerPhone: Boolean? = null,
+        val requireCustomerKtp: Boolean? = null,
+        val minPasswordLength: Int? = null
+    )
+
+    data class HotfixCalculatorOverrides(
+        val roundingUnit: Long? = null,
+        val lateFeePercentPerDay: Double? = null,
+        val gracePeriodDays: Int? = null
+    )
+
+    enum class FeatureBundleEntryPoint(val labelId: String) {
+        DASHBOARD_CARD("Kartu Beranda"),
+        SETTINGS_CARD("Kartu Pengaturan"),
+        BOTH("Beranda & Pengaturan");
+
+        companion object {
+            fun fromRaw(raw: String?): FeatureBundleEntryPoint {
+                return entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+                    ?: DASHBOARD_CARD
+            }
+        }
+    }
+
+    enum class FeatureMetricKey(val labelId: String) {
+        TOTAL_RECEIVABLES("Total Piutang Aktif"),
+        ACTIVE_CREDITS("Kontrak Aktif"),
+        OVERDUE_COUNT("Jatuh Tempo / Terlambat"),
+        TODAY_INFLOW("Pemasukan Hari Ini"),
+        TODAY_OUTFLOW("Pengeluaran Hari Ini"),
+        MONTH_NET("Arus Kas Bersih Bulan Ini"),
+        CUSTOMERS_COUNT("Total Pelanggan / Debitur"),
+        PAID_OFF_COUNT("Kontrak Lunas"),
+        PENDING_REMITTANCES("Setoran Menunggu Verifikasi"),
+        BAD_DEBT_COUNT("Daftar Macet / Blacklist");
+
+        companion object {
+            fun fromRaw(raw: String?): FeatureMetricKey? {
+                return entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+            }
+        }
+    }
+
+    enum class FeatureBundleActionTarget(val labelId: String) {
+        CREDITS("Buka Kredit / Pinjaman"),
+        REPORTS("Buka Laporan Keuangan"),
+        CATALOG("Buka Katalog & Pelanggan"),
+        CALCULATOR("Buka Kalkulator Cicilan"),
+        REMITTANCE("Buka Setoran Harian"),
+        SETTINGS("Buka Pengaturan");
+
+        companion object {
+            fun fromRaw(raw: String?): FeatureBundleActionTarget {
+                return entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+                    ?: CREDITS
+            }
+        }
+    }
+
+    data class FormulaInputDef(
+        val key: String,
+        val label: String,
+        val defaultValue: Double = 0.0,
+        val unitHint: String = ""
+    )
+
+    sealed interface FeatureBundleBlock {
+        val id: String
+
+        data class MetricKpi(
+            override val id: String,
+            val label: String,
+            val metricKey: FeatureMetricKey,
+            val note: String = ""
+        ) : FeatureBundleBlock
+
+        data class InfoCard(
+            override val id: String,
+            val title: String,
+            val body: String,
+            val accent: String = "PRIMARY"
+        ) : FeatureBundleBlock
+
+        data class Checklist(
+            override val id: String,
+            val title: String,
+            val items: List<String>
+        ) : FeatureBundleBlock
+
+        data class FormulaCalculator(
+            override val id: String,
+            val title: String,
+            val description: String = "",
+            val inputs: List<FormulaInputDef>,
+            val formulaExpression: String,
+            val resultLabel: String,
+            val resultPrefix: String = "Rp ",
+            val resultSuffix: String = "",
+            val roundingUnit: Long = 0L
+        ) : FeatureBundleBlock
+
+        data class QuickAction(
+            override val id: String,
+            val label: String,
+            val actionTarget: FeatureBundleActionTarget,
+            val helperText: String = ""
+        ) : FeatureBundleBlock
+    }
+
     sealed interface ModulePayload {
         data class CalculatorPreset(
             val dailyPercent: Double,
@@ -82,7 +214,29 @@ object ModulePackageCodec {
 
         data class FeatureToggle(
             val feature: BuiltInFeatureModule,
-            val defaultEnabled: Boolean
+            val defaultEnabled: Boolean,
+            val uninstalled: Boolean = false
+        ) : ModulePayload
+
+        data class BehaviorHotfix(
+            val priority: Int = 100,
+            val minAppVersionCode: Int = 0,
+            val maxAppVersionCode: Int = 0,
+            val patchNotes: String = "",
+            val uiTextOverrides: Map<String, String> = emptyMap(),
+            val featureForcedStates: Map<String, Boolean> = emptyMap(),
+            val validationRules: HotfixValidationRules = HotfixValidationRules(),
+            val calculatorOverrides: HotfixCalculatorOverrides = HotfixCalculatorOverrides(),
+            val announcementBanner: HotfixBanner? = null
+        ) : ModulePayload
+
+        data class FeatureBundle(
+            val screenTitle: String,
+            val subtitle: String = "",
+            val badgeText: String = "FITUR BARU",
+            val iconKey: String = "EXTENSION",
+            val entryPoint: FeatureBundleEntryPoint = FeatureBundleEntryPoint.DASHBOARD_CARD,
+            val blocks: List<FeatureBundleBlock>
         ) : ModulePayload
     }
 
@@ -356,10 +510,296 @@ object ModulePackageCodec {
                 AppModuleCategory.FEATURE_TOGGLE -> {
                     val feature = BuiltInFeatureModule.fromKey(payloadObj.optString("featureKey", ""))
                         ?: throw IllegalArgumentException("payload.featureKey fitur bawaan tidak dikenal.")
-                    val defaultEnabled = payloadObj.optBoolean("defaultEnabled", true)
+                    val uninstalled = payloadObj.optBoolean("uninstalled", false)
+                    val defaultEnabled = if (uninstalled) false else payloadObj.optBoolean("defaultEnabled", true)
                     ModulePayload.FeatureToggle(
                         feature = feature,
-                        defaultEnabled = defaultEnabled
+                        defaultEnabled = defaultEnabled,
+                        uninstalled = uninstalled
+                    )
+                }
+
+                AppModuleCategory.BEHAVIOR_HOTFIX -> {
+                    val priority = payloadObj.optInt("priority", 100).coerceIn(0, 1000)
+                    val minVer = payloadObj.optInt("minAppVersionCode", 0).coerceAtLeast(0)
+                    val maxVer = payloadObj.optInt("maxAppVersionCode", 0).coerceAtLeast(0)
+                    require(maxVer == 0 || maxVer >= minVer) {
+                        "maxAppVersionCode harus >= minAppVersionCode."
+                    }
+                    val patchNotes = InputSanitizer.sanitizeText(
+                        payloadObj.optString("patchNotes", ""),
+                        maxLength = 300,
+                        allowNewlines = true
+                    )
+
+                    val uiTextOverrides = linkedMapOf<String, String>()
+                    payloadObj.optJSONObject("uiTextOverrides")?.let { obj ->
+                        val keys = obj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next().trim()
+                            require(k.matches(Regex("^[a-z0-9_.-]{2,64}$"))) {
+                                "Kunci uiTextOverrides tidak valid: $k"
+                            }
+                            require(uiTextOverrides.size < 40) {
+                                "Maksimal 40 entri uiTextOverrides per paket hotfix."
+                            }
+                            val v = InputSanitizer.sanitizeText(obj.optString(k, ""), maxLength = 240, allowNewlines = true)
+                            if (v.isNotBlank()) uiTextOverrides[k] = v
+                        }
+                    }
+
+                    val featureForcedStates = linkedMapOf<String, Boolean>()
+                    payloadObj.optJSONObject("featureForcedStates")?.let { obj ->
+                        val keys = obj.keys()
+                        while (keys.hasNext()) {
+                            val rawFeatKey = keys.next().trim()
+                            val feat = BuiltInFeatureModule.fromKey(rawFeatKey)
+                                ?: throw IllegalArgumentException("Kunci featureForcedStates tidak dikenal: $rawFeatKey")
+                            featureForcedStates[feat.name] = obj.optBoolean(rawFeatKey, feat.defaultEnabled)
+                        }
+                    }
+
+                    val valObj = payloadObj.optJSONObject("validationRules")
+                    val validationRules = if (valObj != null) {
+                        val minDp = if (valObj.has("minDownPaymentPercent") && !valObj.isNull("minDownPaymentPercent")) {
+                            valObj.optDouble("minDownPaymentPercent", Double.NaN).also {
+                                require(!it.isNaN() && it in 0.0..95.0) { "minDownPaymentPercent harus 0..95." }
+                            }
+                        } else null
+                        val maxTenor = if (valObj.has("maxTenor") && !valObj.isNull("maxTenor")) {
+                            valObj.optInt("maxTenor", 0).also {
+                                require(it in 1..3650) { "maxTenor harus 1..3650." }
+                            }
+                        } else null
+                        val maxCredit = if (valObj.has("maxCreditAmount") && !valObj.isNull("maxCreditAmount")) {
+                            valObj.optLong("maxCreditAmount", 0L).also {
+                                require(it in 10_000L..100_000_000_000L) { "maxCreditAmount tidak valid." }
+                            }
+                        } else null
+                        val reqPhone = if (valObj.has("requireCustomerPhone") && !valObj.isNull("requireCustomerPhone")) {
+                            valObj.optBoolean("requireCustomerPhone")
+                        } else null
+                        val reqKtp = if (valObj.has("requireCustomerKtp") && !valObj.isNull("requireCustomerKtp")) {
+                            valObj.optBoolean("requireCustomerKtp")
+                        } else null
+                        val minPass = if (valObj.has("minPasswordLength") && !valObj.isNull("minPasswordLength")) {
+                            valObj.optInt("minPasswordLength", 6).also {
+                                require(it in 4..32) { "minPasswordLength harus 4..32." }
+                            }
+                        } else null
+                        HotfixValidationRules(
+                            minDownPaymentPercent = minDp,
+                            maxTenor = maxTenor,
+                            maxCreditAmount = maxCredit,
+                            requireCustomerPhone = reqPhone,
+                            requireCustomerKtp = reqKtp,
+                            minPasswordLength = minPass
+                        )
+                    } else HotfixValidationRules()
+
+                    val calcObj = payloadObj.optJSONObject("calculatorOverrides")
+                    val allowedRounding = setOf(0L, 100L, 500L, 1000L, 5000L, 10000L)
+                    val calculatorOverrides = if (calcObj != null) {
+                        val roundUnit = if (calcObj.has("roundingUnit") && !calcObj.isNull("roundingUnit")) {
+                            calcObj.optLong("roundingUnit", -1L).also {
+                                require(it in allowedRounding) {
+                                    "roundingUnit harus salah satu dari 0, 100, 500, 1000, 5000, 10000."
+                                }
+                            }
+                        } else null
+                        val lateFee = if (calcObj.has("lateFeePercentPerDay") && !calcObj.isNull("lateFeePercentPerDay")) {
+                            calcObj.optDouble("lateFeePercentPerDay", Double.NaN).also {
+                                require(!it.isNaN() && it in 0.0..10.0) { "lateFeePercentPerDay harus 0..10." }
+                            }
+                        } else null
+                        val graceDays = if (calcObj.has("gracePeriodDays") && !calcObj.isNull("gracePeriodDays")) {
+                            calcObj.optInt("gracePeriodDays", -1).also {
+                                require(it in 0..60) { "gracePeriodDays harus 0..60." }
+                            }
+                        } else null
+                        HotfixCalculatorOverrides(
+                            roundingUnit = roundUnit,
+                            lateFeePercentPerDay = lateFee,
+                            gracePeriodDays = graceDays
+                        )
+                    } else HotfixCalculatorOverrides()
+
+                    val bannerObj = payloadObj.optJSONObject("announcementBanner")
+                    val announcementBanner = if (bannerObj != null) {
+                        val bTitle = InputSanitizer.sanitizeText(bannerObj.optString("title", ""), maxLength = 80)
+                        val bMsg = InputSanitizer.sanitizeText(bannerObj.optString("message", ""), maxLength = 300, allowNewlines = true)
+                        require(bTitle.isNotBlank() && bMsg.isNotBlank()) {
+                            "announcementBanner membutuhkan title dan message."
+                        }
+                        HotfixBanner(
+                            title = bTitle,
+                            message = bMsg,
+                            severity = HotfixBannerSeverity.fromRaw(bannerObj.optString("severity", "INFO")),
+                            dismissible = bannerObj.optBoolean("dismissible", true)
+                        )
+                    } else null
+
+                    val hasAnyEffect = uiTextOverrides.isNotEmpty() ||
+                        featureForcedStates.isNotEmpty() ||
+                        validationRules != HotfixValidationRules() ||
+                        calculatorOverrides != HotfixCalculatorOverrides() ||
+                        announcementBanner != null
+                    require(hasAnyEffect) {
+                        "Paket BEHAVIOR_HOTFIX minimal harus berisi satu perbaikan (uiTextOverrides, featureForcedStates, validationRules, calculatorOverrides, atau announcementBanner)."
+                    }
+
+                    ModulePayload.BehaviorHotfix(
+                        priority = priority,
+                        minAppVersionCode = minVer,
+                        maxAppVersionCode = maxVer,
+                        patchNotes = patchNotes,
+                        uiTextOverrides = uiTextOverrides,
+                        featureForcedStates = featureForcedStates,
+                        validationRules = validationRules,
+                        calculatorOverrides = calculatorOverrides,
+                        announcementBanner = announcementBanner
+                    )
+                }
+
+                AppModuleCategory.FEATURE_BUNDLE -> {
+                    val screenTitle = InputSanitizer.sanitizeText(
+                        payloadObj.optString("screenTitle", ""),
+                        maxLength = 80
+                    )
+                    require(screenTitle.length >= 2) { "FEATURE_BUNDLE wajib memiliki screenTitle minimal 2 karakter." }
+                    val subtitle = InputSanitizer.sanitizeText(
+                        payloadObj.optString("subtitle", ""),
+                        maxLength = 160
+                    )
+                    val badgeText = InputSanitizer.sanitizeText(
+                        payloadObj.optString("badgeText", "FITUR BARU"),
+                        maxLength = 24
+                    )
+                    val allowedIcons = setOf("CALCULATOR", "RECEIPT", "WALLET", "STAR", "LIST", "CHECKLIST", "CHART", "INFO", "EXTENSION")
+                    val rawIcon = payloadObj.optString("iconKey", "EXTENSION").trim().uppercase()
+                    val iconKey = if (rawIcon in allowedIcons) rawIcon else "EXTENSION"
+                    val entryPoint = FeatureBundleEntryPoint.fromRaw(
+                        payloadObj.optString("entryPoint", FeatureBundleEntryPoint.DASHBOARD_CARD.name)
+                    )
+
+                    val blocksArr = payloadObj.optJSONArray("blocks")
+                        ?: throw IllegalArgumentException("FEATURE_BUNDLE wajib memiliki array payload.blocks.")
+                    require(blocksArr.length() in 1..16) { "Jumlah blocks pada FEATURE_BUNDLE harus antara 1..16." }
+
+                    val blocks = mutableListOf<FeatureBundleBlock>()
+                    val seenBlockIds = mutableSetOf<String>()
+                    for (i in 0 until blocksArr.length()) {
+                        val bObj = blocksArr.optJSONObject(i)
+                            ?: throw IllegalArgumentException("Block ke-${i + 1} bukan objek JSON.")
+                        val blockId = slugifyKey(bObj.optString("id", "block_${i + 1}")).take(40)
+                        require(seenBlockIds.add(blockId)) { "ID block duplikat: $blockId" }
+                        val blockType = bObj.optString("type", "").trim().uppercase()
+                        val block: FeatureBundleBlock = when (blockType) {
+                            "METRIC_KPI" -> {
+                                val label = InputSanitizer.sanitizeText(bObj.optString("label", ""), maxLength = 60)
+                                require(label.isNotBlank()) { "Block METRIC_KPI wajib memiliki label." }
+                                val metricKey = FeatureMetricKey.fromRaw(bObj.optString("metricKey", ""))
+                                    ?: throw IllegalArgumentException("metricKey tidak dikenal pada block $blockId.")
+                                val note = InputSanitizer.sanitizeText(bObj.optString("note", ""), maxLength = 120)
+                                FeatureBundleBlock.MetricKpi(id = blockId, label = label, metricKey = metricKey, note = note)
+                            }
+
+                            "INFO_CARD" -> {
+                                val title = InputSanitizer.sanitizeText(bObj.optString("title", ""), maxLength = 80)
+                                val body = InputSanitizer.sanitizeText(bObj.optString("body", ""), maxLength = 500, allowNewlines = true)
+                                require(title.isNotBlank() && body.isNotBlank()) {
+                                    "Block INFO_CARD wajib memiliki title dan body."
+                                }
+                                val accent = bObj.optString("accent", "PRIMARY").trim().uppercase()
+                                    .takeIf { it in setOf("PRIMARY", "SECONDARY", "WARNING", "SUCCESS") } ?: "PRIMARY"
+                                FeatureBundleBlock.InfoCard(id = blockId, title = title, body = body, accent = accent)
+                            }
+
+                            "CHECKLIST" -> {
+                                val title = InputSanitizer.sanitizeText(bObj.optString("title", ""), maxLength = 80)
+                                require(title.isNotBlank()) { "Block CHECKLIST wajib memiliki title." }
+                                val itemsArr = bObj.optJSONArray("items")
+                                    ?: throw IllegalArgumentException("Block CHECKLIST wajib memiliki array items.")
+                                require(itemsArr.length() in 1..15) { "Checklist harus memiliki 1..15 item." }
+                                val items = (0 until itemsArr.length()).map { idx ->
+                                    InputSanitizer.sanitizeText(itemsArr.optString(idx, ""), maxLength = 140).also {
+                                        require(it.isNotBlank()) { "Item checklist ke-${idx + 1} kosong." }
+                                    }
+                                }
+                                FeatureBundleBlock.Checklist(id = blockId, title = title, items = items)
+                            }
+
+                            "FORMULA_CALCULATOR" -> {
+                                val title = InputSanitizer.sanitizeText(bObj.optString("title", ""), maxLength = 80)
+                                require(title.isNotBlank()) { "Block FORMULA_CALCULATOR wajib memiliki title." }
+                                val desc = InputSanitizer.sanitizeText(bObj.optString("description", ""), maxLength = 180)
+                                val inputsArr = bObj.optJSONArray("inputs")
+                                    ?: throw IllegalArgumentException("Block FORMULA_CALCULATOR wajib memiliki array inputs.")
+                                require(inputsArr.length() in 1..6) { "Jumlah input kalkulator harus 1..6." }
+                                val inputs = mutableListOf<FormulaInputDef>()
+                                val inputKeys = mutableSetOf<String>()
+                                for (j in 0 until inputsArr.length()) {
+                                    val inObj = inputsArr.optJSONObject(j)
+                                        ?: throw IllegalArgumentException("Input kalkulator ke-${j + 1} tidak valid.")
+                                    val varKey = inObj.optString("key", "").trim().lowercase()
+                                    require(varKey.matches(Regex("^[a-z][a-z0-9_]{0,23}$"))) {
+                                        "Nama variabel input tidak valid: $varKey"
+                                    }
+                                    require(inputKeys.add(varKey)) { "Variabel input duplikat: $varKey" }
+                                    val label = InputSanitizer.sanitizeText(inObj.optString("label", ""), maxLength = 50)
+                                    require(label.isNotBlank()) { "Label input $varKey wajib diisi." }
+                                    val defVal = inObj.optDouble("defaultValue", 0.0).takeIf { !it.isNaN() && !it.isInfinite() } ?: 0.0
+                                    val unitHint = InputSanitizer.sanitizeText(inObj.optString("unitHint", ""), maxLength = 24)
+                                    inputs.add(FormulaInputDef(key = varKey, label = label, defaultValue = defVal, unitHint = unitHint))
+                                }
+                                val expr = bObj.optString("formulaExpression", "").trim()
+                                require(SafeFormulaEvaluator.isSafeSyntax(expr, inputKeys)) {
+                                    "Ekspresi rumus tidak aman atau memakai variabel yang belum dideklarasikan: $expr"
+                                }
+                                val resLabel = InputSanitizer.sanitizeText(bObj.optString("resultLabel", "Hasil"), maxLength = 60)
+                                val resPrefix = InputSanitizer.sanitizeText(bObj.optString("resultPrefix", "Rp "), maxLength = 16)
+                                val resSuffix = InputSanitizer.sanitizeText(bObj.optString("resultSuffix", ""), maxLength = 16)
+                                val roundUnit = bObj.optLong("roundingUnit", 0L).takeIf {
+                                    it in setOf(0L, 100L, 500L, 1000L, 5000L, 10000L)
+                                } ?: 0L
+                                FeatureBundleBlock.FormulaCalculator(
+                                    id = blockId,
+                                    title = title,
+                                    description = desc,
+                                    inputs = inputs,
+                                    formulaExpression = expr,
+                                    resultLabel = resLabel.ifBlank { "Hasil" },
+                                    resultPrefix = resPrefix,
+                                    resultSuffix = resSuffix,
+                                    roundingUnit = roundUnit
+                                )
+                            }
+
+                            "QUICK_ACTION" -> {
+                                val label = InputSanitizer.sanitizeText(bObj.optString("label", ""), maxLength = 60)
+                                require(label.isNotBlank()) { "Block QUICK_ACTION wajib memiliki label." }
+                                val target = FeatureBundleActionTarget.fromRaw(bObj.optString("actionTarget", "CREDITS"))
+                                val helper = InputSanitizer.sanitizeText(bObj.optString("helperText", ""), maxLength = 140)
+                                FeatureBundleBlock.QuickAction(
+                                    id = blockId,
+                                    label = label,
+                                    actionTarget = target,
+                                    helperText = helper
+                                )
+                            }
+
+                            else -> throw IllegalArgumentException("Tipe block tidak dikenal pada FEATURE_BUNDLE: $blockType")
+                        }
+                        blocks.add(block)
+                    }
+
+                    ModulePayload.FeatureBundle(
+                        screenTitle = screenTitle,
+                        subtitle = subtitle,
+                        badgeText = badgeText.ifBlank { "FITUR BARU" },
+                        iconKey = iconKey,
+                        entryPoint = entryPoint,
+                        blocks = blocks
                     )
                 }
             }
@@ -393,7 +833,8 @@ object ModulePackageCodec {
     fun buildFeatureTogglePackageJson(
         feature: BuiltInFeatureModule,
         enabled: Boolean,
-        target: ModuleTargetSpec = ModuleTargetSpec()
+        target: ModuleTargetSpec = ModuleTargetSpec(),
+        uninstalled: Boolean = false
     ): String {
         val normTarget = target.normalized()
         return buildCanonicalJson(
@@ -404,7 +845,11 @@ object ModulePackageCodec {
             version = "1.0.0",
             authorName = "BukuKredit",
             target = normTarget,
-            payload = ModulePayload.FeatureToggle(feature = feature, defaultEnabled = enabled)
+            payload = ModulePayload.FeatureToggle(
+                feature = feature,
+                defaultEnabled = if (uninstalled) false else enabled,
+                uninstalled = uninstalled
+            )
         )
     }
 
@@ -540,6 +985,103 @@ object ModulePackageCodec {
                 feature = BuiltInFeatureModule.DAILY_REMITTANCE,
                 enabled = true
             )
+
+            AppModuleCategory.BEHAVIOR_HOTFIX -> buildCanonicalJson(
+                moduleKey = "patch_validasi_dan_pembulatan_v1",
+                name = "Patch Validasi DP & Pembulatan Rp 500",
+                description = "Perbaikan perilaku langsung via JSON: pembulatan cicilan ke Rp 500, syarat DP min 10%, dan banner info operasional.",
+                category = category,
+                version = "1.0.1",
+                authorName = "BukuKredit Hotfix",
+                target = ModuleTargetSpec(),
+                payload = ModulePayload.BehaviorHotfix(
+                    priority = 200,
+                    minAppVersionCode = 1,
+                    maxAppVersionCode = 0,
+                    patchNotes = "Memperbaiki pembulatan cicilan ke kelipatan Rp 500 dan menambah pengingat SOP.",
+                    uiTextOverrides = mapOf(
+                        "dashboard_receivables_title" to "Total Piutang Aktif (Terkini)"
+                    ),
+                    featureForcedStates = emptyMap(),
+                    validationRules = HotfixValidationRules(
+                        minDownPaymentPercent = 10.0,
+                        maxTenor = 36,
+                        requireCustomerPhone = true
+                    ),
+                    calculatorOverrides = HotfixCalculatorOverrides(
+                        roundingUnit = 500L,
+                        lateFeePercentPerDay = 0.5,
+                        gracePeriodDays = 3
+                    ),
+                    announcementBanner = HotfixBanner(
+                        title = "Patch Operasional Aktif",
+                        message = "Pembulatan cicilan diperbarui ke kelipatan Rp 500 dan DP minimal 10% berlaku otomatis.",
+                        severity = HotfixBannerSeverity.INFO,
+                        dismissible = true
+                    )
+                )
+            )
+
+            AppModuleCategory.FEATURE_BUNDLE -> buildCanonicalJson(
+                moduleKey = "fitur_simulasi_komisi_kolektor",
+                name = "Simulasi Komisi & Target Kolektor",
+                description = "Fitur baru dinamis via JSON: pantau KPI live, checklist harian, dan kalkulator komisi kolektor tanpa update APK.",
+                category = category,
+                version = "1.0.0",
+                authorName = "BukuKredit Studio",
+                target = ModuleTargetSpec(),
+                payload = ModulePayload.FeatureBundle(
+                    screenTitle = "Komisi & Target Kolektor",
+                    subtitle = "Hitung estimasi komisi penagihan dan pantau progres operasional harian",
+                    badgeText = "FITUR JSON",
+                    iconKey = "CALCULATOR",
+                    entryPoint = FeatureBundleEntryPoint.BOTH,
+                    blocks = listOf(
+                        FeatureBundleBlock.MetricKpi(
+                            id = "kpi_today_inflow",
+                            label = "Pemasukan Hari Ini",
+                            metricKey = FeatureMetricKey.TODAY_INFLOW,
+                            note = "Terhubung otomatis ke buku kas live"
+                        ),
+                        FeatureBundleBlock.MetricKpi(
+                            id = "kpi_overdue",
+                            label = "Kontrak Terlambat",
+                            metricKey = FeatureMetricKey.OVERDUE_COUNT,
+                            note = "Prioritas kunjungan penagihan"
+                        ),
+                        FeatureBundleBlock.FormulaCalculator(
+                            id = "calc_komisi",
+                            title = "Kalkulator Komisi Penagihan",
+                            description = "Hitung estimasi insentif dari total tagihan tertagih.",
+                            inputs = listOf(
+                                FormulaInputDef("tertagih", "Total Tertagih (Rp)", 1500000.0, "Rp"),
+                                FormulaInputDef("persen", "Persentase Komisi (%)", 2.5, "%"),
+                                FormulaInputDef("bonus", "Bonus Target (Rp)", 25000.0, "Rp")
+                            ),
+                            formulaExpression = "(tertagih * persen / 100) + bonus",
+                            resultLabel = "Estimasi Komisi Diterima",
+                            resultPrefix = "Rp ",
+                            resultSuffix = "",
+                            roundingUnit = 500L
+                        ),
+                        FeatureBundleBlock.Checklist(
+                            id = "cek_harian",
+                            title = "Checklist Penutupan Harian",
+                            items = listOf(
+                                "Cocokkan uang tunai dengan Pemasukan Hari Ini",
+                                "Kirim pengingat WA ke kontrak jatuh tempo",
+                                "Ajukan Setoran Harian sebelum pukul 17.00"
+                            )
+                        ),
+                        FeatureBundleBlock.QuickAction(
+                            id = "aksi_setoran",
+                            label = "Buka Setoran Harian",
+                            actionTarget = FeatureBundleActionTarget.REMITTANCE,
+                            helperText = "Langsung setor hasil penagihan ke Super User"
+                        )
+                    )
+                )
+            )
         }
     }
 
@@ -612,6 +1154,119 @@ object ModulePackageCodec {
             is ModulePayload.FeatureToggle -> {
                 payloadObj.put("featureKey", payload.feature.name)
                 payloadObj.put("defaultEnabled", payload.defaultEnabled)
+                if (payload.uninstalled) {
+                    payloadObj.put("uninstalled", true)
+                }
+            }
+
+            is ModulePayload.BehaviorHotfix -> {
+                payloadObj.put("priority", payload.priority)
+                payloadObj.put("minAppVersionCode", payload.minAppVersionCode)
+                payloadObj.put("maxAppVersionCode", payload.maxAppVersionCode)
+                if (payload.patchNotes.isNotBlank()) {
+                    payloadObj.put("patchNotes", payload.patchNotes)
+                }
+                if (payload.uiTextOverrides.isNotEmpty()) {
+                    payloadObj.put("uiTextOverrides", JSONObject().apply {
+                        payload.uiTextOverrides.forEach { (k, v) -> put(k, v) }
+                    })
+                }
+                if (payload.featureForcedStates.isNotEmpty()) {
+                    payloadObj.put("featureForcedStates", JSONObject().apply {
+                        payload.featureForcedStates.forEach { (k, v) -> put(k, v) }
+                    })
+                }
+                val vr = payload.validationRules
+                if (vr != HotfixValidationRules()) {
+                    payloadObj.put("validationRules", JSONObject().apply {
+                        vr.minDownPaymentPercent?.let { put("minDownPaymentPercent", it) }
+                        vr.maxTenor?.let { put("maxTenor", it) }
+                        vr.maxCreditAmount?.let { put("maxCreditAmount", it) }
+                        vr.requireCustomerPhone?.let { put("requireCustomerPhone", it) }
+                        vr.requireCustomerKtp?.let { put("requireCustomerKtp", it) }
+                        vr.minPasswordLength?.let { put("minPasswordLength", it) }
+                    })
+                }
+                val co = payload.calculatorOverrides
+                if (co != HotfixCalculatorOverrides()) {
+                    payloadObj.put("calculatorOverrides", JSONObject().apply {
+                        co.roundingUnit?.let { put("roundingUnit", it) }
+                        co.lateFeePercentPerDay?.let { put("lateFeePercentPerDay", it) }
+                        co.gracePeriodDays?.let { put("gracePeriodDays", it) }
+                    })
+                }
+                payload.announcementBanner?.let { banner ->
+                    payloadObj.put("announcementBanner", JSONObject().apply {
+                        put("title", banner.title)
+                        put("message", banner.message)
+                        put("severity", banner.severity.name)
+                        put("dismissible", banner.dismissible)
+                    })
+                }
+            }
+
+            is ModulePayload.FeatureBundle -> {
+                payloadObj.put("screenTitle", payload.screenTitle)
+                payloadObj.put("subtitle", payload.subtitle)
+                payloadObj.put("badgeText", payload.badgeText)
+                payloadObj.put("iconKey", payload.iconKey)
+                payloadObj.put("entryPoint", payload.entryPoint.name)
+                val blocksArr = JSONArray()
+                payload.blocks.forEach { block ->
+                    val bObj = JSONObject()
+                    bObj.put("id", block.id)
+                    when (block) {
+                        is FeatureBundleBlock.MetricKpi -> {
+                            bObj.put("type", "METRIC_KPI")
+                            bObj.put("label", block.label)
+                            bObj.put("metricKey", block.metricKey.name)
+                            if (block.note.isNotBlank()) bObj.put("note", block.note)
+                        }
+
+                        is FeatureBundleBlock.InfoCard -> {
+                            bObj.put("type", "INFO_CARD")
+                            bObj.put("title", block.title)
+                            bObj.put("body", block.body)
+                            bObj.put("accent", block.accent)
+                        }
+
+                        is FeatureBundleBlock.Checklist -> {
+                            bObj.put("type", "CHECKLIST")
+                            bObj.put("title", block.title)
+                            bObj.put("items", JSONArray().apply { block.items.forEach { put(it) } })
+                        }
+
+                        is FeatureBundleBlock.FormulaCalculator -> {
+                            bObj.put("type", "FORMULA_CALCULATOR")
+                            bObj.put("title", block.title)
+                            if (block.description.isNotBlank()) bObj.put("description", block.description)
+                            bObj.put("inputs", JSONArray().apply {
+                                block.inputs.forEach { inp ->
+                                    put(JSONObject().apply {
+                                        put("key", inp.key)
+                                        put("label", inp.label)
+                                        put("defaultValue", inp.defaultValue)
+                                        if (inp.unitHint.isNotBlank()) put("unitHint", inp.unitHint)
+                                    })
+                                }
+                            })
+                            bObj.put("formulaExpression", block.formulaExpression)
+                            bObj.put("resultLabel", block.resultLabel)
+                            bObj.put("resultPrefix", block.resultPrefix)
+                            bObj.put("resultSuffix", block.resultSuffix)
+                            bObj.put("roundingUnit", block.roundingUnit)
+                        }
+
+                        is FeatureBundleBlock.QuickAction -> {
+                            bObj.put("type", "QUICK_ACTION")
+                            bObj.put("label", block.label)
+                            bObj.put("actionTarget", block.actionTarget.name)
+                            if (block.helperText.isNotBlank()) bObj.put("helperText", block.helperText)
+                        }
+                    }
+                    blocksArr.put(bObj)
+                }
+                payloadObj.put("blocks", blocksArr)
             }
         }
 

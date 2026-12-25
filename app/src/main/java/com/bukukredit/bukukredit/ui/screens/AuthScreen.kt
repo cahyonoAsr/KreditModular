@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
@@ -60,6 +61,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,6 +110,15 @@ data class PendingSuperUserRegistration(
     val passwordPlain: String,
     val additionalNotes: String
 )
+
+/**
+ * Process-scoped in-memory holder so the pre-login Super User registration draft survives
+ * Activity recreation when Google OAuth runs via Chrome Custom Tabs without persisting secrets to disk.
+ */
+object PendingRegistrationSessionHolder {
+    @Volatile
+    var draft: PendingSuperUserRegistration? = null
+}
 
 internal val SUPER_USER_BUSINESS_TYPES = listOf(
     "Kredit Barang",
@@ -164,31 +175,75 @@ fun AuthScreen(
     val sagePillBg = if (isDark) AuthWarmPalette.darkSageTint else AuthWarmPalette.lightSageTint
     val accentGreen = if (isDark) Color(0xFF6EC07A) else AuthWarmPalette.emeraldPrimary
 
-    fun launchGoogleSignInFlow(pendingReg: PendingSuperUserRegistration? = null) {
+    LaunchedEffect(Unit) {
+        AuthManager.consumePendingWebAuthResult(
+            scope = lifecycleScope,
+            onAuthSuccess = {
+                isLoading = false
+                showRegistrationForm = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            }
+        )
+    }
+
+    fun launchGoogleSignInFlow(
+        pendingReg: PendingSuperUserRegistration? = null,
+        preferBrowserOAuth: Boolean = false
+    ) {
         errorMessage = null
         isLoading = true
         if (pendingReg != null) {
+            PendingRegistrationSessionHolder.draft = pendingReg
             onPendingRegistrationPrepared(pendingReg)
+        } else {
+            PendingRegistrationSessionHolder.draft = null
         }
         lifecycleScope.launch {
             onBeforeGoogleSignIn()
-            AuthManager.onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                scope = lifecycleScope,
-                onAuthSuccess = {
-                    isLoading = false
-                    showRegistrationForm = false
-                    onAuthSuccess()
-                },
-                onAuthError = { msg ->
-                    isLoading = false
-                    errorMessage = msg
-                },
-                onAuthCancelled = {
-                    isLoading = false
-                }
-            )
+            if (preferBrowserOAuth) {
+                AuthManager.onGoogleWebSignInClicked(
+                    context = context,
+                    scope = lifecycleScope,
+                    loginHintEmail = pendingReg?.googleEmail,
+                    isRegistrationFlow = pendingReg != null,
+                    onAuthSuccess = {
+                        isLoading = false
+                        showRegistrationForm = false
+                        onAuthSuccess()
+                    },
+                    onAuthError = { msg ->
+                        isLoading = false
+                        errorMessage = msg
+                    },
+                    onAuthCancelled = {
+                        isLoading = false
+                    }
+                )
+            } else {
+                AuthManager.onGoogleSignInClicked(
+                    context = context,
+                    credentialManager = credentialManager,
+                    scope = lifecycleScope,
+                    loginHintEmail = pendingReg?.googleEmail,
+                    isRegistrationFlow = pendingReg != null,
+                    onAuthSuccess = {
+                        isLoading = false
+                        showRegistrationForm = false
+                        onAuthSuccess()
+                    },
+                    onAuthError = { msg ->
+                        isLoading = false
+                        errorMessage = msg
+                    },
+                    onAuthCancelled = {
+                        isLoading = false
+                    }
+                )
+            }
         }
     }
 
@@ -204,7 +259,10 @@ fun AuthScreen(
                 }
             },
             onSubmit = { draft ->
-                launchGoogleSignInFlow(pendingReg = draft)
+                launchGoogleSignInFlow(pendingReg = draft, preferBrowserOAuth = false)
+            },
+            onSubmitViaBrowser = { draft ->
+                launchGoogleSignInFlow(pendingReg = draft, preferBrowserOAuth = true)
             }
         )
         return
@@ -467,9 +525,36 @@ fun AuthScreen(
                     }
                 }
 
-                // Only surface local offline Master fallback if Google Sign-In returned an error
-                if (!errorMessage.isNullOrBlank() && onContinueAsMasterSuperUser != null) {
+                // Surface Browser Google OAuth & local offline Master fallback if Credential Manager hit an error
+                if (!errorMessage.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(14.dp))
+                    OutlinedButton(
+                        onClick = { launchGoogleSignInFlow(pendingReg = null, preferBrowserOAuth = true) },
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, accentGreen.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("google_browser_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            tint = accentGreen,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Masuk via Browser Google",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accentGreen
+                        )
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank() && onContinueAsMasterSuperUser != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = {
                             errorMessage = null
@@ -480,7 +565,7 @@ fun AuthScreen(
                         },
                         enabled = !isLoading,
                         shape = RoundedCornerShape(18.dp),
-                        border = BorderStroke(1.dp, accentGreen.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, accentGreen.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
@@ -511,7 +596,8 @@ private fun SuperUserPreLoginRegistrationScreen(
     errorMessage: String?,
     isDark: Boolean,
     onBack: () -> Unit,
-    onSubmit: (PendingSuperUserRegistration) -> Unit
+    onSubmit: (PendingSuperUserRegistration) -> Unit,
+    onSubmitViaBrowser: (PendingSuperUserRegistration) -> Unit = onSubmit
 ) {
     var fullName by remember { mutableStateOf("") }
     var googleEmail by remember { mutableStateOf("") }
@@ -865,45 +951,48 @@ private fun SuperUserPreLoginRegistrationScreen(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
+                fun validateAndBuildDraft(): PendingSuperUserRegistration? {
+                    val cleanName = fullName.trim()
+                    val cleanEmail = googleEmail.trim().lowercase()
+                    val cleanWa = whatsapp.trim()
+                    val cleanStore = storeName.trim()
+                    val cleanLoc = businessLocation.trim()
+                    val cleanAddr = fullAddress.trim()
+                    when {
+                        cleanName.isEmpty() -> localError = "Nama lengkap wajib diisi."
+                        !cleanEmail.contains("@") || cleanEmail.length < 5 ->
+                            localError = "Email Google wajib diisi dengan format yang valid."
+                        StaffAuthConstants.isMasterGoogleAccount(cleanEmail) ->
+                            localError = "Email ini adalah akun Super User Utama — silakan langsung Masuk dengan Google."
+                        cleanWa.filter(Char::isDigit).length < 8 ->
+                            localError = "Nomor WhatsApp aktif wajib diisi (minimal 8 digit)."
+                        cleanStore.isEmpty() -> localError = "Nama usaha / toko wajib diisi."
+                        cleanLoc.isEmpty() -> localError = "Lokasi usaha (Kota / Area) wajib diisi."
+                        cleanAddr.isEmpty() -> localError = "Alamat lengkap wajib diisi."
+                        password.length < 6 -> localError = "Sandi Super User minimal 6 karakter."
+                        password != confirmPassword -> localError = "Konfirmasi sandi tidak cocok."
+                        else -> {
+                            localError = null
+                            return PendingSuperUserRegistration(
+                                fullName = cleanName,
+                                googleEmail = cleanEmail,
+                                whatsappNumber = cleanWa,
+                                storeName = cleanStore,
+                                businessType = businessType.trim().ifBlank { "Kredit Barang" },
+                                businessLocation = cleanLoc,
+                                fullAddress = cleanAddr,
+                                passwordPlain = password,
+                                additionalNotes = additionalNotes.trim()
+                            )
+                        }
+                    }
+                    return null
+                }
+
                 Button(
                     enabled = !isLoading,
                     onClick = {
-                        val cleanName = fullName.trim()
-                        val cleanEmail = googleEmail.trim().lowercase()
-                        val cleanWa = whatsapp.trim()
-                        val cleanStore = storeName.trim()
-                        val cleanLoc = businessLocation.trim()
-                        val cleanAddr = fullAddress.trim()
-                        when {
-                            cleanName.isEmpty() -> localError = "Nama lengkap wajib diisi."
-                            !cleanEmail.contains("@") || cleanEmail.length < 5 ->
-                                localError = "Email Google wajib diisi dengan format yang valid."
-                            StaffAuthConstants.isMasterGoogleAccount(cleanEmail) ->
-                                localError = "Email ini adalah akun Super User Utama — silakan langsung Masuk dengan Google."
-                            cleanWa.filter(Char::isDigit).length < 8 ->
-                                localError = "Nomor WhatsApp aktif wajib diisi (minimal 8 digit)."
-                            cleanStore.isEmpty() -> localError = "Nama usaha / toko wajib diisi."
-                            cleanLoc.isEmpty() -> localError = "Lokasi usaha (Kota / Area) wajib diisi."
-                            cleanAddr.isEmpty() -> localError = "Alamat lengkap wajib diisi."
-                            password.length < 6 -> localError = "Sandi Super User minimal 6 karakter."
-                            password != confirmPassword -> localError = "Konfirmasi sandi tidak cocok."
-                            else -> {
-                                localError = null
-                                onSubmit(
-                                    PendingSuperUserRegistration(
-                                        fullName = cleanName,
-                                        googleEmail = cleanEmail,
-                                        whatsappNumber = cleanWa,
-                                        storeName = cleanStore,
-                                        businessType = businessType.trim().ifBlank { "Kredit Barang" },
-                                        businessLocation = cleanLoc,
-                                        fullAddress = cleanAddr,
-                                        passwordPlain = password,
-                                        additionalNotes = additionalNotes.trim()
-                                    )
-                                )
-                            }
-                        }
+                        validateAndBuildDraft()?.let(onSubmit)
                     },
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -936,6 +1025,33 @@ private fun SuperUserPreLoginRegistrationScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+
+                OutlinedButton(
+                    enabled = !isLoading,
+                    onClick = {
+                        validateAndBuildDraft()?.let(onSubmitViaBrowser)
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, sectionColor.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("pre_reg_submit_browser_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = sectionColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Verifikasi via Browser Google",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sectionColor
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))

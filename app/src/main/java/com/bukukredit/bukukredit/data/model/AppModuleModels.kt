@@ -15,7 +15,9 @@ enum class AppModuleCategory(
     RECEIPT_WA_PRESET("Template Kwitansi & WA", "Footer struk & format pengingat WA"),
     CUSTOM_CREDIT_FIELDS("Form Kredit Tambahan", "Field ekstra kontrak (IMEI, Jaminan, dll)"),
     DASHBOARD_WIDGET("Widget Beranda", "Kartu info & pintasan di Beranda"),
-    FEATURE_TOGGLE("Sakelar Fitur Bawaan", "Aktif / nonaktifkan modul fitur toko");
+    FEATURE_TOGGLE("Sakelar Fitur Bawaan", "Aktif / nonaktifkan modul fitur toko"),
+    BEHAVIOR_HOTFIX("Patch & Perbaikan JSON", "Perbaikan teks UI, validasi, pembulatan & saklar darurat via JSON"),
+    FEATURE_BUNDLE("Fitur Baru Dinamis JSON", "Tambah layar fitur baru, KPI live, checklist & kalkulator rumus via JSON");
 
     companion object {
         fun fromRaw(raw: String?): AppModuleCategory {
@@ -23,6 +25,30 @@ enum class AppModuleCategory(
                 ?: CALCULATOR_PRESET
         }
     }
+}
+
+enum class BuiltInModuleLifecycleState(val labelId: String) {
+    INSTALLED("Terpasang & Tampil"),
+    HIDDEN("Disembunyikan"),
+    UNINSTALLED("Dicopot Permanen")
+}
+
+data class ArchivedModuleRecord(
+    val moduleKey: String,
+    val name: String,
+    val description: String = "",
+    val category: String = AppModuleCategory.CALCULATOR_PRESET.name,
+    val version: String = "1.0.0",
+    val packageJson: String = "",
+    val targetSpec: ModuleTargetSpec = ModuleTargetSpec(),
+    val builtInFeatureKey: String = "",
+    val wasPublishedInCatalog: Boolean = false,
+    val archivedAtMillis: Long = 0L
+) {
+    fun categoryEnum(): AppModuleCategory = AppModuleCategory.fromRaw(category)
+    fun builtInFeatureOrNull(): BuiltInFeatureModule? =
+        builtInFeatureKey.takeIf { it.isNotBlank() }?.let { BuiltInFeatureModule.fromKey(it) }
+    fun isBuiltInFeature(): Boolean = builtInFeatureOrNull() != null
 }
 
 enum class ModuleTargetScope(

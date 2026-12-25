@@ -3049,10 +3049,17 @@ class WorkspaceAccessRepository(
         workspaceId: String,
         feature: BuiltInFeatureModule,
         enabled: Boolean,
-        target: ModuleTargetSpec = ModuleTargetSpec()
+        target: ModuleTargetSpec = ModuleTargetSpec(),
+        uninstalled: Boolean = false
     ): Result<Unit> {
         val normTarget = target.normalized()
-        val packageJson = ModulePackageCodec.buildFeatureTogglePackageJson(feature, enabled, normTarget)
+        val effectiveEnabled = if (uninstalled) false else enabled
+        val packageJson = ModulePackageCodec.buildFeatureTogglePackageJson(
+            feature = feature,
+            enabled = effectiveEnabled,
+            target = normTarget,
+            uninstalled = uninstalled
+        )
         val parsed = ModulePackageCodec.parsePackageJson(packageJson).getOrElse {
             return Result.failure(it)
         }
@@ -3077,7 +3084,7 @@ class WorkspaceAccessRepository(
                 workspaceId = workspaceId,
                 parsed = parsed,
                 sourceType = ModuleSourceType.FEATURE_TOGGLE,
-                enabled = enabled,
+                enabled = effectiveEnabled,
                 target = normTarget
             ).map { }
         }

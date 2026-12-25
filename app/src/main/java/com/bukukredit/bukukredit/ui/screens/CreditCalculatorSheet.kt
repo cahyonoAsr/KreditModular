@@ -129,7 +129,8 @@ fun calculateCreditQuote(
     tenor: Long,
     frequency: InstallmentFrequency,
     basis: CreditMarginBasis,
-    roundToThousand: Boolean
+    roundToThousand: Boolean,
+    customRoundingUnit: Long? = null
 ): CreditQuoteResult {
     val safeCash = cashPrice.coerceAtLeast(0L)
     val safeDp = downPayment.coerceAtLeast(0L)
@@ -160,8 +161,9 @@ fun calculateCreditQuote(
     } else {
         ceil(financedPrincipal.toDouble() / safeTenor.toDouble()).toLong()
     }
-    val perInstallment = if (roundToThousand && rawPerInstallment > 0L) {
-        ((rawPerInstallment + 999L) / 1000L) * 1000L
+    val effectiveRoundingUnit = customRoundingUnit ?: if (roundToThousand) 1000L else 0L
+    val perInstallment = if (effectiveRoundingUnit > 0L && rawPerInstallment > 0L) {
+        ((rawPerInstallment + effectiveRoundingUnit - 1L) / effectiveRoundingUnit) * effectiveRoundingUnit
     } else {
         rawPerInstallment
     }
@@ -208,6 +210,7 @@ fun CreditCalculatorSheet(
     appMode: AppOperatingMode = AppOperatingMode.KREDIT,
     calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
     installedPresets: List<Pair<com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule, com.bukukredit.bukukredit.service.ModulePackageCodec.ModulePayload.CalculatorPreset>> = emptyList(),
+    hotfixRoundingUnit: Long? = null,
     onSaveCalculatorRates: (CalculatorRatePreferences) -> Unit = {},
     onDismiss: () -> Unit,
     onCreateCreditFromQuote: (CreditDraftPrefill) -> Unit,
@@ -293,7 +296,8 @@ fun CreditCalculatorSheet(
             tenor = tenorByFreq[freq].orEmpty().toLongOrNull() ?: 1L,
             frequency = freq,
             basis = marginBasis,
-            roundToThousand = roundToThousand
+            roundToThousand = roundToThousand,
+            customRoundingUnit = hotfixRoundingUnit
         )
     }
     val activeQuote = quotesByFreq.getValue(activeFreq)
@@ -400,7 +404,11 @@ fun CreditCalculatorSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Simulasi bunga harian, mingguan & bulanan",
+                                text = if (hotfixRoundingUnit != null && hotfixRoundingUnit > 0L) {
+                                    "Simulasi bunga • Patch pembulatan Rp$hotfixRoundingUnit"
+                                } else {
+                                    "Simulasi bunga harian, mingguan & bulanan"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                                 maxLines = 1,

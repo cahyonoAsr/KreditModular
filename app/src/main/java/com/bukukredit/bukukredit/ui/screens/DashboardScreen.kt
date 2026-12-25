@@ -142,6 +142,8 @@ fun DashboardScreen(
     onOpenRegionDivisionMode: (RegionDivisionTab) -> Unit = {},
     onOpenRegionAssignment: () -> Unit = {},
     onOpenManageRegions: () -> Unit = {},
+    onOpenCatalog: () -> Unit = {},
+    onToggleFeatureChecklistItem: (String) -> Unit = {},
     onMessage: (String) -> Unit = {}
 ) {
     val appearance = LocalAppAppearance.current
@@ -149,6 +151,18 @@ fun DashboardScreen(
     val isHutangMode = data.appMode == AppOperatingMode.HUTANG_PIUTANG
     val storeTitle = data.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit"
     val logoBitmap = rememberDecodedImageBitmap(data.profile?.storeLogoBase64.orEmpty())
+    val effectiveHotfix = remember(
+        data.installedModules,
+        data.catalogModules,
+        data.currentRole,
+        data.actorGoogleEmail
+    ) {
+        data.effectiveHotfix()
+    }
+    var dismissedHotfixBannerKeys by remember { mutableStateOf(emptySet<String>()) }
+    var activeDynamicBundle by remember {
+        mutableStateOf<Pair<com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule, com.bukukredit.bukukredit.service.ModulePackageCodec.ModulePayload.FeatureBundle>?>(null)
+    }
 
     val userAccountsForFilter = remember(data.allStaffAccounts) {
         data.allStaffAccounts.filter { it.roleEnum() == WorkspaceRole.USER }
@@ -440,7 +454,10 @@ fun DashboardScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = if (isHutangMode) "Total Hutang Piutang Berjalan" else "Total Piutang Kredit Berjalan",
+                                text = data.resolvePatchedText(
+                                    key = if (isHutangMode) "dashboard_hutang_title" else "dashboard_receivables_title",
+                                    defaultValue = if (isHutangMode) "Total Hutang Piutang Berjalan" else "Total Piutang Kredit Berjalan"
+                                ),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
                             )
@@ -738,6 +755,36 @@ fun DashboardScreen(
                 }
             }
 
+            // 3c. JSON Runtime Hotfix Announcement Banners (BEHAVIOR_HOTFIX)
+            if (effectiveHotfix.announcementBanners.isNotEmpty()) {
+                HotfixAnnouncementBannersCard(
+                    banners = effectiveHotfix.announcementBanners,
+                    dismissedKeys = dismissedHotfixBannerKeys,
+                    onDismissBanner = { key -> dismissedHotfixBannerKeys = dismissedHotfixBannerKeys + key }
+                )
+            }
+
+            // 3d. Dynamic JSON Feature Bundles (FEATURE_BUNDLE - new features added purely via JSON)
+            val dashboardFeatureBundles = remember(
+                data.installedModules,
+                data.catalogModules,
+                data.currentRole,
+                data.actorGoogleEmail
+            ) {
+                data.activeFeatureBundleModules().filter { (_, bundle) ->
+                    bundle.entryPoint != com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleEntryPoint.SETTINGS_CARD
+                }
+            }
+            if (dashboardFeatureBundles.isNotEmpty()) {
+                FeatureBundleEntryCards(
+                    bundles = dashboardFeatureBundles,
+                    onOpenBundle = { mod, bundle ->
+                        playSound(SoundEvent.NAVIGATION)
+                        activeDynamicBundle = mod to bundle
+                    }
+                )
+            }
+
             // 4. Live Offline / Pending Auto-Sync Banner (only when offline or syncing)
             if (syncInfo.connectionState != SyncConnectionState.ONLINE_SYNCED || syncInfo.pendingWritesCount > 0) {
                 val isOffline = syncInfo.connectionState == SyncConnectionState.OFFLINE_LOCAL
@@ -912,6 +959,32 @@ fun DashboardScreen(
                 )
             }
         }
+    }
+
+    activeDynamicBundle?.let { (mod, bundle) ->
+        DynamicFeatureBundleSheet(
+            module = mod,
+            bundle = bundle,
+            data = data,
+            onToggleChecklistItem = onToggleFeatureChecklistItem,
+            onQuickAction = { action ->
+                when (action) {
+                    com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleActionTarget.CREDITS ->
+                        onOpenCredits()
+                    com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleActionTarget.REPORTS ->
+                        onOpenReports()
+                    com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleActionTarget.CATALOG ->
+                        onOpenCatalog()
+                    com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleActionTarget.CALCULATOR ->
+                        onOpenCalculator()
+                    com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleActionTarget.REMITTANCE ->
+                        onOpenDailyRemittance()
+                    com.bukukredit.bukukredit.service.ModulePackageCodec.FeatureBundleActionTarget.SETTINGS ->
+                        onOpenSettings()
+                }
+            },
+            onDismiss = { activeDynamicBundle = null }
+        )
     }
 }
 

@@ -2,7 +2,10 @@ package com.bukukredit.bukukredit.data.preferences
 
 import android.content.Context
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
+import com.bukukredit.bukukredit.data.model.ArchivedModuleRecord
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
+import com.bukukredit.bukukredit.data.model.ModuleTargetScope
+import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.service.AppSoundPreferences
 import com.bukukredit.bukukredit.service.SoundClip
@@ -12,6 +15,8 @@ import com.bukukredit.bukukredit.util.MasterSecurityPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class AppThemeMode(val labelId: String) {
     SYSTEM("Ikuti Sistem"),
@@ -1127,6 +1132,10 @@ class AppCustomizationStore(context: Context) {
         // Crystal Glass UI & Custom Gallery Wallpaper
         const val HIDE_BOTTOM_NAV_BAR = "hide_bottom_nav_bar"
         const val CUSTOM_BG_IMAGE_PATH = "custom_bg_image_path"
+
+        // Permanently Uninstalled Module Archive & Dynamic JSON Feature Bundle Checklists
+        const val ARCHIVED_MODULES_JSON = "archived_modules_json_v1"
+        const val FEATURE_CHECKLIST_JSON = "feature_bundle_checklist_json_v1"
     }
 
     val appearanceFlow: StateFlow<AppAppearancePreferences>
@@ -1155,6 +1164,12 @@ class AppCustomizationStore(context: Context) {
 
     val screenCoverFlow: StateFlow<ScreenCoverPreferences>
         get() = stateHolder.screenCoverState.asStateFlow()
+
+    val archivedModulesFlow: StateFlow<List<ArchivedModuleRecord>>
+        get() = stateHolder.archivedModulesState.asStateFlow()
+
+    val featureChecklistFlow: StateFlow<Map<String, Boolean>>
+        get() = stateHolder.featureChecklistState.asStateFlow()
 
     suspend fun saveAppearance(prefs: AppAppearancePreferences) {
         val sanitized = writeAppearanceToBucket(kv, prefs)
@@ -1399,6 +1414,56 @@ class AppCustomizationStore(context: Context) {
         stateHolder.screenCoverState.value = sanitized
     }
 
+    fun archiveUninstalledModule(record: ArchivedModuleRecord) {
+        val updated = kv.withLock {
+            val existing = readArchivedModulesFromBucket(kv).toMutableList()
+            existing.removeAll { it.moduleKey.equals(record.moduleKey, ignoreCase = true) }
+            val withTs = if (record.archivedAtMillis > 0L) record else record.copy(archivedAtMillis = System.currentTimeMillis())
+            existing.add(0, withTs)
+            val trimmed = existing.take(120)
+            writeArchivedModulesToBucket(kv, trimmed)
+            trimmed
+        }
+        stateHolder.archivedModulesState.value = updated
+    }
+
+    fun removeArchivedModule(moduleKey: String) {
+        if (moduleKey.isBlank()) return
+        val updated = kv.withLock {
+            val remaining = readArchivedModulesFromBucket(kv)
+                .filterNot { it.moduleKey.equals(moduleKey, ignoreCase = true) }
+            writeArchivedModulesToBucket(kv, remaining)
+            remaining
+        }
+        stateHolder.archivedModulesState.value = updated
+    }
+
+    fun clearArchivedModules() {
+        kv.withLock {
+            writeArchivedModulesToBucket(kv, emptyList())
+        }
+        stateHolder.archivedModulesState.value = emptyList()
+    }
+
+    fun toggleFeatureChecklistItem(itemKey: String): Boolean {
+        val cleanKey = itemKey.trim()
+        if (cleanKey.isBlank()) return false
+        var newVal = false
+        val updated = kv.withLock {
+            val current = readFeatureChecklistFromBucket(kv).toMutableMap()
+            newVal = !(current[cleanKey] ?: false)
+            if (newVal) {
+                current[cleanKey] = true
+            } else {
+                current.remove(cleanKey)
+            }
+            writeFeatureChecklistToBucket(kv, current)
+            current.toMap()
+        }
+        stateHolder.featureChecklistState.value = updated
+        return newVal
+    }
+
     private class SharedStateHolder(val kv: MmkvKvBucket) {
         val appearanceState = MutableStateFlow(readAppearanceFromBucket(kv))
         val soundState = MutableStateFlow(readSoundFromBucket(kv))
@@ -1409,6 +1474,8 @@ class AppCustomizationStore(context: Context) {
         val superAdminModeActiveState = MutableStateFlow(kv.getBoolean(Keys.SUPER_ADMIN_MODE_ACTIVE, false))
         val calculatorRatesState = MutableStateFlow(readCalculatorRatesFromBucket(kv))
         val screenCoverState = MutableStateFlow(readScreenCoverFromBucket(kv))
+        val archivedModulesState = MutableStateFlow(readArchivedModulesFromBucket(kv))
+        val featureChecklistState = MutableStateFlow(readFeatureChecklistFromBucket(kv))
     }
 
     companion object {
@@ -1838,6 +1905,106 @@ class AppCustomizationStore(context: Context) {
                 putBoolean(Keys.SCOVER_HIDE_BARS, sanitized.hideSystemBars)
             }
             return sanitized
+        }
+
+        private fun readArchivedModulesFromBucket(kv: MmkvKvBucket): List<ArchivedModuleRecord> {
+            val raw = kv.getString(Keys.ARCHIVED_MODULES_JSON, "").trim()
+            if (raw.isEmpty()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val key = obj.optString("moduleKey", "").trim()
+                        if (key.isBlank()) continue
+                        val targetObj = obj.optJSONObject("targetSpec")
+                        val roles = mutableListOf<String>()
+                        targetObj?.optJSONArray("roles")?.let { rArr ->
+                            for (j in 0 until rArr.length()) {
+                                rArr.optString(j, "").takeIf { it.isNotBlank() }?.let { roles.add(it) }
+                            }
+                        }
+                        val accts = mutableListOf<String>()
+                        targetObj?.optJSONArray("accountKeys")?.let { aArr ->
+                            for (j in 0 until aArr.length()) {
+                                aArr.optString(j, "").takeIf { it.isNotBlank() }?.let { accts.add(it) }
+                            }
+                        }
+                        val spec = ModuleTargetSpec(
+                            scope = ModuleTargetScope.fromRaw(targetObj?.optString("scope", "ALL")),
+                            roles = roles,
+                            accountKeys = accts
+                        ).normalized()
+                        add(
+                            ArchivedModuleRecord(
+                                moduleKey = key,
+                                name = obj.optString("name", key),
+                                description = obj.optString("description", ""),
+                                category = obj.optString("category", "CALCULATOR_PRESET"),
+                                version = obj.optString("version", "1.0.0"),
+                                packageJson = obj.optString("packageJson", ""),
+                                targetSpec = spec,
+                                builtInFeatureKey = obj.optString("builtInFeatureKey", ""),
+                                wasPublishedInCatalog = obj.optBoolean("wasPublishedInCatalog", false),
+                                archivedAtMillis = obj.optLong("archivedAtMillis", 0L)
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        private fun writeArchivedModulesToBucket(kv: MmkvKvBucket, records: List<ArchivedModuleRecord>) {
+            val arr = JSONArray()
+            records.forEach { rec ->
+                val normTarget = rec.targetSpec.normalized()
+                arr.put(
+                    JSONObject().apply {
+                        put("moduleKey", rec.moduleKey)
+                        put("name", rec.name)
+                        put("description", rec.description)
+                        put("category", rec.category)
+                        put("version", rec.version)
+                        put("packageJson", rec.packageJson)
+                        put("builtInFeatureKey", rec.builtInFeatureKey)
+                        put("wasPublishedInCatalog", rec.wasPublishedInCatalog)
+                        put("archivedAtMillis", rec.archivedAtMillis)
+                        put("targetSpec", JSONObject().apply {
+                            put("scope", normTarget.scope.name)
+                            put("roles", JSONArray().apply { normTarget.roles.forEach { put(it) } })
+                            put("accountKeys", JSONArray().apply { normTarget.accountKeys.forEach { put(it) } })
+                        })
+                    }
+                )
+            }
+            kv.write {
+                putString(Keys.ARCHIVED_MODULES_JSON, arr.toString())
+            }
+        }
+
+        private fun readFeatureChecklistFromBucket(kv: MmkvKvBucket): Map<String, Boolean> {
+            val raw = kv.getString(Keys.FEATURE_CHECKLIST_JSON, "").trim()
+            if (raw.isEmpty()) return emptyMap()
+            return runCatching {
+                val obj = JSONObject(raw)
+                val map = linkedMapOf<String, Boolean>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (obj.optBoolean(k, false)) map[k] = true
+                }
+                map.toMap()
+            }.getOrDefault(emptyMap())
+        }
+
+        private fun writeFeatureChecklistToBucket(kv: MmkvKvBucket, states: Map<String, Boolean>) {
+            val obj = JSONObject()
+            states.entries.take(300).forEach { (k, v) ->
+                if (v) obj.put(k, true)
+            }
+            kv.write {
+                putString(Keys.FEATURE_CHECKLIST_JSON, obj.toString())
+            }
         }
 
         fun readSyncScreenCover(context: Context): ScreenCoverPreferences {

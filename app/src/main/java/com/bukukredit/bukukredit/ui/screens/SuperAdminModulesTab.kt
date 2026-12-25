@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Tune
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppModuleCategory
+import com.bukukredit.bukukredit.data.model.ArchivedModuleRecord
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureGroup
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
@@ -79,6 +81,11 @@ fun SuperAdminModulesTab(
     onUpdateCatalogModuleTarget: (AppCatalogModule, ModuleTargetSpec, (Boolean, String) -> Unit) -> Unit,
     onDeleteCatalogModule: (AppCatalogModule) -> Unit,
     onToggleBuiltInFeature: (BuiltInFeatureModule, Boolean, ModuleTargetSpec) -> Unit,
+    onPermanentUninstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
+    onReinstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
+    onPermanentUninstallCatalogModule: (AppCatalogModule) -> Unit = onDeleteCatalogModule,
+    onReinstallArchivedModule: (ArchivedModuleRecord, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
+    onDeleteArchivedModuleForever: (String) -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -103,18 +110,26 @@ fun SuperAdminModulesTab(
     var featureSearchQuery by remember { mutableStateOf("") }
     var selectedFeatureGroup by remember { mutableStateOf<BuiltInFeatureGroup?>(null) }
     var showHiddenFeaturesOnly by remember { mutableStateOf(false) }
+    var showUninstalledFeaturesOnly by remember { mutableStateOf(false) }
     var pendingExportContent by remember { mutableStateOf<String?>(null) }
     var pendingImpactAction by remember { mutableStateOf<Pair<ModuleImpactReport, () -> Unit>?>(null) }
 
     val hiddenFeaturesCount = remember(data, featureTargetSpec, registeredAccounts) {
         BuiltInFeatureModule.entries.count { feat ->
-            !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts)
+            !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts) &&
+                !evaluateFeatureUninstalledForTarget(data, feat, featureTargetSpec, registeredAccounts)
+        }
+    }
+    val uninstalledFeaturesCount = remember(data, featureTargetSpec, registeredAccounts) {
+        BuiltInFeatureModule.entries.count { feat ->
+            evaluateFeatureUninstalledForTarget(data, feat, featureTargetSpec, registeredAccounts)
         }
     }
     val filteredBuiltInFeatures = remember(
         featureSearchQuery,
         selectedFeatureGroup,
         showHiddenFeaturesOnly,
+        showUninstalledFeaturesOnly,
         data,
         featureTargetSpec,
         registeredAccounts
@@ -126,9 +141,11 @@ fun SuperAdminModulesTab(
                 feat.description.lowercase().contains(q) ||
                 feat.group.labelId.lowercase().contains(q)
             val matchesGroup = selectedFeatureGroup == null || feat.group == selectedFeatureGroup
+            val isUninstalled = evaluateFeatureUninstalledForTarget(data, feat, featureTargetSpec, registeredAccounts)
             val matchesHidden = !showHiddenFeaturesOnly ||
-                !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts)
-            matchesQuery && matchesGroup && matchesHidden
+                (!evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts) && !isUninstalled)
+            val matchesUninstalled = !showUninstalledFeaturesOnly || isUninstalled
+            matchesQuery && matchesGroup && matchesHidden && matchesUninstalled
         }
     }
 
@@ -282,18 +299,28 @@ fun SuperAdminModulesTab(
                     onSearchQueryChange = { featureSearchQuery = it },
                     selectedGroup = selectedFeatureGroup,
                     showHiddenOnly = showHiddenFeaturesOnly,
+                    showUninstalledOnly = showUninstalledFeaturesOnly,
                     totalCount = BuiltInFeatureModule.entries.size,
                     hiddenForTargetCount = hiddenFeaturesCount,
+                    uninstalledForTargetCount = uninstalledFeaturesCount,
                     onSelectAll = {
                         selectedFeatureGroup = null
                         showHiddenFeaturesOnly = false
+                        showUninstalledFeaturesOnly = false
                     },
                     onSelectHiddenOnly = {
                         showHiddenFeaturesOnly = true
+                        showUninstalledFeaturesOnly = false
+                        selectedFeatureGroup = null
+                    },
+                    onSelectUninstalledOnly = {
+                        showUninstalledFeaturesOnly = true
+                        showHiddenFeaturesOnly = false
                         selectedFeatureGroup = null
                     },
                     onSelectGroup = { grp ->
                         showHiddenFeaturesOnly = false
+                        showUninstalledFeaturesOnly = false
                         selectedFeatureGroup = if (selectedFeatureGroup == grp) null else grp
                     },
                     testTagPrefix = "admin_module_filter"
@@ -402,6 +429,22 @@ fun SuperAdminModulesTab(
                         }
                     } else {
                         null
+                    },
+                    onPermanentUninstall = {
+                        confirmWithImpactCheck(
+                            ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
+                                feature = feature,
+                                isDeleteRule = false,
+                                targetTurningEnabled = false,
+                                target = featureTargetSpec,
+                                data = data
+                            )
+                        ) {
+                            onPermanentUninstallBuiltIn(feature, featureTargetSpec)
+                        }
+                    },
+                    onReinstall = {
+                        onReinstallBuiltIn(feature, featureTargetSpec)
                     }
                 )
             }
@@ -535,20 +578,36 @@ fun SuperAdminModulesTab(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Ekspor")
                             }
+                            FilledTonalButton(
+                                onClick = {
+                                    editorJsonText = ModulePackageCodec.buildCatalogExportJson(cat)
+                                    editorInitialTarget = cat.targetSpec()
+                                    sampleCategory = cat.categoryEnum()
+                                    showCreateDialog = true
+                                },
+                                enabled = !isMutating,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_edit_catalog_json_${cat.moduleKey}")
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit JSON")
+                            }
                             TextButton(
                                 onClick = {
                                     inspectedJson = cat.name to ModulePackageCodec.buildCatalogExportJson(cat)
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text("Lihat / Edit")
+                                Text("Lihat")
                             }
                             IconButton(
                                 onClick = {
                                     confirmWithImpactCheck(
                                         ModuleDependencyAnalyzer.analyzeCatalogModuleImpact(cat, isDelete = true, data = data)
                                     ) {
-                                        onDeleteCatalogModule(cat)
+                                        onPermanentUninstallCatalogModule(cat)
                                     }
                                 },
                                 enabled = !isMutating,
@@ -556,7 +615,7 @@ fun SuperAdminModulesTab(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Hapus modul katalog",
+                                    contentDescription = "Copot permanen modul katalog",
                                     tint = MaterialTheme.colorScheme.error
                                 )
                             }
@@ -564,6 +623,37 @@ fun SuperAdminModulesTab(
                     }
                 }
             }
+        }
+
+        item(key = "admin_archived_modules_header") {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Arsip Modul Dicopot Permanen (${data.archivedModules.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        item(key = "admin_archived_modules_section") {
+            ArchivedModulesSectionCard(
+                archivedModules = data.archivedModules,
+                isMutating = isMutating,
+                onReinstall = { rec ->
+                    onReinstallArchivedModule(rec, true) { _, _ -> }
+                },
+                onEditAndReinstall = { rec ->
+                    editorJsonText = rec.packageJson
+                    editorInitialTarget = rec.targetSpec
+                    sampleCategory = rec.categoryEnum()
+                    showCreateDialog = true
+                },
+                onExport = { rec ->
+                    pendingExportContent = rec.packageJson
+                    exportModuleLauncher.launch("${rec.moduleKey.ifBlank { "modul" }}.bkmod.json")
+                },
+                onDeleteForever = { rec ->
+                    onDeleteArchivedModuleForever(rec.moduleKey)
+                }
+            )
         }
     }
 

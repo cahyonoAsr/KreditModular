@@ -344,6 +344,35 @@ object ModuleDependencyAnalyzer {
                 unavailable.add("Kartu informasi widget \"$moduleName\" tidak lagi tampil di Beranda")
             }
 
+            AppModuleCategory.BEHAVIOR_HOTFIX -> {
+                val hotfix = parsed as? ModulePackageCodec.ModulePayload.BehaviorHotfix
+                connected.add("Mesin Patch & Perbaikan JSON Runtime (berlaku tanpa update APK)")
+                if (hotfix != null) {
+                    if (hotfix.uiTextOverrides.isNotEmpty()) {
+                        connected.add("${hotfix.uiTextOverrides.size} perbaikan label/teks UI")
+                    }
+                    if (hotfix.featureForcedStates.isNotEmpty()) {
+                        connected.add("${hotfix.featureForcedStates.size} override saklar fitur darurat")
+                    }
+                    if (hotfix.calculatorOverrides.roundingUnit != null) {
+                        connected.add("Override pembulatan kalkulator: Rp ${hotfix.calculatorOverrides.roundingUnit}")
+                    }
+                    if (hotfix.announcementBanner != null) {
+                        connected.add("Banner pengumuman: \"${hotfix.announcementBanner.title}\"")
+                    }
+                }
+                unavailable.add("Perbaikan perilaku & patch JSON \"$moduleName\" akan kembali ke bawaan aplikasi")
+            }
+
+            AppModuleCategory.FEATURE_BUNDLE -> {
+                val bundle = parsed as? ModulePackageCodec.ModulePayload.FeatureBundle
+                connected.add("Layar Fitur Dinamis JSON (${bundle?.entryPoint?.labelId ?: "Beranda"})")
+                if (bundle != null) {
+                    connected.add("${bundle.blocks.size} blok fitur interaktif (KPI / Kalkulator / Checklist / Aksi)")
+                }
+                unavailable.add("Fitur baru \"${bundle?.screenTitle ?: moduleName}\" tidak lagi tampil di aplikasi sampai dipasang ulang")
+            }
+
             AppModuleCategory.FEATURE_TOGGLE -> Unit
         }
     }

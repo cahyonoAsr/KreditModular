@@ -64,6 +64,14 @@ service cloud.firestore {
              memberData.get('role', '') == expectedRole;
     }
 
+    function isLiveTrustedLicense(proofId) {
+      let path = /databases/$(database)/documents/superUserLicenses/$(proofId);
+      return exists(path) &&
+             get(path).data.get('active', false) == true &&
+             get(path).data.get('expiresAtMillis', 0) is int &&
+             get(path).data.get('expiresAtMillis', 0) > request.time.toMillis();
+    }
+
     function isTrustedOperatorWorkspaceDoc(op) {
       return op.get('active', false) == true &&
              (
@@ -71,10 +79,7 @@ service cloud.firestore {
                (
                  op.get('proofType', '') == 'LICENSE' &&
                  isValidId(op.get('proofId', '')) &&
-                 exists(/databases/$(database)/documents/superUserLicenses/$(op.proofId)) &&
-                 get(/databases/$(database)/documents/superUserLicenses/$(op.proofId)).data.get('active', false) == true &&
-                 get(/databases/$(database)/documents/superUserLicenses/$(op.proofId)).data.get('expiresAtMillis', 0) is int &&
-                 get(/databases/$(database)/documents/superUserLicenses/$(op.proofId)).data.get('expiresAtMillis', 0) > request.time.toMillis()
+                 isLiveTrustedLicense(op.proofId)
                )
              );
     }
@@ -139,33 +144,38 @@ service cloud.firestore {
     }
 
     function isValidLiveSuperUserOperatorDoc(op) {
+      let proofType = op.get('proofType', '');
+      let proofId = op.get('proofId', '');
       return op.get('active', false) == true &&
              op.get('email', '').lower() == callerEmailLower() &&
              op.get('role', '') == 'SUPER_USER' &&
              (
-               op.get('proofType', '') == 'MASTER' ||
+               proofType == 'MASTER' ||
                (
-                 op.get('proofType', '') == 'LICENSE' &&
-                 isValidId(op.get('proofId', '')) &&
-                 exists(/databases/$(database)/documents/superUserLicenses/$(op.proofId)) &&
-                 licenseIsLiveForCaller(get(/databases/$(database)/documents/superUserLicenses/$(op.proofId)).data)
+                 proofType == 'LICENSE' &&
+                 isValidId(proofId) &&
+                 exists(/databases/$(database)/documents/superUserLicenses/$(proofId)) &&
+                 licenseIsLiveForCaller(get(/databases/$(database)/documents/superUserLicenses/$(proofId)).data)
                ) ||
                (
-                 op.get('proofType', '') == 'MEMBER' &&
-                 isValidId(op.get('proofId', '')) &&
-                 exists(/databases/$(database)/documents/users/$(op.proofId)/members/$(request.auth.uid)) &&
-                 get(/databases/$(database)/documents/users/$(op.proofId)/members/$(request.auth.uid)).data.get('active', false) == true &&
-                 get(/databases/$(database)/documents/users/$(op.proofId)/members/$(request.auth.uid)).data.get('role', '') == 'SUPER_USER' &&
-                 isTrustedOperatorWorkspace(op.proofId)
+                 proofType == 'MEMBER' &&
+                 isValidId(proofId) &&
+                 exists(/databases/$(database)/documents/users/$(proofId)/members/$(request.auth.uid)) &&
+                 memberMatchesOperator(
+                   get(/databases/$(database)/documents/users/$(proofId)/members/$(request.auth.uid)).data,
+                   'SUPER_USER'
+                 ) &&
+                 isTrustedOperatorWorkspace(proofId)
                )
              );
     }
 
     function isAuthorizedSuperUserOperator() {
+      let opPath = /databases/$(database)/documents/authorizedOperators/$(request.auth.uid);
       return hasVerifiedEmail() &&
              !exists(/databases/$(database)/documents/customerPortalAccounts/$(request.auth.uid)) &&
-             exists(/databases/$(database)/documents/authorizedOperators/$(request.auth.uid)) &&
-             isValidLiveSuperUserOperatorDoc(get(/databases/$(database)/documents/authorizedOperators/$(request.auth.uid)).data);
+             exists(opPath) &&
+             isValidLiveSuperUserOperatorDoc(get(opPath).data);
     }
 
     function operatorCanReportRole(op, reportedRole) {
@@ -1017,7 +1027,8 @@ service cloud.firestore {
              data.description is string && data.description.size() <= 240 &&
              data.category is string && data.category in [
                'CALCULATOR_PRESET', 'AGREEMENT_TEMPLATE', 'RECEIPT_WA_PRESET',
-               'CUSTOM_CREDIT_FIELDS', 'DASHBOARD_WIDGET', 'FEATURE_TOGGLE'
+               'CUSTOM_CREDIT_FIELDS', 'DASHBOARD_WIDGET', 'FEATURE_TOGGLE',
+               'BEHAVIOR_HOTFIX', 'FEATURE_BUNDLE'
              ] &&
              data.version is string && data.version.size() >= 1 && data.version.size() <= 24 &&
              data.authorName is string && data.authorName.size() <= 60 &&
@@ -1035,7 +1046,8 @@ service cloud.firestore {
              data.description is string && data.description.size() <= 240 &&
              data.category is string && data.category in [
                'CALCULATOR_PRESET', 'AGREEMENT_TEMPLATE', 'RECEIPT_WA_PRESET',
-               'CUSTOM_CREDIT_FIELDS', 'DASHBOARD_WIDGET', 'FEATURE_TOGGLE'
+               'CUSTOM_CREDIT_FIELDS', 'DASHBOARD_WIDGET', 'FEATURE_TOGGLE',
+               'BEHAVIOR_HOTFIX', 'FEATURE_BUNDLE'
              ] &&
              data.version is string && data.version.size() >= 1 && data.version.size() <= 24 &&
              data.packageJson is string && data.packageJson.size() >= 10 && data.packageJson.size() <= 65536 &&
@@ -1355,40 +1367,40 @@ service cloud.firestore {
                      );
 
       allow create: if isValidId(messageId) &&
-                       isValidSuperUserChat(incoming()) &&
-                       incoming().senderUid == request.auth.uid &&
-                       (!('readByEmails' in incoming()) || incoming().readByEmails.size() == 0) &&
-                       (!('readAtMillis' in incoming()) || incoming().readAtMillis == 0) &&
-                       incoming().keys().hasAll([
+                       isValidSuperUserChat(request.resource.data) &&
+                       request.resource.data.senderUid == request.auth.uid &&
+                       (!('readByEmails' in request.resource.data) || request.resource.data.readByEmails.size() == 0) &&
+                       (!('readAtMillis' in request.resource.data) || request.resource.data.readAtMillis == 0) &&
+                       request.resource.data.keys().hasAll([
                          'senderUid', 'senderEmail', 'senderName', 'targetEmail',
                          'targetName', 'visibleToEmails', 'messageText', 'sentAtMillis',
                          'createdAt', 'updatedAt'
                        ]) &&
-                       incoming().keys().hasOnly([
+                       request.resource.data.keys().hasOnly([
                          'senderUid', 'senderEmail', 'senderName', 'targetEmail',
                          'targetName', 'visibleToEmails', 'messageText', 'sentAtMillis',
                          'mediaType', 'mediaBase64', 'videoThumbBase64', 'mediaFileName',
                          'mediaDurationMs', 'readByEmails', 'readAtMillis', 'isAutoReply',
                          'createdAt', 'updatedAt'
                        ]) &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       request.resource.data.createdAt is timestamp && request.resource.data.createdAt <= request.time &&
+                       request.resource.data.updatedAt is timestamp && request.resource.data.updatedAt <= request.time &&
                        (
                          (
                            isMasterOwner() &&
-                           incoming().senderEmail == 'saputragadel@gmail.com' &&
-                           'saputragadel@gmail.com' in incoming().visibleToEmails &&
-                           incoming().targetEmail in incoming().visibleToEmails
+                           request.resource.data.senderEmail == 'saputragadel@gmail.com' &&
+                           'saputragadel@gmail.com' in request.resource.data.visibleToEmails &&
+                           request.resource.data.targetEmail in request.resource.data.visibleToEmails
                          ) ||
                          (
-                           isAuthorizedSuperUserOperator() &&
                            !isMasterOwner() &&
-                           incoming().senderEmail == callerEmailLower() &&
-                           incoming().targetEmail == 'saputragadel@gmail.com' &&
-                           'saputragadel@gmail.com' in incoming().visibleToEmails &&
-                           callerEmailLower() in incoming().visibleToEmails &&
-                           !('ALL' in incoming().visibleToEmails) &&
-                           (!('isAutoReply' in incoming()) || incoming().isAutoReply == false)
+                           request.resource.data.senderEmail == callerEmailLower() &&
+                           request.resource.data.targetEmail == 'saputragadel@gmail.com' &&
+                           'saputragadel@gmail.com' in request.resource.data.visibleToEmails &&
+                           callerEmailLower() in request.resource.data.visibleToEmails &&
+                           !('ALL' in request.resource.data.visibleToEmails) &&
+                           (!('isAutoReply' in request.resource.data) || request.resource.data.isAutoReply == false) &&
+                           isAuthorizedSuperUserOperator()
                          )
                        );
 

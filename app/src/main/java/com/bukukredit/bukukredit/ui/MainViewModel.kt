@@ -201,6 +201,8 @@ data class LedgerWorkspaceData(
     val unreportedAutoOverdueMacet: List<AutoOverdueBadDebtCandidate> = emptyList(),
     val catalogModules: List<AppCatalogModule> = emptyList(),
     val installedModules: List<InstalledWorkspaceModule> = emptyList(),
+    val archivedModules: List<com.bukukredit.bukukredit.data.model.ArchivedModuleRecord> = emptyList(),
+    val featureChecklistStates: Map<String, Boolean> = emptyMap(),
     val actorGoogleEmail: String = ""
 ) {
     val latestActiveAppUpdate: AppUpdateRelease?
@@ -314,44 +316,90 @@ data class LedgerWorkspaceData(
         )
     }
 
+    fun builtInModuleLifecycleState(
+        feature: BuiltInFeatureModule,
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): com.bukukredit.bukukredit.data.model.BuiltInModuleLifecycleState {
+        val winner = resolveFeatureRuleWinner(
+            feature = feature,
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+        if (winner.uninstalled) {
+            return com.bukukredit.bukukredit.data.model.BuiltInModuleLifecycleState.UNINSTALLED
+        }
+        return if (isFeatureEnabled(feature, forRole, forIdentifiers)) {
+            com.bukukredit.bukukredit.data.model.BuiltInModuleLifecycleState.INSTALLED
+        } else {
+            com.bukukredit.bukukredit.data.model.BuiltInModuleLifecycleState.HIDDEN
+        }
+    }
+
+    fun isFeatureUninstalled(
+        feature: BuiltInFeatureModule,
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): Boolean {
+        return resolveFeatureRuleWinner(
+            feature = feature,
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        ).uninstalled
+    }
+
     fun isFeatureEnabled(
         feature: BuiltInFeatureModule,
         forRole: WorkspaceRole = currentRole,
         forIdentifiers: Set<String> = actorIdentifiers()
     ): Boolean {
+        val winner = resolveFeatureRuleWinner(
+            feature = feature,
+            forRole = forRole,
+            forIdentifiers = forIdentifiers,
+            installedModules = installedModules,
+            catalogModules = catalogModules
+        )
+        if (winner.uninstalled) return false
+
+        val hotfixOverride = effectiveHotfix(
+            forRole = forRole,
+            forIdentifiers = forIdentifiers
+        ).featureForcedStates[feature]
+
         return when (feature) {
             BuiltInFeatureModule.ONLINE_ONLY_MODE ->
-                effectiveNetworkModePolicy(forRole, forIdentifiers) ==
-                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY
+                hotfixOverride ?: (effectiveNetworkModePolicy(forRole, forIdentifiers) ==
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_ONLY)
             BuiltInFeatureModule.OFFLINE_ONLY_MODE ->
-                effectiveNetworkModePolicy(forRole, forIdentifiers) ==
-                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY
+                hotfixOverride ?: (effectiveNetworkModePolicy(forRole, forIdentifiers) ==
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY)
             BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE ->
-                effectiveNetworkModePolicy(forRole, forIdentifiers) ==
-                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE
-            else -> resolveFeatureRuleWinner(
-                feature = feature,
-                forRole = forRole,
-                forIdentifiers = forIdentifiers,
-                installedModules = installedModules,
-                catalogModules = catalogModules
-            ).enabled
+                hotfixOverride ?: (effectiveNetworkModePolicy(forRole, forIdentifiers) ==
+                    com.bukukredit.bukukredit.data.model.NetworkModePolicy.ONLINE_AND_OFFLINE)
+            else -> hotfixOverride ?: winner.enabled
         }
     }
 
-    fun effectiveCustomModules(): List<InstalledWorkspaceModule> {
-        val ids = actorIdentifiers()
+    fun effectiveCustomModules(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): List<InstalledWorkspaceModule> {
         val installedCustom = installedModules.filter { it.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE }
         val installedByKey = installedCustom.associateBy { it.moduleKey.ifBlank { it.id } }
 
         val activeFromInstalled = installedCustom.filter { mod ->
-            mod.enabled && mod.targetSpec().matchesActor(currentRole, ids)
+            mod.enabled && mod.targetSpec().matchesActor(forRole, forIdentifiers)
         }
         val activeFromCatalog = catalogModules.mapNotNull { cat ->
             if (!cat.active || cat.categoryEnum() == AppModuleCategory.FEATURE_TOGGLE) return@mapNotNull null
             val key = cat.moduleKey.ifBlank { cat.id }
             if (installedByKey.containsKey(key)) return@mapNotNull null
-            if (!cat.targetSpec().matchesActor(currentRole, ids)) return@mapNotNull null
+            if (!cat.targetSpec().matchesActor(forRole, forIdentifiers)) return@mapNotNull null
             InstalledWorkspaceModule(
                 id = key,
                 userId = activeWorkspaceId,
@@ -421,6 +469,33 @@ data class LedgerWorkspaceData(
             mod to payload
         }
     }
+
+    fun effectiveHotfix(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers(),
+        appVersionCode: Int = com.bukukredit.bukukredit.BuildConfig.VERSION_CODE
+    ): com.bukukredit.bukukredit.service.EffectiveRuntimeHotfix {
+        return com.bukukredit.bukukredit.service.ModuleRuntimePatchEngine.resolveEffectiveHotfix(
+            activeCustomModules = effectiveCustomModules(forRole = forRole, forIdentifiers = forIdentifiers),
+            appVersionCode = appVersionCode
+        )
+    }
+
+    fun resolvePatchedText(key: String, defaultValue: String): String {
+        return effectiveHotfix().resolveText(key, defaultValue)
+    }
+
+    fun activeFeatureBundleModules(
+        forRole: WorkspaceRole = currentRole,
+        forIdentifiers: Set<String> = actorIdentifiers()
+    ): List<Pair<InstalledWorkspaceModule, ModulePackageCodec.ModulePayload.FeatureBundle>> {
+        return effectiveCustomModules(forRole = forRole, forIdentifiers = forIdentifiers).mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.FEATURE_BUNDLE) return@mapNotNull null
+            val payload = ModulePackageCodec.parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePackageCodec.ModulePayload.FeatureBundle ?: return@mapNotNull null
+            mod to payload
+        }
+    }
 }
 
 private data class LedgerCoreStreams(
@@ -454,7 +529,9 @@ private data class TeamMetaStreams(
     val appUpdateReleases: List<AppUpdateRelease> = emptyList(),
     val sharedBadDebtCustomers: List<SharedBadDebtCustomer> = emptyList(),
     val isOwnLicenseExpiredNow: Boolean = false,
-    val catalogModules: List<AppCatalogModule> = emptyList()
+    val catalogModules: List<AppCatalogModule> = emptyList(),
+    val archivedModules: List<com.bukukredit.bukukredit.data.model.ArchivedModuleRecord> = emptyList(),
+    val featureChecklistStates: Map<String, Boolean> = emptyMap()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -773,6 +850,10 @@ class MainViewModel(
                 teamMeta.copy(sharedBadDebtCustomers = badDebtList)
             }.combine(catalogModulesFlow) { teamMeta, catalogList ->
                 teamMeta.copy(catalogModules = catalogList)
+            }.combine(customizationStore.archivedModulesFlow) { teamMeta, archived ->
+                teamMeta.copy(archivedModules = archived)
+            }.combine(customizationStore.featureChecklistFlow) { teamMeta, checklists ->
+                teamMeta.copy(featureChecklistStates = checklists)
             }.distinctUntilChanged()
 
             val syncStatusFlow = combine(
@@ -1577,6 +1658,8 @@ class MainViewModel(
             ),
             catalogModules = team.catalogModules,
             installedModules = core.installedModules,
+            archivedModules = team.archivedModules,
+            featureChecklistStates = team.featureChecklistStates,
             actorGoogleEmail = activeGoogleEmailNorm
         )
     }
@@ -2885,6 +2968,17 @@ class MainViewModel(
         if (downPayment < 0L || downPayment > totalPrice) {
             emitSound(SoundEvent.WARNING_ERROR)
             _snackbarMessage.value = "Uang muka (DP) tidak boleh negatif atau melebihi total harga."
+            return
+        }
+        (workspaceState.value as? UiState.Success)?.data?.effectiveHotfix()?.validateCreditDraft(
+            totalAmount = totalPrice,
+            downPayment = downPayment,
+            tenor = totalInstallments.toInt(),
+            customerPhone = customer.phone,
+            customerKtp = normalizedKtp
+        )?.firstOrNull()?.let { hotfixErr ->
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = hotfixErr
             return
         }
         AppIntelligenceGuardian.checkAndRecordTransactionFingerprint(
@@ -6098,13 +6192,269 @@ class MainViewModel(
             }
         }
     }
+    fun permanentlyUninstallBuiltInModule(
+        feature: BuiltInFeatureModule,
+        target: ModuleTargetSpec = ModuleTargetSpec()
+    ) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat mencopot modul permanen."
+            return
+        }
+        val normTarget = target.normalized()
+        if (!normTarget.isValidSelection()) {
+            _snackbarMessage.value = "Pilih minimal satu peran atau akun terdaftar."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val reinstallJson = ModulePackageCodec.buildFeatureTogglePackageJson(
+                feature = feature,
+                enabled = true,
+                target = normTarget,
+                uninstalled = false
+            )
+            val ruleKey = ModulePackageCodec.buildFeatureRuleModuleKey(feature, normTarget)
+            val res = accessRepository.setBuiltInFeatureModuleEnabled(
+                workspaceId = data.activeWorkspaceId,
+                feature = feature,
+                enabled = false,
+                target = normTarget,
+                uninstalled = true
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                customizationStore.archiveUninstalledModule(
+                    com.bukukredit.bukukredit.data.model.ArchivedModuleRecord(
+                        moduleKey = ruleKey,
+                        name = feature.title,
+                        description = feature.description,
+                        category = AppModuleCategory.FEATURE_TOGGLE.name,
+                        version = "1.0.0",
+                        packageJson = reinstallJson,
+                        targetSpec = normTarget,
+                        builtInFeatureKey = feature.name,
+                        wasPublishedInCatalog = true,
+                        archivedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = "Modul \"${feature.title}\" dicopot permanen (${normTarget.summaryLabel()}). Anda dapat memasangnya ulang kapan saja dari Arsip."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mencopot modul permanen."
+            }
+        }
+    }
+
+    fun reinstallBuiltInModule(
+        feature: BuiltInFeatureModule,
+        target: ModuleTargetSpec = ModuleTargetSpec()
+    ) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat memasang ulang modul."
+            return
+        }
+        val normTarget = target.normalized()
+        if (!normTarget.isValidSelection()) {
+            _snackbarMessage.value = "Pilih minimal satu peran atau akun terdaftar."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val ruleKey = ModulePackageCodec.buildFeatureRuleModuleKey(feature, normTarget)
+            val res = accessRepository.setBuiltInFeatureModuleEnabled(
+                workspaceId = data.activeWorkspaceId,
+                feature = feature,
+                enabled = true,
+                target = normTarget,
+                uninstalled = false
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                customizationStore.removeArchivedModule(ruleKey)
+                customizationStore.removeArchivedModule(feature.docId)
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = "Modul \"${feature.title}\" berhasil dipasang ulang (${normTarget.summaryLabel()})."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal memasang ulang modul."
+            }
+        }
+    }
+
+    fun permanentlyUninstallCustomModule(
+        module: InstalledWorkspaceModule,
+        alsoDeleteCatalogIfPresent: Boolean = true
+    ) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat mencopot modul permanen."
+            return
+        }
+        val key = module.moduleKey.ifBlank { module.id }
+        val exportJson = ModulePackageCodec.buildInstalledExportJson(module)
+        val matchingCatalog = data.catalogModules.firstOrNull {
+            it.moduleKey.equals(key, ignoreCase = true) || it.id.equals(key, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val localRes = accessRepository.uninstallWorkspaceModule(data.activeWorkspaceId, module.id.ifBlank { key })
+            if (alsoDeleteCatalogIfPresent && matchingCatalog != null) {
+                accessRepository.deleteCatalogModule(matchingCatalog.id.ifBlank { key })
+            }
+            _isMutating.value = false
+            localRes.onSuccess {
+                customizationStore.archiveUninstalledModule(
+                    com.bukukredit.bukukredit.data.model.ArchivedModuleRecord(
+                        moduleKey = key,
+                        name = module.name,
+                        description = module.description,
+                        category = module.category,
+                        version = module.version,
+                        packageJson = exportJson,
+                        targetSpec = module.targetSpec(),
+                        builtInFeatureKey = "",
+                        wasPublishedInCatalog = matchingCatalog != null,
+                        archivedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = "Modul \"${module.name}\" dicopot permanen & disimpan ke Arsip agar bisa dipasang ulang."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mencopot modul permanen."
+            }
+        }
+    }
+
+    fun permanentlyUninstallCatalogModule(module: AppCatalogModule) {
+        val data = currentSuccessData() ?: return
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Hanya Super User Utama yang dapat mencopot modul cloud permanen."
+            return
+        }
+        val key = module.moduleKey.ifBlank { module.id }
+        val exportJson = ModulePackageCodec.buildCatalogExportJson(module)
+        val matchingLocal = data.installedModules.firstOrNull {
+            it.moduleKey.equals(key, ignoreCase = true) || it.id.equals(key, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.deleteCatalogModule(module.id.ifBlank { key })
+            if (matchingLocal != null) {
+                accessRepository.uninstallWorkspaceModule(data.activeWorkspaceId, matchingLocal.id.ifBlank { key })
+            }
+            _isMutating.value = false
+            res.onSuccess {
+                customizationStore.archiveUninstalledModule(
+                    com.bukukredit.bukukredit.data.model.ArchivedModuleRecord(
+                        moduleKey = key,
+                        name = module.name,
+                        description = module.description,
+                        category = module.category,
+                        version = module.version,
+                        packageJson = exportJson,
+                        targetSpec = module.targetSpec(),
+                        builtInFeatureKey = "",
+                        wasPublishedInCatalog = true,
+                        archivedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = "Modul \"${module.name}\" dicopot permanen dari cloud & disimpan ke Arsip."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mencopot modul cloud."
+            }
+        }
+    }
+
+    fun reinstallArchivedModule(
+        record: com.bukukredit.bukukredit.data.model.ArchivedModuleRecord,
+        publishToCloud: Boolean = record.wasPublishedInCatalog,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val data = currentSuccessData() ?: run {
+            onResult(false, "Workspace belum siap.")
+            return
+        }
+        if (!isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
+            val msg = "Hanya Super User Utama yang dapat memasang ulang modul."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val builtIn = record.builtInFeatureOrNull()
+        if (builtIn != null) {
+            reinstallBuiltInModule(builtIn, record.targetSpec)
+            onResult(true, "Modul bawaan \"${builtIn.title}\" sedang dipasang ulang.")
+            return
+        }
+        if (record.packageJson.isBlank()) {
+            val msg = "Data JSON arsip modul kosong."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val parsed = ModulePackageCodec.parsePackageJson(record.packageJson).getOrElse { err ->
+            val msg = err.localizedMessage ?: "JSON arsip modul tidak valid."
+            _snackbarMessage.value = msg
+            onResult(false, msg)
+            return
+        }
+        val normTarget = record.targetSpec.normalized()
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = if (publishToCloud) {
+                accessRepository.publishOrUpdateCatalogModule(
+                    parsed = parsed,
+                    active = true,
+                    target = normTarget
+                ).map { }
+            } else {
+                accessRepository.installOrUploadWorkspaceModule(
+                    workspaceId = data.activeWorkspaceId,
+                    parsed = parsed,
+                    sourceType = ModuleSourceType.LOCAL_UPLOAD,
+                    enabled = true,
+                    target = normTarget
+                ).map { }
+            }
+            _isMutating.value = false
+            res.onSuccess {
+                customizationStore.removeArchivedModule(record.moduleKey)
+                emitSound(SoundEvent.RECORD_SAVED)
+                val msg = "Modul \"${parsed.name}\" berhasil dipasang ulang (${normTarget.summaryLabel()})."
+                _snackbarMessage.value = msg
+                onResult(true, msg)
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                val msg = err.localizedMessage ?: "Gagal memasang ulang modul dari arsip."
+                _snackbarMessage.value = msg
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun deleteArchivedModuleForever(moduleKey: String) {
+        if (!isMasterGoogleOwner) return
+        customizationStore.removeArchivedModule(moduleKey)
+        _snackbarMessage.value = "Arsip modul dihapus permanen dari perangkat."
+    }
+
+    fun toggleFeatureBundleChecklistItem(itemKey: String) {
+        customizationStore.toggleFeatureChecklistItem(itemKey)
+    }
 }
 
 internal data class FeatureRuleWinner(
     val rank: Int,
     val updatedAtMillis: Long,
     val enabled: Boolean,
-    val explicit: Boolean
+    val explicit: Boolean,
+    val uninstalled: Boolean = false
 )
 
 internal fun buildActorIdentifiers(
@@ -6150,14 +6500,16 @@ internal fun resolveFeatureRuleWinner(
     var bestRank = -1
     var bestTime = Long.MIN_VALUE
     var bestEnabled = feature.defaultEnabled
+    var bestUninstalled = false
     var hasExplicit = false
 
-    fun consider(rank: Int, updatedAtMillis: Long, enabledValue: Boolean) {
+    fun consider(rank: Int, updatedAtMillis: Long, enabledValue: Boolean, uninstalledValue: Boolean) {
         if (!hasExplicit || rank > bestRank || (rank == bestRank && updatedAtMillis >= bestTime)) {
             hasExplicit = true
             bestRank = rank
             bestTime = updatedAtMillis
-            bestEnabled = enabledValue
+            bestUninstalled = uninstalledValue
+            bestEnabled = if (uninstalledValue) false else enabledValue
         }
     }
 
@@ -6172,7 +6524,8 @@ internal fun resolveFeatureRuleWinner(
         val spec = mod.targetSpec()
         if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
         val updatedMillis = mod.updatedAt?.toDate()?.time ?: mod.createdAt?.toDate()?.time ?: 0L
-        consider(spec.specificityRank(), updatedMillis, mod.enabled)
+        val isUninstalled = parsedToggle?.uninstalled == true
+        consider(spec.specificityRank(), updatedMillis, mod.enabled, isUninstalled)
     }
 
     catalogModules.forEach { cat ->
@@ -6183,14 +6536,15 @@ internal fun resolveFeatureRuleWinner(
         val spec = cat.targetSpec()
         if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
         val updatedMillis = cat.updatedAt?.toDate()?.time ?: cat.createdAt?.toDate()?.time ?: 0L
-        consider(spec.specificityRank(), updatedMillis, parsedToggle.defaultEnabled)
+        consider(spec.specificityRank(), updatedMillis, parsedToggle.defaultEnabled, parsedToggle.uninstalled)
     }
 
     return FeatureRuleWinner(
         rank = bestRank,
         updatedAtMillis = bestTime,
         enabled = bestEnabled,
-        explicit = hasExplicit
+        explicit = hasExplicit,
+        uninstalled = bestUninstalled
     )
 }
 

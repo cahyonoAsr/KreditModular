@@ -29,6 +29,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +57,33 @@ object AuthManager {
         }
         auth.addAuthStateListener(listener)
         awaitClose { auth.removeAuthStateListener(listener) }
+    }
+
+    /**
+     * Completes any in-flight Firebase Web OAuth Google sign-in if Android recreated the Activity
+     * while the Chrome Custom Tab / browser was open.
+     */
+    fun consumePendingWebAuthResult(
+        scope: CoroutineScope,
+        onAuthSuccess: () -> Unit,
+        onAuthError: (String) -> Unit
+    ) {
+        val pendingTask = Firebase.auth.pendingAuthResult ?: return
+        scope.launch {
+            try {
+                val result = pendingTask.await()
+                if (result.user != null) {
+                    onAuthSuccess()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isWebOAuthCancelled(e)) {
+                    Log.w(TAG, "Pending Web OAuth sign-in failed: ${e.message}", e)
+                    onAuthError(e.localizedMessage ?: "Gagal menyelesaikan verifikasi Google.")
+                }
+            }
+        }
     }
 
     fun attemptAutoSignIn(
@@ -112,22 +140,33 @@ object AuthManager {
         context: Context,
         credentialManager: CredentialManager,
         scope: CoroutineScope,
+        loginHintEmail: String? = null,
+        isRegistrationFlow: Boolean = false,
         onAuthSuccess: () -> Unit,
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit = {}
     ) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            onAuthError("Konteks Activity diperlukan untuk login Google.")
+            return
+        }
         val clientId = try {
             context.getString(R.string.default_web_client_id).trim()
         } catch (_: Exception) {
             ""
         }
         if (clientId.isBlank()) {
-            onAuthError("Konfigurasi Google Sign-In (default_web_client_id) belum tersedia.")
-            return
-        }
-        val activity = context.findActivity()
-        if (activity == null) {
-            onAuthError("Konteks Activity diperlukan untuk login Google.")
+            // Fallback directly to Firebase Auth Google OAuth2 provider
+            onGoogleWebSignInClicked(
+                context = activity,
+                scope = scope,
+                loginHintEmail = loginHintEmail,
+                isRegistrationFlow = isRegistrationFlow,
+                onAuthSuccess = onAuthSuccess,
+                onAuthError = onAuthError,
+                onAuthCancelled = onAuthCancelled
+            )
             return
         }
 
@@ -159,16 +198,19 @@ object AuthManager {
                 val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
                 val cancelDetail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message
                 if (isLikelyConfigOrReauthError(cancelDetail) || elapsedMs < 2000L) {
-                    Log.e(TAG, "Google Sign-In rejected/cancelled rapidly (${elapsedMs}ms): $cancelDetail", e)
-                    val sha1 = readRuntimeSigningSha1(activity)
-                    val shaHint = if (sha1.isNotBlank()) {
-                        "\n\nSHA-1 APK terpasang:\n$sha1\nPastikan SHA-1 ini terdaftar di Firebase Console -> Project Settings -> ${activity.packageName}."
-                    } else {
-                        ""
-                    }
-                    val detailLine = if (!cancelDetail.isNullOrBlank()) "\n\nDetail: $cancelDetail" else ""
-                    onAuthError(
-                        "Login Google ditutup otomatis oleh Google Play Services (biasanya karena SHA-1 sertifikat APK belum terdaftar di Firebase Console).$shaHint\n\nAnda tetap bisa menggunakan tombol 'Masuk Super User Utama' di bawah.$detailLine"
+                    Log.w(
+                        TAG,
+                        "Play Services Credential Manager closed rapidly (${elapsedMs}ms: $cancelDetail); switching to Firebase Google Web OAuth fallback",
+                        e
+                    )
+                    runWebGoogleOAuthFallback(
+                        activity = activity,
+                        loginHintEmail = loginHintEmail,
+                        isRegistrationFlow = isRegistrationFlow,
+                        originalError = e,
+                        onAuthSuccess = onAuthSuccess,
+                        onAuthError = onAuthError,
+                        onAuthCancelled = onAuthCancelled
                     )
                 } else {
                     Log.w(TAG, "Google Sign-In flow cancelled or dismissed: $cancelDetail", e)
@@ -178,10 +220,134 @@ object AuthManager {
                 // Normal cancellation when AuthScreen leaves composition (e.g. after auth state updates)
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Google Sign-In failed", e)
-                onAuthError(formatGoogleSignInError(activity, e))
+                val shouldTryWebFallback = e is NoCredentialException ||
+                    e is GetCredentialUnsupportedException ||
+                    e is GetCredentialProviderConfigurationException ||
+                    e is GetCredentialCustomException ||
+                    isLikelyConfigOrReauthError((e as? GetCredentialException)?.errorMessage?.toString() ?: e.message)
+                if (shouldTryWebFallback) {
+                    Log.w(TAG, "Credential Manager failed (${e.javaClass.simpleName}); switching to Firebase Google Web OAuth fallback", e)
+                    runWebGoogleOAuthFallback(
+                        activity = activity,
+                        loginHintEmail = loginHintEmail,
+                        isRegistrationFlow = isRegistrationFlow,
+                        originalError = e,
+                        onAuthSuccess = onAuthSuccess,
+                        onAuthError = onAuthError,
+                        onAuthCancelled = onAuthCancelled
+                    )
+                } else {
+                    Log.e(TAG, "Google Sign-In failed", e)
+                    onAuthError(formatGoogleSignInError(activity, e, isRegistrationFlow))
+                }
             }
         }
+    }
+
+    /**
+     * Official Firebase Auth Google OAuth2 sign-in via Chrome Custom Tabs / Browser.
+     * Works on any APK build regardless of Google Play Services SHA-1 mismatch.
+     */
+    fun onGoogleWebSignInClicked(
+        context: Context,
+        scope: CoroutineScope,
+        loginHintEmail: String? = null,
+        isRegistrationFlow: Boolean = false,
+        onAuthSuccess: () -> Unit,
+        onAuthError: (String) -> Unit,
+        onAuthCancelled: () -> Unit = {}
+    ) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            onAuthError("Konteks Activity diperlukan untuk verifikasi Google.")
+            return
+        }
+        scope.launch {
+            runWebGoogleOAuthFallback(
+                activity = activity,
+                loginHintEmail = loginHintEmail,
+                isRegistrationFlow = isRegistrationFlow,
+                originalError = null,
+                onAuthSuccess = onAuthSuccess,
+                onAuthError = onAuthError,
+                onAuthCancelled = onAuthCancelled
+            )
+        }
+    }
+
+    private suspend fun runWebGoogleOAuthFallback(
+        activity: Activity,
+        loginHintEmail: String?,
+        isRegistrationFlow: Boolean,
+        originalError: Exception?,
+        onAuthSuccess: () -> Unit,
+        onAuthError: (String) -> Unit,
+        onAuthCancelled: () -> Unit
+    ) {
+        try {
+            val user = signInWithGoogleWebOAuth(activity, loginHintEmail)
+            if (user != null) {
+                onAuthSuccess()
+            } else {
+                onAuthError("Verifikasi Google tidak mengembalikan sesi pengguna. Silakan coba lagi.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (isWebOAuthCancelled(e)) {
+                Log.w(TAG, "Google Web OAuth cancelled by user: ${e.message}")
+                onAuthCancelled()
+            } else {
+                Log.e(TAG, "Google Web OAuth fallback failed", e)
+                val primaryErr = originalError ?: e
+                val webDetail = e.localizedMessage?.trim().orEmpty()
+                val baseMsg = formatGoogleSignInError(activity, primaryErr, isRegistrationFlow)
+                val combined = if (originalError != null && webDetail.isNotBlank() && !baseMsg.contains(webDetail)) {
+                    "$baseMsg\n\nFallback Browser Google: $webDetail"
+                } else {
+                    baseMsg
+                }
+                onAuthError(combined)
+            }
+        }
+    }
+
+    private suspend fun signInWithGoogleWebOAuth(
+        activity: Activity,
+        loginHintEmail: String? = null
+    ): FirebaseUser? {
+        val auth = Firebase.auth
+        val pendingTask = auth.pendingAuthResult
+        if (pendingTask != null) {
+            val pendingRes = runCatching { pendingTask.await() }.getOrNull()
+            if (pendingRes?.user != null) {
+                return pendingRes.user
+            }
+        }
+        val providerBuilder = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf("email", "profile"))
+            .addCustomParameter("prompt", "select_account")
+        val cleanHint = loginHintEmail?.trim()?.lowercase().orEmpty()
+        if (cleanHint.contains("@") && cleanHint.length >= 5) {
+            providerBuilder.addCustomParameter("login_hint", cleanHint)
+        }
+        val authResult = auth
+            .startActivityForSignInWithProvider(activity, providerBuilder.build())
+            .await()
+        return authResult.user ?: auth.currentUser
+    }
+
+    internal fun isWebOAuthCancelled(error: Throwable): Boolean {
+        val code = (error as? FirebaseAuthException)?.errorCode.orEmpty()
+        if (code.equals("ERROR_WEB_CONTEXT_CANCELED", ignoreCase = true) ||
+            code.equals("ERROR_OPERATION_CANCELED", ignoreCase = true)
+        ) {
+            return true
+        }
+        val msg = error.message.orEmpty().lowercase()
+        return msg.contains("web operation was canceled by the user") ||
+            msg.contains("cancelled by the user") ||
+            msg.contains("canceled by the user")
     }
 
     /**
@@ -290,14 +456,19 @@ object AuthManager {
             lower.contains("10:")
     }
 
-    private fun formatGoogleSignInError(context: Context, error: Exception): String {
+    private fun formatGoogleSignInError(
+        context: Context,
+        error: Exception,
+        isRegistrationFlow: Boolean = false
+    ): String {
         val raw = ((error as? GetCredentialException)?.errorMessage?.toString()
             ?: error.localizedMessage
             ?: error.message).orEmpty().trim()
         val lower = raw.lowercase()
         val sha1 = readRuntimeSigningSha1(context)
 
-        if (isLikelyConfigOrReauthError(raw) ||
+        if (error is GetCredentialCancellationException ||
+            isLikelyConfigOrReauthError(raw) ||
             lower.contains("cannot find a matching credential") ||
             lower.contains("no credentials available")
         ) {
@@ -306,19 +477,24 @@ object AuthManager {
             } else {
                 ""
             }
-            return "Gagal verifikasi login Google. Kemungkinan SHA-1 sertifikat APK belum terdaftar di Firebase Console atau akun Google di HP perlu login ulang.$shaInfo" +
+            val nextHint = if (isRegistrationFlow) {
+                "\n\nCoba tekan tombol 'Verifikasi via Browser Google' di bawah (pastikan koneksi internet aktif & Chrome tersedia)."
+            } else {
+                "\n\nGunakan tombol 'Masuk via Browser Google' di bawah atau periksa koneksi internet Anda."
+            }
+            return "Gagal verifikasi Google Play Services (kemungkinan SHA-1 APK belum terdaftar di Firebase Console).$shaInfo$nextHint" +
                 if (raw.isNotBlank()) "\n\nDetail: $raw" else ""
         }
 
         return when (error) {
             is NoCredentialException -> {
                 val shaInfo = if (sha1.isNotBlank()) "\n\nSHA-1 APK: $sha1" else ""
-                "Akun Google belum siap digunakan di perangkat ini. Pastikan sudah ada akun Google aktif di HP & SHA-1 APK terdaftar di Firebase Console.$shaInfo" +
+                "Akun Google belum siap digunakan di perangkat ini. Gunakan tombol 'Verifikasi via Browser Google' atau pastikan sudah ada akun Google aktif di HP.$shaInfo" +
                     if (raw.isNotBlank()) "\n\nDetail: $raw" else ""
             }
             is GetCredentialProviderConfigurationException,
             is GetCredentialUnsupportedException -> {
-                "Layanan Google Play / Credential Manager tidak mendukung login Google di perangkat ini. Perbarui Google Play Services lalu coba lagi." +
+                "Layanan Google Play / Credential Manager tidak mendukung login Google di perangkat ini. Gunakan tombol 'Verifikasi via Browser Google' di bawah." +
                     if (raw.isNotBlank()) "\n\nDetail: $raw" else ""
             }
             is GoogleIdTokenParsingException -> {

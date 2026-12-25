@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Tune
@@ -72,6 +73,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppModuleCategory
+import com.bukukredit.bukukredit.data.model.ArchivedModuleRecord
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureGroup
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule
@@ -101,6 +103,12 @@ fun ModuleStoreDialog(
     onUpdateCatalogTarget: (AppCatalogModule, ModuleTargetSpec, (Boolean, String) -> Unit) -> Unit,
     onDeleteCatalogModule: (AppCatalogModule) -> Unit,
     onToggleBuiltInFeature: (BuiltInFeatureModule, Boolean, ModuleTargetSpec) -> Unit,
+    onPermanentUninstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
+    onReinstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
+    onPermanentUninstallInstalled: (InstalledWorkspaceModule) -> Unit = onUninstallModule,
+    onPermanentUninstallCatalog: (AppCatalogModule) -> Unit = onDeleteCatalogModule,
+    onReinstallArchived: (ArchivedModuleRecord, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
+    onDeleteArchivedForever: (String) -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     // Hard guard: Toko Modul & Fitur is exclusively visible & usable by Master Owner
@@ -132,19 +140,27 @@ fun ModuleStoreDialog(
     var featureSearchQuery by remember { mutableStateOf("") }
     var selectedFeatureGroup by remember { mutableStateOf<BuiltInFeatureGroup?>(null) }
     var showHiddenFeaturesOnly by remember { mutableStateOf(false) }
+    var showUninstalledFeaturesOnly by remember { mutableStateOf(false) }
     var retargetingInstalled by remember { mutableStateOf<InstalledWorkspaceModule?>(null) }
     var retargetingCatalog by remember { mutableStateOf<AppCatalogModule?>(null) }
     var pendingImpactAction by remember { mutableStateOf<Pair<ModuleImpactReport, () -> Unit>?>(null) }
 
     val hiddenFeaturesCount = remember(data, featureTargetSpec, registeredAccounts) {
         BuiltInFeatureModule.entries.count { feat ->
-            !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts)
+            !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts) &&
+                !evaluateFeatureUninstalledForTarget(data, feat, featureTargetSpec, registeredAccounts)
+        }
+    }
+    val uninstalledFeaturesCount = remember(data, featureTargetSpec, registeredAccounts) {
+        BuiltInFeatureModule.entries.count { feat ->
+            evaluateFeatureUninstalledForTarget(data, feat, featureTargetSpec, registeredAccounts)
         }
     }
     val filteredBuiltInFeatures = remember(
         featureSearchQuery,
         selectedFeatureGroup,
         showHiddenFeaturesOnly,
+        showUninstalledFeaturesOnly,
         data,
         featureTargetSpec,
         registeredAccounts
@@ -156,9 +172,11 @@ fun ModuleStoreDialog(
                 feat.description.lowercase().contains(q) ||
                 feat.group.labelId.lowercase().contains(q)
             val matchesGroup = selectedFeatureGroup == null || feat.group == selectedFeatureGroup
+            val isUninstalled = evaluateFeatureUninstalledForTarget(data, feat, featureTargetSpec, registeredAccounts)
             val matchesHidden = !showHiddenFeaturesOnly ||
-                !evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts)
-            matchesQuery && matchesGroup && matchesHidden
+                (!evaluateFeaturePreviewForTarget(data, feat, featureTargetSpec, registeredAccounts) && !isUninstalled)
+            val matchesUninstalled = !showUninstalledFeaturesOnly || isUninstalled
+            matchesQuery && matchesGroup && matchesHidden && matchesUninstalled
         }
     }
 
@@ -271,13 +289,19 @@ fun ModuleStoreDialog(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         modifier = Modifier.testTag("module_store_tab_installed"),
-                        text = { Text("Terpasang & Fitur (${customInstalled.size})") }
+                        text = { Text("Terpasang (${customInstalled.size})", maxLines = 1) }
                     )
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         modifier = Modifier.testTag("module_store_tab_catalog"),
-                        text = { Text("Katalog Cloud (${data.catalogModules.size})") }
+                        text = { Text("Cloud (${data.catalogModules.size})", maxLines = 1) }
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        modifier = Modifier.testTag("module_store_tab_archive"),
+                        text = { Text("Arsip (${data.archivedModules.size})", maxLines = 1) }
                     )
                 }
 
@@ -411,6 +435,13 @@ fun ModuleStoreDialog(
                                         }
                                     },
                                     onRetarget = { retargetingInstalled = mod },
+                                    onEditJson = {
+                                        val raw = ModulePackageCodec.buildInstalledExportJson(mod)
+                                        editorJsonText = raw
+                                        editorInitialTarget = mod.targetSpec()
+                                        pendingExportCategory = mod.categoryEnum()
+                                        showPasteEditor = true
+                                    },
                                     onExport = {
                                         pendingCustomExportJson = ModulePackageCodec.buildInstalledExportJson(mod)
                                         exportJsonLauncher.launch("${mod.moduleKey.ifBlank { mod.id }}.bkmod.json")
@@ -422,7 +453,7 @@ fun ModuleStoreDialog(
                                         confirmWithImpactCheck(
                                             ModuleDependencyAnalyzer.analyzeInstalledModuleImpact(mod, isDelete = true, data = data)
                                         ) {
-                                            onUninstallModule(mod)
+                                            onPermanentUninstallInstalled(mod)
                                         }
                                     }
                                 )
@@ -459,18 +490,28 @@ fun ModuleStoreDialog(
                                     onSearchQueryChange = { featureSearchQuery = it },
                                     selectedGroup = selectedFeatureGroup,
                                     showHiddenOnly = showHiddenFeaturesOnly,
+                                    showUninstalledOnly = showUninstalledFeaturesOnly,
                                     totalCount = BuiltInFeatureModule.entries.size,
                                     hiddenForTargetCount = hiddenFeaturesCount,
+                                    uninstalledForTargetCount = uninstalledFeaturesCount,
                                     onSelectAll = {
                                         selectedFeatureGroup = null
                                         showHiddenFeaturesOnly = false
+                                        showUninstalledFeaturesOnly = false
                                     },
                                     onSelectHiddenOnly = {
                                         showHiddenFeaturesOnly = true
+                                        showUninstalledFeaturesOnly = false
+                                        selectedFeatureGroup = null
+                                    },
+                                    onSelectUninstalledOnly = {
+                                        showUninstalledFeaturesOnly = true
+                                        showHiddenFeaturesOnly = false
                                         selectedFeatureGroup = null
                                     },
                                     onSelectGroup = { grp ->
                                         showHiddenFeaturesOnly = false
+                                        showUninstalledFeaturesOnly = false
                                         selectedFeatureGroup = if (selectedFeatureGroup == grp) null else grp
                                     },
                                     testTagPrefix = "store_module_filter"
@@ -585,12 +626,28 @@ fun ModuleStoreDialog(
                                         }
                                     } else {
                                         null
+                                    },
+                                    onPermanentUninstall = {
+                                        confirmWithImpactCheck(
+                                            ModuleDependencyAnalyzer.analyzeBuiltInFeatureImpact(
+                                                feature = feature,
+                                                isDeleteRule = false,
+                                                targetTurningEnabled = false,
+                                                target = featureTargetSpec,
+                                                data = data
+                                            )
+                                        ) {
+                                            onPermanentUninstallBuiltIn(feature, featureTargetSpec)
+                                        }
+                                    },
+                                    onReinstall = {
+                                        onReinstallBuiltIn(feature, featureTargetSpec)
                                     }
                                 )
                             }
                         }
                     }
-                } else {
+                } else if (selectedTab == 1) {
                     val catalogListState = rememberLazyListState()
                     BindScrollPerformanceGate(catalogListState)
                     LazyColumn(
@@ -786,11 +843,28 @@ fun ModuleStoreDialog(
                                             }
                                             FilledTonalButton(
                                                 onClick = {
+                                                    val raw = ModulePackageCodec.buildCatalogExportJson(cat)
+                                                    editorJsonText = raw
+                                                    editorInitialTarget = cat.targetSpec()
+                                                    pendingExportCategory = cat.categoryEnum()
+                                                    showPasteEditor = true
+                                                },
+                                                enabled = !isMutating,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("edit_catalog_json_${cat.moduleKey}")
+                                            ) {
+                                                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Edit JSON")
+                                            }
+                                            TextButton(
+                                                onClick = {
                                                     inspectedJson = cat.name to ModulePackageCodec.buildCatalogExportJson(cat)
                                                 },
                                                 modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
-                                                Text("JSON")
+                                                Text("Lihat")
                                             }
                                             if (!isFeatureRule) {
                                                 Button(
@@ -818,7 +892,7 @@ fun ModuleStoreDialog(
                                                     confirmWithImpactCheck(
                                                         ModuleDependencyAnalyzer.analyzeCatalogModuleImpact(cat, isDelete = true, data = data)
                                                     ) {
-                                                        onDeleteCatalogModule(cat)
+                                                        onPermanentUninstallCatalog(cat)
                                                     }
                                                 },
                                                 enabled = !isMutating,
@@ -828,7 +902,7 @@ fun ModuleStoreDialog(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "Hapus modul katalog",
+                                                    contentDescription = "Copot permanen modul katalog",
                                                     tint = MaterialTheme.colorScheme.error
                                                 )
                                             }
@@ -836,6 +910,68 @@ fun ModuleStoreDialog(
                                     }
                                 }
                             }
+                        }
+                    }
+                } else {
+                    val archiveListState = rememberLazyListState()
+                    BindScrollPerformanceGate(archiveListState)
+                    LazyColumn(
+                        state = archiveListState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("module_store_archive_list"),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        flingBehavior = rememberSmoothVerticalFlingBehavior()
+                    ) {
+                        item(key = "archive_info_banner") {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                ),
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Arsip Modul Dicopot Permanen",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Pasang ulang 1 klik, atau ubah file JSON terlebih dahulu sebelum dipasang kembali untuk menambah fitur/perbaikan tanpa build ulang APK.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "archive_items") {
+                            ArchivedModulesSectionCard(
+                                archivedModules = data.archivedModules,
+                                isMutating = isMutating,
+                                onReinstall = { rec ->
+                                    onReinstallArchived(rec, true) { ok, _ ->
+                                        if (ok) selectedTab = 0
+                                    }
+                                },
+                                onEditAndReinstall = { rec ->
+                                    editorJsonText = rec.packageJson
+                                    editorInitialTarget = rec.targetSpec
+                                    pendingExportCategory = rec.categoryEnum()
+                                    showPasteEditor = true
+                                },
+                                onExport = { rec ->
+                                    pendingCustomExportJson = rec.packageJson
+                                    exportJsonLauncher.launch("${rec.moduleKey.ifBlank { "modul" }}.bkmod.json")
+                                },
+                                onDeleteForever = { rec ->
+                                    onDeleteArchivedForever(rec.moduleKey)
+                                }
+                            )
                         }
                     }
                 }
@@ -970,6 +1106,7 @@ private fun InstalledModuleCard(
     isMutating: Boolean,
     onToggle: (Boolean) -> Unit,
     onRetarget: () -> Unit,
+    onEditJson: () -> Unit,
     onExport: () -> Unit,
     onInspect: () -> Unit,
     onUninstall: () -> Unit
@@ -1069,11 +1206,22 @@ private fun InstalledModuleCard(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Ekspor")
                 }
+                FilledTonalButton(
+                    onClick = onEditJson,
+                    enabled = !isMutating,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("edit_installed_json_${module.moduleKey}")
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit JSON")
+                }
                 TextButton(
                     onClick = onInspect,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Lihat JSON")
+                    Text("Lihat")
                 }
                 IconButton(
                     onClick = onUninstall,
@@ -1084,7 +1232,7 @@ private fun InstalledModuleCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Copot modul",
+                        contentDescription = "Copot permanen modul",
                         tint = MaterialTheme.colorScheme.error
                     )
                 }

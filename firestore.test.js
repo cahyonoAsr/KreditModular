@@ -590,9 +590,18 @@ test("Multi-tenant assignedCollectorId, recordedByAccountId, and User collector 
     })
   );
 
-  // USER can create their own COLEKTOR and delete that COLEKTOR, but CANNOT delete another USER
-  await assertSucceeds(
+  // StaffAccounts are strictly managed by Super User (USER cannot create or delete staffAccounts)
+  await assertFails(
     userDb.collection("users").doc(OWNER_UID).collection("staffAccounts").doc("staff_col_own").set({
+      ...baseStaff,
+      username: "col_milik_bob",
+      displayName: "Kolektor Bob",
+      role: "COLEKTOR",
+      parentAccountId: "staff_bob",
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("staffAccounts").doc("staff_col_own").set({
       ...baseStaff,
       username: "col_milik_bob",
       displayName: "Kolektor Bob",
@@ -603,8 +612,11 @@ test("Multi-tenant assignedCollectorId, recordedByAccountId, and User collector 
   await assertFails(
     userDb.collection("users").doc(OWNER_UID).collection("staffAccounts").doc("staff_user_2").delete()
   );
-  await assertSucceeds(
+  await assertFails(
     userDb.collection("users").doc(OWNER_UID).collection("staffAccounts").doc("staff_col_own").delete()
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("staffAccounts").doc("staff_col_own").delete()
   );
 
   // Credits accept assignedCollectorId and payments accept recordedByAccountId
@@ -930,6 +942,35 @@ test("SuperUserChats: only saputragadel@gmail.com can broadcast or message all S
     .authenticatedContext("branch_2_uid", { email: "cabang2@gmail.com", email_verified: true })
     .firestore();
   const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Seed verified live licenses & authorizedOperators for branch1 and branch2
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    const futureExp = Date.now() + 30 * 86400000;
+    for (const [uid, email, licId] of [
+      ["branch_1_uid", "cabang1@gmail.com", "lic_branch_1"],
+      ["branch_2_uid", "cabang2@gmail.com", "lic_branch_2"],
+    ]) {
+      await adminDb.collection("superUserLicenses").doc(licId).set({
+        email,
+        displayName: email,
+        active: true,
+        expiresAtMillis: futureExp,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await adminDb.collection("authorizedOperators").doc(uid).set({
+        uid,
+        email,
+        role: "SUPER_USER",
+        proofType: "LICENSE",
+        proofId: licId,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  });
 
   const masterBroadcast = {
     senderUid: "master_uid_1",
@@ -1617,6 +1658,29 @@ test("18. Chat read receipts, photo/video media attachments, and master auto-rep
     .authenticatedContext("other_uid_chat2", { email: "other.chat2@example.com", email_verified: true })
     .firestore();
   const now = Date.now();
+  const nowDate = new Date(now - 5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    const futureExp = now + 30 * 86400000;
+    await adminDb.collection("superUserLicenses").doc("lic_chat2").set({
+      email: "branch.chat2@example.com",
+      displayName: "Cabang Foto",
+      active: true,
+      expiresAtMillis: futureExp,
+      createdAt: nowDate,
+      updatedAt: nowDate,
+    });
+    await adminDb.collection("authorizedOperators").doc("branch_uid_chat2").set({
+      uid: "branch_uid_chat2",
+      email: "branch.chat2@example.com",
+      role: "SUPER_USER",
+      proofType: "LICENSE",
+      proofId: "lic_chat2",
+      active: true,
+      createdAt: nowDate,
+      updatedAt: nowDate,
+    });
+  });
 
   // Branch sends a photo-only chat message (empty text allowed when mediaBase64 present)
   const photoMsgRef = branchDb.collection("superUserChats").doc("chat_photo_1");
@@ -2845,8 +2909,20 @@ test("Online Customer Portal: store directory, customer limit isolation, scoped 
   await assertFails(
     otherCustDb.collection("users").doc(OWNER_UID).collection("onlineApplications").doc("app_del_cust").delete()
   );
-  await assertSucceeds(
+  // Approved applications cannot be deleted by customer (audit trail preserved), while store operator can delete
+  await assertFails(
     custDb.collection("users").doc(OWNER_UID).collection("onlineApplications").doc("app_del_cust").delete()
+  );
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("onlineApplications").doc("app_del_cust").delete()
+  );
+
+  // Customer CAN delete own PENDING application; store operator can delete any application history
+  await assertSucceeds(
+    custDb.collection("users").doc(OWNER_UID).collection("onlineApplications").doc("app_del_pending_cust").set(approvedAppPayload)
+  );
+  await assertSucceeds(
+    custDb.collection("users").doc(OWNER_UID).collection("onlineApplications").doc("app_del_pending_cust").delete()
   );
 
   // Store operator can delete pending/approved application history and Super User can cascade-delete unfinished records
@@ -3094,8 +3170,9 @@ test("29. Active portal storeCode propagation across Super User, User, Kolektor,
 
   await assertSucceeds(userDb.collection("onlineStoreDirectory").doc(OWNER_UID).get());
   await assertSucceeds(collectorDb.collection("onlineStoreDirectory").doc(OWNER_UID).get());
-  await assertSucceeds(userDb.collection("users").doc(OWNER_UID).get());
-  await assertSucceeds(collectorDb.collection("users").doc(OWNER_UID).get());
+  // users/{userId} is strictly restricted to Super User to protect superUserPasswordHash & KYC
+  await assertFails(userDb.collection("users").doc(OWNER_UID).get());
+  await assertFails(collectorDb.collection("users").doc(OWNER_UID).get());
 
   await assertFails(
     userDb.collection("onlineStoreDirectory").doc(OWNER_UID).update({
@@ -3221,8 +3298,213 @@ test("30. AppModules catalog & per-workspace installedModules security rules", a
   await assertSucceeds(masterDb.collection("appModules").doc("preset_ringan").delete());
 });
 
+test("31. AppModules BEHAVIOR_HOTFIX, FEATURE_BUNDLE & permanent uninstall FEATURE_TOGGLE rules", async () => {
+  const now = new Date(Date.now() - 5000);
+  await seedWorkspaceAndMembers(now);
 
+  const MASTER_UID = "master_owner_uid";
+  const MASTER_EMAIL = "saputragadel@gmail.com";
+  const masterDb = testEnv.authenticatedContext(MASTER_UID, { email: MASTER_EMAIL, email_verified: true }).firestore();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const userDb = testEnv.authenticatedContext(USER_UID, { email: USER_EMAIL, email_verified: true }).firestore();
 
+  const hotfixJson = JSON.stringify({
+    schemaVersion: 1,
+    moduleKey: "hotfix_validasi_dp",
+    name: "Hotfix Validasi DP",
+    description: "Patch aturan validasi kredit via JSON",
+    category: "BEHAVIOR_HOTFIX",
+    version: "1.0.1",
+    authorName: "Master",
+    payload: {
+      priority: 50,
+      uiTextOverrides: { dashboard_receivables_title: "Total Tagihan Aktif" },
+      validationRules: { minDownPaymentPercent: 10 },
+      calculatorOverrides: { roundingUnit: 500 }
+    }
+  });
 
+  const bundleJson = JSON.stringify({
+    schemaVersion: 1,
+    moduleKey: "fitur_audit_lapangan",
+    name: "Audit Lapangan",
+    description: "Fitur baru berbasis JSON tanpa update APK",
+    category: "FEATURE_BUNDLE",
+    version: "1.0.0",
+    authorName: "Master",
+    payload: {
+      screenTitle: "Audit Lapangan",
+      subtitle: "Cek cepat KPI & rumus lapangan",
+      badgeText: "BARU",
+      entryPoint: "DASHBOARD_CARD",
+      blocks: [
+        { type: "METRIC_KPI", id: "kpi1", label: "Piutang", metricKey: "TOTAL_RECEIVABLES" },
+        { type: "FORMULA_CALCULATOR", id: "calc1", title: "Rumus Denda", formula: "pokok * persen / 100", resultLabel: "Denda", resultPrefix: "Rp", inputs: [{ key: "pokok", label: "Pokok", defaultValue: 100000 }, { key: "persen", label: "Persen", defaultValue: 5 }] }
+      ]
+    }
+  });
 
+  const uninstallToggleJson = JSON.stringify({
+    schemaVersion: 1,
+    moduleKey: "feature_credit_calculator__role_colektor",
+    name: "Modul Kalkulator",
+    description: "Copot permanen kalkulator untuk kolektor",
+    category: "FEATURE_TOGGLE",
+    version: "1.0.0",
+    authorName: "Master",
+    payload: {
+      featureKey: "CREDIT_CALCULATOR",
+      defaultEnabled: false,
+      uninstalled: true
+    }
+  });
 
+  // Master can publish BEHAVIOR_HOTFIX, FEATURE_BUNDLE, and permanent-uninstall FEATURE_TOGGLE
+  await assertSucceeds(
+    masterDb.collection("appModules").doc("hotfix_validasi_dp").set({
+      moduleKey: "hotfix_validasi_dp",
+      name: "Hotfix Validasi DP",
+      description: "Patch aturan validasi kredit via JSON",
+      category: "BEHAVIOR_HOTFIX",
+      version: "1.0.1",
+      authorName: "Master",
+      authorEmail: MASTER_EMAIL,
+      packageJson: hotfixJson,
+      active: true,
+      targetScope: "ALL",
+      targetRoles: [],
+      targetAccountKeys: [],
+      createdByUid: MASTER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    masterDb.collection("appModules").doc("fitur_audit_lapangan").set({
+      moduleKey: "fitur_audit_lapangan",
+      name: "Audit Lapangan",
+      description: "Fitur baru berbasis JSON tanpa update APK",
+      category: "FEATURE_BUNDLE",
+      version: "1.0.0",
+      authorName: "Master",
+      authorEmail: MASTER_EMAIL,
+      packageJson: bundleJson,
+      active: true,
+      targetScope: "BY_ROLE",
+      targetRoles: ["SUPER_USER", "USER", "COLEKTOR"],
+      targetAccountKeys: [],
+      createdByUid: MASTER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    masterDb.collection("appModules").doc("feature_credit_calculator__role_colektor").set({
+      moduleKey: "feature_credit_calculator__role_colektor",
+      name: "Modul Kalkulator",
+      description: "Copot permanen kalkulator untuk kolektor",
+      category: "FEATURE_TOGGLE",
+      version: "1.0.0",
+      authorName: "Master",
+      authorEmail: MASTER_EMAIL,
+      packageJson: uninstallToggleJson,
+      active: true,
+      targetScope: "BY_ROLE",
+      targetRoles: ["COLEKTOR"],
+      targetAccountKeys: [],
+      createdByUid: MASTER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Unknown/executable category is strictly rejected
+  await assertFails(
+    masterDb.collection("appModules").doc("bad_dex_module").set({
+      moduleKey: "bad_dex_module",
+      name: "Illegal Binary",
+      description: "Must be rejected",
+      category: "BINARY_DEX",
+      version: "1.0.0",
+      authorName: "Master",
+      authorEmail: MASTER_EMAIL,
+      packageJson: hotfixJson,
+      active: true,
+      createdByUid: MASTER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Non-master cannot publish BEHAVIOR_HOTFIX to global catalog
+  await assertFails(
+    ownerDb.collection("appModules").doc("unauthorized_hotfix").set({
+      moduleKey: "unauthorized_hotfix",
+      name: "Unauthorized",
+      description: "Blocked",
+      category: "BEHAVIOR_HOTFIX",
+      version: "1.0.0",
+      authorName: "Owner",
+      authorEmail: OWNER_EMAIL,
+      packageJson: hotfixJson,
+      active: true,
+      createdByUid: OWNER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Workspace Super User can install BEHAVIOR_HOTFIX & FEATURE_BUNDLE locally; User cannot mutate
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("hotfix_validasi_dp").set({
+      userId: OWNER_UID,
+      moduleKey: "hotfix_validasi_dp",
+      name: "Hotfix Validasi DP",
+      description: "Patch aturan validasi kredit via JSON",
+      category: "BEHAVIOR_HOTFIX",
+      version: "1.0.1",
+      packageJson: hotfixJson,
+      enabled: true,
+      sourceType: "LOCAL_UPLOAD",
+      targetScope: "ALL",
+      targetRoles: [],
+      targetAccountKeys: [],
+      installedByUid: OWNER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("fitur_audit_lapangan").set({
+      userId: OWNER_UID,
+      moduleKey: "fitur_audit_lapangan",
+      name: "Audit Lapangan",
+      description: "Fitur baru berbasis JSON tanpa update APK",
+      category: "FEATURE_BUNDLE",
+      version: "1.0.0",
+      packageJson: bundleJson,
+      enabled: true,
+      sourceType: "CATALOG",
+      targetScope: "BY_ROLE",
+      targetRoles: ["SUPER_USER", "USER"],
+      targetAccountKeys: [],
+      installedByUid: OWNER_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertFails(
+    userDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("fitur_audit_lapangan").delete()
+  );
+
+  // Permanent uninstall (delete) and clean-up
+  await assertSucceeds(ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("hotfix_validasi_dp").delete());
+  await assertSucceeds(ownerDb.collection("users").doc(OWNER_UID).collection("installedModules").doc("fitur_audit_lapangan").delete());
+  await assertSucceeds(masterDb.collection("appModules").doc("hotfix_validasi_dp").delete());
+  await assertSucceeds(masterDb.collection("appModules").doc("fitur_audit_lapangan").delete());
+  await assertSucceeds(masterDb.collection("appModules").doc("feature_credit_calculator__role_colektor").delete());
+});

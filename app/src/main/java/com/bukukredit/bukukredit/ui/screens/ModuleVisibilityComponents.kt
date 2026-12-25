@@ -15,10 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -51,7 +54,8 @@ import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 
 enum class BuiltInModuleFilterChoice(val label: String) {
     ALL("Semua"),
-    HIDDEN_ONLY("Disembunyikan")
+    HIDDEN_ONLY("Disembunyikan"),
+    UNINSTALLED_ONLY("Dicopot Permanen")
 }
 
 @Composable
@@ -65,6 +69,9 @@ fun BuiltInModuleFilterBar(
     onSelectAll: () -> Unit,
     onSelectHiddenOnly: () -> Unit,
     onSelectGroup: (BuiltInFeatureGroup) -> Unit,
+    showUninstalledOnly: Boolean = false,
+    uninstalledForTargetCount: Int = 0,
+    onSelectUninstalledOnly: (() -> Unit)? = null,
     testTagPrefix: String = "module_filter",
     modifier: Modifier = Modifier
 ) {
@@ -110,7 +117,7 @@ fun BuiltInModuleFilterBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilterChip(
-                selected = selectedGroup == null && !showHiddenOnly,
+                selected = selectedGroup == null && !showHiddenOnly && !showUninstalledOnly,
                 onClick = onSelectAll,
                 label = { Text("Semua ($totalCount)", maxLines = 1) },
                 modifier = Modifier
@@ -132,9 +139,26 @@ fun BuiltInModuleFilterBar(
                     .heightIn(min = 48.dp)
                     .testTag("${testTagPrefix}_chip_hidden")
             )
+            if (onSelectUninstalledOnly != null) {
+                FilterChip(
+                    selected = showUninstalledOnly,
+                    onClick = onSelectUninstalledOnly,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteForever,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Dicopot ($uninstalledForTargetCount)", maxLines = 1) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${testTagPrefix}_chip_uninstalled")
+                )
+            }
             BuiltInFeatureGroup.entries.forEach { group ->
                 FilterChip(
-                    selected = selectedGroup == group && !showHiddenOnly,
+                    selected = selectedGroup == group && !showHiddenOnly && !showUninstalledOnly,
                     onClick = { onSelectGroup(group) },
                     label = { Text(group.labelId, maxLines = 1) },
                     modifier = Modifier
@@ -160,11 +184,16 @@ fun BuiltInModuleVisibilityCard(
     onToggleForRole: (WorkspaceRole, Boolean) -> Unit,
     onExport: () -> Unit,
     onDeleteExplicitRule: (() -> Unit)?,
+    onPermanentUninstall: (() -> Unit)? = null,
+    onReinstall: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val targetValid = selectedTarget.isValidSelection()
     val previewEnabled = remember(data, feature, selectedTarget, registeredAccounts) {
         evaluateFeaturePreviewForTarget(data, feature, selectedTarget, registeredAccounts)
+    }
+    val previewUninstalled = remember(data, feature, selectedTarget, registeredAccounts) {
+        evaluateFeatureUninstalledForTarget(data, feature, selectedTarget, registeredAccounts)
     }
     val superUserVisible = remember(data.installedModules, data.catalogModules, feature) {
         data.isFeatureEnabled(feature, forRole = WorkspaceRole.SUPER_USER, forIdentifiers = emptySet())
@@ -232,7 +261,22 @@ fun BuiltInModuleVisibilityCard(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
-                        ModuleVisibilityBadge(visible = previewEnabled)
+                        if (previewUninstalled) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.error,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Dicopot Permanen",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onError,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
+                            ModuleVisibilityBadge(visible = previewEnabled)
+                        }
                     }
                     Text(
                         text = feature.description,
@@ -240,13 +284,17 @@ fun BuiltInModuleVisibilityCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = if (hasExplicitRule) {
+                        text = if (previewUninstalled) {
+                            "Status: Dicopot permanen untuk ${selectedTarget.summaryLabel()} — tekan 'Pasang Ulang' untuk mengaktifkan kembali."
+                        } else if (hasExplicitRule) {
                             "Aturan eksplisit: ${selectedTarget.summaryLabel()}"
                         } else {
                             "Mengikuti warisan • Sasaran: ${selectedTarget.summaryLabel()}"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (hasExplicitRule) {
+                        color = if (previewUninstalled) {
+                            MaterialTheme.colorScheme.error
+                        } else if (hasExplicitRule) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -256,7 +304,7 @@ fun BuiltInModuleVisibilityCard(
                 Switch(
                     checked = previewEnabled,
                     onCheckedChange = onToggleForSelectedTarget,
-                    enabled = !isMutating && targetValid,
+                    enabled = !isMutating && targetValid && !previewUninstalled,
                     modifier = Modifier.testTag(switchTestTag)
                 )
             }
@@ -326,6 +374,36 @@ fun BuiltInModuleVisibilityCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (previewUninstalled && onReinstall != null) {
+                    Button(
+                        onClick = onReinstall,
+                        enabled = !isMutating && targetValid,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reinstall_builtin_${feature.name.lowercase()}")
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Pasang Ulang")
+                    }
+                } else if (!previewUninstalled && onPermanentUninstall != null) {
+                    OutlinedButton(
+                        onClick = onPermanentUninstall,
+                        enabled = !isMutating && targetValid,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("permanent_uninstall_builtin_${feature.name.lowercase()}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteForever,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copot Permanen", color = MaterialTheme.colorScheme.error)
+                    }
+                }
                 OutlinedButton(
                     onClick = onExport,
                     enabled = targetValid,
@@ -394,3 +472,47 @@ internal fun singleRoleTargetSpec(role: WorkspaceRole): ModuleTargetSpec = Modul
     scope = ModuleTargetScope.BY_ROLE,
     roles = listOf(role.name)
 )
+
+internal fun evaluateFeatureUninstalledForTarget(
+    data: LedgerWorkspaceData,
+    feature: BuiltInFeatureModule,
+    target: ModuleTargetSpec,
+    registeredAccounts: List<RegisteredModuleTargetAccount>
+): Boolean {
+    val norm = target.normalized()
+    return when (norm.scope) {
+        ModuleTargetScope.ALL -> data.isFeatureUninstalled(
+            feature = feature,
+            forRole = WorkspaceRole.SUPER_USER,
+            forIdentifiers = emptySet()
+        )
+
+        ModuleTargetScope.BY_ROLE -> {
+            val previewRole = norm.roles.firstOrNull()?.let { rName ->
+                WorkspaceRole.entries.firstOrNull { it.name == rName }
+            } ?: WorkspaceRole.USER
+            data.isFeatureUninstalled(
+                feature = feature,
+                forRole = previewRole,
+                forIdentifiers = emptySet()
+            )
+        }
+
+        ModuleTargetScope.BY_ACCOUNT -> {
+            val firstKey = norm.accountKeys.firstOrNull().orEmpty()
+            if (firstKey.isBlank()) {
+                data.isFeatureUninstalled(feature)
+            } else {
+                val matchedAcct = registeredAccounts.firstOrNull {
+                    it.key.equals(firstKey, ignoreCase = true)
+                }
+                val previewRole = matchedAcct?.role ?: WorkspaceRole.USER
+                data.isFeatureUninstalled(
+                    feature = feature,
+                    forRole = previewRole,
+                    forIdentifiers = setOf(firstKey.lowercase(), firstKey.lowercase().removePrefix("@"))
+                )
+            }
+        }
+    }
+}
