@@ -676,7 +676,9 @@ private fun CustomerCard(
         customer.phone.isNotBlank() ||
         customer.address.isNotBlank()
 
-    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null && appearance.blurCardsEnabled
+    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
+        appearance.blurCardsEnabled &&
+        LocalCrystalBackdropState.current.blurredWallpaper != null
     Card(
         onClick = onOpenDetail,
         colors = CardDefaults.cardColors(
@@ -920,7 +922,9 @@ private fun ProductCard(
         line1 to line2
     }
 
-    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null && appearance.blurCardsEnabled
+    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
+        appearance.blurCardsEnabled &&
+        LocalCrystalBackdropState.current.blurredWallpaper != null
     Card(
         onClick = onOpenDetail,
         colors = CardDefaults.cardColors(

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppColorPalette
+import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.ColorHarmonyMode
 import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
 import java.io.File
@@ -261,7 +262,8 @@ object StudioWallpaperManager {
             cachedKey = ""
             cachedState = null
 
-            currentAppearance.copy(
+            currentAppearance.clearCustomThemeOverrides().copy(
+                themeMode = if (palette.isMostlyDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
                 customBackgroundImagePath = outFile.absolutePath,
                 colorPalette = AppColorPalette.CUSTOM,
                 customHue = palette.primaryHue,
@@ -650,6 +652,8 @@ private class CrystalGlassBlurNode(
 
         val resolvedTint = when {
             tintColor != Color.Unspecified -> tintColor
+            blurred == null && isDark -> Color(0xFF141C24)
+            blurred == null -> Color(0xFFF6F8FA)
             isDark -> Color(0xFF281F17)
             else -> Color(0xFFFBF3E7)
         }

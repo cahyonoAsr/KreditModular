@@ -85,8 +85,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
+import com.bukukredit.bukukredit.ui.theme.LocalAppAppearance
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
+import com.bukukredit.bukukredit.ui.theme.glassAndFrameOverlay
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 
 private val NovaMenuEasing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
@@ -145,18 +147,63 @@ fun TopNavigationMenuOverlay(
     onToggleHideBottomNavBar: (Boolean) -> Unit
 ) {
     val isHutang = appMode == AppOperatingMode.HUTANG_PIUTANG
+    val appearance = LocalAppAppearance.current
     val backdropState = LocalCrystalBackdropState.current
-    val useDarkGlass = isDarkMode || backdropState.isDark
+    val colorScheme = MaterialTheme.colorScheme
+    val useDarkGlass = isDarkMode || appearance.isDarkResolved(androidx.compose.foundation.isSystemInDarkTheme())
+    val hasCrystalWallpaper = backdropState.blurredWallpaper != null && appearance.usesNovaStudioWallpaperBackdrop
+    val isThemedGlass = !hasCrystalWallpaper && appearance.themeMode.isGlassMode && appearance.blurCardsEnabled
     val statusTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBotPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var searchQuery by remember(visible) { mutableStateOf("") }
 
-    val primaryText = if (useDarkGlass) Color(0xFFFBF7F2) else Color(0xFF1A1511)
-    val secondaryText = if (useDarkGlass) Color(0xFFCBBFB2) else Color(0xFF5D4E40)
-    val sectionLabelColor = if (useDarkGlass) Color(0xFFB5A89A) else Color(0xFF6B5B4D)
-    val emeraldAccent = if (useDarkGlass) Color(0xFF5A9A66) else Color(0xFF3E784B)
+    val primaryText = if (hasCrystalWallpaper) {
+        if (useDarkGlass) Color(0xFFFBF7F2) else Color(0xFF1A1511)
+    } else {
+        colorScheme.onSurface
+    }
+    val secondaryText = if (hasCrystalWallpaper) {
+        if (useDarkGlass) Color(0xFFCBBFB2) else Color(0xFF5D4E40)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+    val sectionLabelColor = if (hasCrystalWallpaper) {
+        if (useDarkGlass) Color(0xFFB5A89A) else Color(0xFF6B5B4D)
+    } else {
+        colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+    }
+    val emeraldAccent = if (hasCrystalWallpaper) {
+        if (useDarkGlass) Color(0xFF5A9A66) else Color(0xFF3E784B)
+    } else {
+        colorScheme.primary
+    }
     val glassTint = if (useDarkGlass) Color(0xFF281F17) else Color(0xFFFDF3E6)
     val glassAlpha = if (useDarkGlass) 0.54f else 0.56f
+    fun navCardModifier(cornerDp: androidx.compose.ui.unit.Dp): Modifier = when {
+        hasCrystalWallpaper -> Modifier.crystalGlassBackdrop(
+            cornerRadiusDp = cornerDp,
+            tintColor = glassTint,
+            tintAlpha = glassAlpha,
+            drawCrystalRim = true
+        )
+        isThemedGlass -> Modifier
+            .clip(RoundedCornerShape(cornerDp))
+            .background(colorScheme.surfaceContainerLow)
+            .glassAndFrameOverlay(
+                appearance = appearance,
+                colorScheme = colorScheme,
+                cornerRadiusDp = cornerDp,
+                drawGlassRim = true
+            )
+        else -> Modifier
+            .clip(RoundedCornerShape(cornerDp))
+            .background(colorScheme.surfaceContainerLow.copy(alpha = 1f))
+            .border(
+                width = 1.dp,
+                color = colorScheme.outlineVariant.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(cornerDp)
+            )
+    }
 
     val mainItems = remember(
         activeTabId,
@@ -440,12 +487,7 @@ fun TopNavigationMenuOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalGlassBackdrop(
-                                cornerRadiusDp = 28.dp,
-                                tintColor = glassTint,
-                                tintAlpha = glassAlpha,
-                                drawCrystalRim = true
-                            )
+                            .then(navCardModifier(28.dp))
                             .padding(horizontal = 16.dp, vertical = 14.dp)
                             .testTag("top_nav_header_card")
                     ) {
@@ -459,7 +501,11 @@ fun TopNavigationMenuOverlay(
                                     .clip(RoundedCornerShape(15.dp))
                                     .background(
                                         Brush.linearGradient(
-                                            colors = listOf(Color(0xFF6BA66E), Color(0xFF3E6F44))
+                                            colors = if (hasCrystalWallpaper) {
+                                                listOf(Color(0xFF6BA66E), Color(0xFF3E6F44))
+                                            } else {
+                                                listOf(colorScheme.primary, colorScheme.tertiary)
+                                            }
                                         )
                                     )
                                     .border(
@@ -527,12 +573,7 @@ fun TopNavigationMenuOverlay(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .crystalGlassBackdrop(
-                                cornerRadiusDp = 28.dp,
-                                tintColor = glassTint,
-                                tintAlpha = glassAlpha,
-                                drawCrystalRim = true
-                            )
+                            .then(navCardModifier(28.dp))
                             .padding(horizontal = 16.dp, vertical = 16.dp)
                             .testTag("top_nav_menu_card"),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -544,12 +585,19 @@ fun TopNavigationMenuOverlay(
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
-                                    if (useDarkGlass) Color.White.copy(alpha = 0.10f)
-                                    else Color.White.copy(alpha = 0.56f)
+                                    when {
+                                        !hasCrystalWallpaper -> colorScheme.surfaceContainerHigh.copy(alpha = if (isThemedGlass) 0.72f else 0.92f)
+                                        useDarkGlass -> Color.White.copy(alpha = 0.10f)
+                                        else -> Color.White.copy(alpha = 0.56f)
+                                    }
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = Color.White.copy(alpha = if (useDarkGlass) 0.18f else 0.82f),
+                                    color = if (hasCrystalWallpaper) {
+                                        Color.White.copy(alpha = if (useDarkGlass) 0.18f else 0.82f)
+                                    } else {
+                                        colorScheme.outlineVariant.copy(alpha = 0.75f)
+                                    },
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .padding(horizontal = 13.dp),
@@ -599,17 +647,25 @@ fun TopNavigationMenuOverlay(
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (useDarkGlass) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.72f),
+                                color = when {
+                                    !hasCrystalWallpaper -> colorScheme.primaryContainer
+                                    useDarkGlass -> Color.White.copy(alpha = 0.10f)
+                                    else -> Color.White.copy(alpha = 0.72f)
+                                },
                                 border = androidx.compose.foundation.BorderStroke(
                                     width = 0.9.dp,
-                                    color = if (useDarkGlass) Color.White.copy(alpha = 0.24f) else Color(0xFFCBBBA9)
+                                    color = when {
+                                        !hasCrystalWallpaper -> colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        useDarkGlass -> Color.White.copy(alpha = 0.24f)
+                                        else -> Color(0xFFCBBBA9)
+                                    }
                                 )
                             ) {
                                 Text(
                                     text = "BK",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = secondaryText,
+                                    color = if (hasCrystalWallpaper) secondaryText else colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
@@ -673,12 +729,7 @@ fun TopNavigationMenuOverlay(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .crystalGlassBackdrop(
-                                    cornerRadiusDp = 26.dp,
-                                    tintColor = glassTint,
-                                    tintAlpha = glassAlpha,
-                                    drawCrystalRim = true
-                                )
+                                .then(navCardModifier(26.dp))
                                 .padding(horizontal = 18.dp, vertical = 10.dp)
                                 .testTag("top_nav_bottom_controls_card")
                         ) {
@@ -828,7 +879,11 @@ private fun NovaStudioToggleRow(
         animationSpec = tween(durationMillis = 180, easing = NovaMenuEasing),
         label = "nova_toggle_track"
     )
-    val uncheckedTrack = if (useDarkGlass) Color.White.copy(alpha = 0.18f) else Color(0xFF9C8976).copy(alpha = 0.36f)
+    val uncheckedTrack = if (useDarkGlass) {
+        Color.White.copy(alpha = 0.18f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.36f)
+    }
     val trackColor = if (trackAlpha > 0.5f) accentColor else uncheckedTrack
 
     Row(

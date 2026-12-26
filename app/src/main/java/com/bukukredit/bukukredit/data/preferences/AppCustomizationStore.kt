@@ -93,6 +93,11 @@ data class CustomAppearanceThemeSpec(
             id = cleanId,
             label = cleanLabel,
             subtitle = cleanSub,
+            primaryHex = (primaryHex and 0xFFFFFFL) or 0xFF000000L,
+            secondaryHex = (secondaryHex and 0xFFFFFFL) or 0xFF000000L,
+            tertiaryHex = (tertiaryHex and 0xFFFFFFL) or 0xFF000000L,
+            backgroundHex = (backgroundHex and 0xFFFFFFL) or 0xFF000000L,
+            surfaceHex = (surfaceHex and 0xFFFFFFL) or 0xFF000000L,
             glassMaterialStyle = resolvedMat,
             blurRadiusDp = cleanBlur,
             glassSurfaceAlpha = cleanAlpha,
@@ -110,8 +115,7 @@ data class CustomAppearanceThemeSpec(
             if (clean.isEmpty()) return fallback
             val parsed = clean.toLongOrNull(16) ?: return fallback
             return when (clean.length) {
-                6 -> 0xFF000000L or parsed
-                8 -> parsed
+                6, 8 -> (parsed and 0xFFFFFFL) or 0xFF000000L
                 else -> fallback
             }
         }
@@ -899,8 +903,70 @@ data class AppAppearancePreferences(
     val customSecondaryHex: Long = 0L,
     val customTertiaryHex: Long = 0L,
     val customBackgroundHex: Long = 0L,
-    val customSurfaceHex: Long = 0L
+    val customSurfaceHex: Long = 0L,
+    val hiddenThemeIds: Set<String> = emptySet()
 ) {
+    /**
+     * Resolves whether the current appearance uses a dark surface/text polarity without
+     * depending on mid-animation color luminance.
+     */
+    fun isDarkResolved(systemDark: Boolean): Boolean = when (themeMode) {
+        AppThemeMode.SYSTEM, AppThemeMode.GLASS -> systemDark
+        AppThemeMode.LIGHT, AppThemeMode.SEPIA, AppThemeMode.GLASS_LIGHT -> false
+        AppThemeMode.DARK,
+        AppThemeMode.MIDNIGHT,
+        AppThemeMode.FOREST,
+        AppThemeMode.AMOLED,
+        AppThemeMode.NEON_CYBER,
+        AppThemeMode.GLASS_DARK,
+        AppThemeMode.AURORA_GLASS -> true
+    }
+
+    /**
+     * True only when the UI should render the Nova Studio sunlit/dusk architectural wallpaper or
+     * user-picked gallery photo and sample real bitmap slices via `.crystalGlassBackdrop(...)`.
+     * Custom JSON themes, Aurora Glass, and Standard themes use themed ambient bokeh or solid
+     * Material surfaces instead—never leaking the brown Nova Studio desk bitmap.
+     */
+    val usesNovaStudioWallpaperBackdrop: Boolean
+        get() = customBackgroundImagePath.isNotBlank() || (
+            activeCustomThemeId.isBlank() &&
+                themeMode.isGlassMode &&
+                themeMode != AppThemeMode.AURORA_GLASS &&
+                (glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS || !blurBackdropEnabled)
+            )
+
+    fun toggledDarkMode(dark: Boolean): AppAppearancePreferences {
+        val stayGlass = themeMode.isGlassMode || customBackgroundImagePath.isNotBlank()
+        val cleared = clearCustomThemeOverrides()
+        return if (stayGlass) {
+            cleared.copy(
+                themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                glassMaterialStyle = if (customBackgroundImagePath.isNotBlank() || glassMaterialStyle == GlassMaterialStyle.STANDARD) {
+                    GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS
+                } else {
+                    glassMaterialStyle
+                },
+                blurCardsEnabled = true,
+                blurNavBarEnabled = true,
+                blurBackdropEnabled = if (customBackgroundImagePath.isNotBlank()) false else blurBackdropEnabled,
+                blurRadiusDp = if (blurRadiusDp <= 0f) 18f else blurRadiusDp,
+                glassSurfaceAlpha = if (glassSurfaceAlpha >= 0.98f) 0.68f else glassSurfaceAlpha
+            )
+        } else {
+            cleared.copy(
+                themeMode = if (dark) AppThemeMode.DARK else AppThemeMode.LIGHT,
+                cardStyle = CardStylePreset.OUTLINED,
+                glassMaterialStyle = GlassMaterialStyle.STANDARD,
+                blurRadiusDp = 0f,
+                glassSurfaceAlpha = 1.0f,
+                blurCardsEnabled = false,
+                blurNavBarEnabled = false,
+                blurBackdropEnabled = false
+            )
+        }
+    }
+
     fun clearCustomThemeOverrides(): AppAppearancePreferences = copy(
         activeCustomThemeId = "",
         activeCustomThemeName = "",
@@ -917,6 +983,7 @@ data class AppAppearancePreferences(
             return if (custom.kind == AppearanceThemeKind.GLASS) {
                 copy(
                     themeMode = if (custom.isDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                    customBackgroundImagePath = "",
                     activeCustomThemeId = custom.id,
                     activeCustomThemeName = custom.label,
                     customPrimaryHex = custom.primaryHex,
@@ -941,6 +1008,7 @@ data class AppAppearancePreferences(
             } else {
                 copy(
                     themeMode = if (custom.isDark) AppThemeMode.DARK else AppThemeMode.LIGHT,
+                    customBackgroundImagePath = "",
                     activeCustomThemeId = custom.id,
                     activeCustomThemeName = custom.label,
                     customPrimaryHex = custom.primaryHex,
@@ -965,7 +1033,7 @@ data class AppAppearancePreferences(
             }
         }
         val builtIn = option.builtInMode ?: AppThemeMode.SYSTEM
-        val cleared = clearCustomThemeOverrides()
+        val cleared = clearCustomThemeOverrides().copy(customBackgroundImagePath = "")
         return if (builtIn.isGlassMode) {
             cleared.copy(
                 themeMode = builtIn,
@@ -995,6 +1063,55 @@ data class AppAppearancePreferences(
                 blurBackdropEnabled = false
             )
         }
+    }
+
+    fun filterVisibleAppearanceThemes(
+        options: List<ResolvedAppearanceThemeOption>
+    ): List<ResolvedAppearanceThemeOption> {
+        if (hiddenThemeIds.isEmpty()) return options
+        val hidden = hiddenThemeIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        return options.filterNot { it.id.trim().lowercase() in hidden }
+    }
+
+    fun deleteAppearanceTheme(
+        option: ResolvedAppearanceThemeOption,
+        allOptions: List<ResolvedAppearanceThemeOption>
+    ): AppAppearancePreferences {
+        val targetId = option.id.trim().lowercase()
+        val nextHidden = hiddenThemeIds
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet() + targetId
+        val remaining = allOptions.filterNot { it.id.trim().lowercase() in nextHidden }
+        if (!option.matchesSelection(this)) {
+            return copy(hiddenThemeIds = nextHidden)
+        }
+        val fallback = remaining.firstOrNull()
+        return if (fallback != null) {
+            copy(hiddenThemeIds = nextHidden).applyAppearanceThemeOption(fallback)
+        } else {
+            clearCustomThemeOverrides().copy(
+                themeMode = AppThemeMode.SYSTEM,
+                colorPalette = AppColorPalette.EMERALD,
+                cardStyle = CardStylePreset.OUTLINED,
+                glassMaterialStyle = GlassMaterialStyle.STANDARD,
+                blurRadiusDp = 0f,
+                glassSurfaceAlpha = 1.0f,
+                blurCardsEnabled = false,
+                blurNavBarEnabled = false,
+                blurBackdropEnabled = false,
+                customBackgroundImagePath = "",
+                hiddenThemeIds = nextHidden
+            )
+        }
+    }
+
+    fun restoreHiddenAppearanceThemes(): AppAppearancePreferences = copy(hiddenThemeIds = emptySet())
+
+    fun unhideAppearanceThemeIds(ids: Collection<String>): AppAppearancePreferences {
+        if (hiddenThemeIds.isEmpty() || ids.isEmpty()) return this
+        val toRestore = ids.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        return copy(hiddenThemeIds = hiddenThemeIds.filterNot { it.trim().lowercase() in toRestore }.toSet())
     }
     /**
      * Tahap 3: Bottom nav dock automatically floats ONLY when it is both symmetrical AND curved.
@@ -1560,6 +1677,7 @@ class AppCustomizationStore(context: Context) {
         const val SCOVER_REQUIRE_PIN = "scover_require_pin"
         const val SCOVER_KEEP_AWAKE = "scover_keep_awake"
         const val SCOVER_HIDE_BARS = "scover_hide_bars"
+        const val SCOVER_HIDDEN_THEME_IDS = "scover_hidden_theme_ids"
 
         // Crystal Glass UI & Custom Gallery Wallpaper & Declarative JSON Themes
         const val HIDE_BOTTOM_NAV_BAR = "hide_bottom_nav_bar"
@@ -1571,6 +1689,7 @@ class AppCustomizationStore(context: Context) {
         const val CUSTOM_TERTIARY_HEX = "custom_appearance_tertiary_hex"
         const val CUSTOM_BACKGROUND_HEX = "custom_appearance_background_hex"
         const val CUSTOM_SURFACE_HEX = "custom_appearance_surface_hex"
+        const val HIDDEN_APPEARANCE_THEME_IDS = "app_hidden_appearance_theme_ids"
 
         // Permanently Uninstalled Module Archive, Local JSON Overrides & Dynamic JSON Feature Bundle Checklists
         const val ARCHIVED_MODULES_JSON = "archived_modules_json_v1"
@@ -2083,8 +2202,34 @@ class AppCustomizationStore(context: Context) {
                 customSecondaryHex = kv.getLong(Keys.CUSTOM_SECONDARY_HEX, 0L),
                 customTertiaryHex = kv.getLong(Keys.CUSTOM_TERTIARY_HEX, 0L),
                 customBackgroundHex = kv.getLong(Keys.CUSTOM_BACKGROUND_HEX, 0L),
-                customSurfaceHex = kv.getLong(Keys.CUSTOM_SURFACE_HEX, 0L)
+                customSurfaceHex = kv.getLong(Keys.CUSTOM_SURFACE_HEX, 0L),
+                hiddenThemeIds = decodeNormalizedIdSet(kv.getString(Keys.HIDDEN_APPEARANCE_THEME_IDS, ""))
             )
+        }
+
+        private fun decodeNormalizedIdSet(raw: String): Set<String> {
+            val clean = raw.trim()
+            if (clean.isEmpty()) return emptySet()
+            return runCatching {
+                val arr = JSONArray(clean)
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i, "").trim().lowercase()
+                        if (item.isNotEmpty()) add(item)
+                    }
+                }
+            }.getOrDefault(emptySet())
+        }
+
+        private fun encodeNormalizedIdSet(ids: Set<String>): String {
+            if (ids.isEmpty()) return ""
+            val arr = JSONArray()
+            ids.map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
+                .forEach { arr.put(it) }
+            return arr.toString()
         }
 
         private fun writeAppearanceToBucket(kv: MmkvKvBucket, prefs: AppAppearancePreferences): AppAppearancePreferences {
@@ -2117,7 +2262,11 @@ class AppCustomizationStore(context: Context) {
                 topBoundaryGlowStrength = prefs.topBoundaryGlowStrength.coerceIn(0f, 1f),
                 customBackgroundImagePath = prefs.customBackgroundImagePath.trim(),
                 activeCustomThemeId = prefs.activeCustomThemeId.trim().take(64),
-                activeCustomThemeName = prefs.activeCustomThemeName.trim().take(64)
+                activeCustomThemeName = prefs.activeCustomThemeName.trim().take(64),
+                hiddenThemeIds = prefs.hiddenThemeIds
+                    .map { it.trim().lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
             )
             kv.write {
                 putString(Keys.THEME_MODE, sanitized.themeMode.name)
@@ -2203,6 +2352,7 @@ class AppCustomizationStore(context: Context) {
                 putLong(Keys.CUSTOM_TERTIARY_HEX, sanitized.customTertiaryHex)
                 putLong(Keys.CUSTOM_BACKGROUND_HEX, sanitized.customBackgroundHex)
                 putLong(Keys.CUSTOM_SURFACE_HEX, sanitized.customSurfaceHex)
+                putString(Keys.HIDDEN_APPEARANCE_THEME_IDS, encodeNormalizedIdSet(sanitized.hiddenThemeIds))
             }
             return sanitized
         }
@@ -2374,7 +2524,8 @@ class AppCustomizationStore(context: Context) {
                 showStoreName = kv.getBoolean(Keys.SCOVER_SHOW_STORE, true),
                 requirePinToUnlock = kv.getBoolean(Keys.SCOVER_REQUIRE_PIN, false),
                 keepScreenAwakeWhileCovered = kv.getBoolean(Keys.SCOVER_KEEP_AWAKE, false),
-                hideSystemBars = kv.getBoolean(Keys.SCOVER_HIDE_BARS, true)
+                hideSystemBars = kv.getBoolean(Keys.SCOVER_HIDE_BARS, true),
+                hiddenThemeIds = decodeNormalizedIdSet(kv.getString(Keys.SCOVER_HIDDEN_THEME_IDS, ""))
             ).sanitized()
         }
 
@@ -2400,6 +2551,7 @@ class AppCustomizationStore(context: Context) {
                 putBoolean(Keys.SCOVER_REQUIRE_PIN, sanitized.requirePinToUnlock)
                 putBoolean(Keys.SCOVER_KEEP_AWAKE, sanitized.keepScreenAwakeWhileCovered)
                 putBoolean(Keys.SCOVER_HIDE_BARS, sanitized.hideSystemBars)
+                putString(Keys.SCOVER_HIDDEN_THEME_IDS, encodeNormalizedIdSet(sanitized.hiddenThemeIds))
             }
             return sanitized
         }

@@ -5873,38 +5873,74 @@ class MainViewModel(
     private suspend fun applyCoverThemeAutoSelectIfSpecified(parsed: ModulePackageCodec.ParsedModulePackage) {
         val toggle = parsed.payload as? ModulePackageCodec.ModulePayload.FeatureToggle ?: return
         if (toggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER || toggle.uninstalled || !toggle.defaultEnabled) return
+        val incomingIds = (toggle.customCoverThemes.map { it.id } + toggle.coverThemes).distinct()
+        var currentPrefs = customizationStore.screenCoverFlow.value.unhideCoverThemeIds(incomingIds)
         val wantedId = toggle.defaultCoverThemeId.trim()
-        if (wantedId.isEmpty()) return
-        val currentPrefs = customizationStore.screenCoverFlow.value
-        val matchedCustom = toggle.customCoverThemes.firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
-        val matchedBuiltIn = com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.entries.firstOrNull {
-            it.name.equals(wantedId, ignoreCase = true)
+        if (wantedId.isNotEmpty()) {
+            currentPrefs = currentPrefs.unhideCoverThemeIds(listOf(wantedId))
+            val matchedCustom = toggle.customCoverThemes.firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
+            val matchedBuiltIn = com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme.entries.firstOrNull {
+                it.name.equals(wantedId, ignoreCase = true)
+            }
+            when {
+                matchedCustom != null -> {
+                    customizationStore.saveScreenCover(currentPrefs.copy(customThemeId = matchedCustom.id))
+                    return
+                }
+                matchedBuiltIn != null -> {
+                    customizationStore.saveScreenCover(currentPrefs.copy(theme = matchedBuiltIn, customThemeId = ""))
+                    return
+                }
+            }
         }
-        when {
-            matchedCustom != null -> {
-                customizationStore.saveScreenCover(currentPrefs.copy(customThemeId = matchedCustom.id))
-            }
-            matchedBuiltIn != null -> {
-                customizationStore.saveScreenCover(currentPrefs.copy(theme = matchedBuiltIn, customThemeId = ""))
-            }
+        if (currentPrefs != customizationStore.screenCoverFlow.value) {
+            customizationStore.saveScreenCover(currentPrefs)
         }
     }
 
     private suspend fun applyAppearanceThemeAutoSelectIfSpecified(parsed: ModulePackageCodec.ParsedModulePackage) {
         val toggle = parsed.payload as? ModulePackageCodec.ModulePayload.FeatureToggle ?: return
-        if (toggle.feature != BuiltInFeatureModule.APPEARANCE_THEME || toggle.uninstalled || !toggle.defaultEnabled) return
-        val wantedId = toggle.defaultAppearanceThemeId.trim()
-        if (wantedId.isEmpty()) return
+        if (toggle.feature != BuiltInFeatureModule.APPEARANCE_THEME) return
         val currentAppearance = customizationStore.appearanceFlow.value
-        val matchedCustom = toggle.customAppearanceThemes.firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
-        val matchedBuiltIn = com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.builtInDefaults()
-            .firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
-        val resolvedOption = when {
-            matchedCustom != null -> com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.fromCustom(matchedCustom)
-            matchedBuiltIn != null -> matchedBuiltIn
-            else -> null
-        } ?: return
-        customizationStore.saveAppearance(currentAppearance.applyAppearanceThemeOption(resolvedOption))
+        if (toggle.uninstalled || !toggle.defaultEnabled) {
+            if (currentAppearance.activeCustomThemeId.isNotBlank()) {
+                customizationStore.saveAppearance(currentAppearance.clearCustomThemeOverrides())
+            }
+            return
+        }
+        val incomingIds = toggle.customAppearanceThemes.map { it.id }
+        var nextAppearance = currentAppearance.unhideAppearanceThemeIds(incomingIds)
+        val wantedId = toggle.defaultAppearanceThemeId.trim()
+        if (wantedId.isNotEmpty()) {
+            nextAppearance = nextAppearance.unhideAppearanceThemeIds(listOf(wantedId))
+            val matchedCustom = toggle.customAppearanceThemes.firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
+            val matchedBuiltIn = com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.builtInDefaults()
+                .firstOrNull { it.id.equals(wantedId, ignoreCase = true) }
+            val resolvedOption = when {
+                matchedCustom != null -> com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.fromCustom(matchedCustom)
+                matchedBuiltIn != null -> matchedBuiltIn
+                else -> null
+            }
+            if (resolvedOption != null) {
+                customizationStore.saveAppearance(nextAppearance.applyAppearanceThemeOption(resolvedOption))
+                return
+            }
+        }
+        val activeId = nextAppearance.activeCustomThemeId.trim()
+        if (activeId.isNotEmpty()) {
+            val updatedSpec = toggle.customAppearanceThemes.firstOrNull { it.id.equals(activeId, ignoreCase = true) }
+            if (updatedSpec != null) {
+                val refreshed = com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption.fromCustom(updatedSpec)
+                customizationStore.saveAppearance(nextAppearance.applyAppearanceThemeOption(refreshed))
+                return
+            } else if (toggle.customAppearanceThemes.isNotEmpty()) {
+                customizationStore.saveAppearance(nextAppearance.clearCustomThemeOverrides())
+                return
+            }
+        }
+        if (nextAppearance != currentAppearance) {
+            customizationStore.saveAppearance(nextAppearance)
+        }
     }
 
     fun publishCatalogModuleFromJson(

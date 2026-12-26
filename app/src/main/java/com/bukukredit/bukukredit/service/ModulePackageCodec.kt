@@ -720,7 +720,23 @@ object ModulePackageCodec {
                                     val kind = AppearanceThemeKind.fromRaw(
                                         cObj.optString("kind", cObj.optString("styleType", cObj.optString("type", "GLASS")))
                                     )
-                                    val isDark = cObj.optBoolean("isDark", cObj.optBoolean("darkMode", false))
+                                    val rawBgCandidate = CustomAppearanceThemeSpec.parseHexColor(
+                                        cObj.optString("backgroundHex", cObj.optString("bgColor", "")),
+                                        0L
+                                    )
+                                    val inferredDark = if (rawBgCandidate != 0L) {
+                                        val r = ((rawBgCandidate shr 16) and 0xFF) / 255.0
+                                        val g = ((rawBgCandidate shr 8) and 0xFF) / 255.0
+                                        val b = (rawBgCandidate and 0xFF) / 255.0
+                                        (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.45
+                                    } else {
+                                        false
+                                    }
+                                    val isDark = when {
+                                        cObj.has("isDark") -> cObj.optBoolean("isDark", inferredDark)
+                                        cObj.has("darkMode") -> cObj.optBoolean("darkMode", inferredDark)
+                                        else -> inferredDark
+                                    }
                                     val defaultPrimary = if (isDark) 0xFF34D399 else 0xFF0D9488
                                     val defaultSecondary = if (isDark) 0xFF38BDF8 else 0xFF0284C7
                                     val defaultTertiary = if (isDark) 0xFFC084FC else 0xFF6366F1
@@ -1245,6 +1261,16 @@ object ModulePackageCodec {
             }
         }
 
+        val overriddenInstalledCoverKeys = installedModules.mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@mapNotNull null
+            val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePayload.FeatureToggle ?: return@mapNotNull null
+            if (parsedToggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER) return@mapNotNull null
+            val spec = mod.targetSpec()
+            if (!spec.matchesActor(forRole, forIdentifiers)) return@mapNotNull null
+            mod.moduleKey.trim().lowercase().takeIf { it.isNotEmpty() }
+        }.toSet()
+
         installedModules.forEach { mod ->
             if (!mod.enabled || mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
             val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
@@ -1258,6 +1284,7 @@ object ModulePackageCodec {
 
         catalogModules.forEach { cat ->
             if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+            if (cat.moduleKey.trim().lowercase() in overriddenInstalledCoverKeys) return@forEach
             val parsedToggle = parsePackageJson(cat.packageJson).getOrNull()?.payload
                 as? ModulePayload.FeatureToggle ?: return@forEach
             if (parsedToggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER || parsedToggle.uninstalled) return@forEach
@@ -1325,6 +1352,16 @@ object ModulePackageCodec {
             }
         }
 
+        val overriddenInstalledAppearanceKeys = installedModules.mapNotNull { mod ->
+            if (mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@mapNotNull null
+            val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
+                as? ModulePayload.FeatureToggle ?: return@mapNotNull null
+            if (parsedToggle.feature != BuiltInFeatureModule.APPEARANCE_THEME) return@mapNotNull null
+            val spec = mod.targetSpec()
+            if (!spec.matchesActor(forRole, forIdentifiers)) return@mapNotNull null
+            mod.moduleKey.trim().lowercase().takeIf { it.isNotEmpty() }
+        }.toSet()
+
         installedModules.forEach { mod ->
             if (!mod.enabled || mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
             val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
@@ -1338,6 +1375,7 @@ object ModulePackageCodec {
 
         catalogModules.forEach { cat ->
             if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
+            if (cat.moduleKey.trim().lowercase() in overriddenInstalledAppearanceKeys) return@forEach
             val parsedToggle = parsePackageJson(cat.packageJson).getOrNull()?.payload
                 as? ModulePayload.FeatureToggle ?: return@forEach
             if (parsedToggle.feature != BuiltInFeatureModule.APPEARANCE_THEME || parsedToggle.uninstalled) return@forEach

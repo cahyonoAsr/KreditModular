@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -672,7 +673,9 @@ class MainActivity : FragmentActivity() {
                 appearance = effectiveAppearance,
                 activeAppMode = activeModePref
             ) {
-                val isLightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                val systemDark = isSystemInDarkTheme()
+                val isThemeDark = effectiveAppearance.isDarkResolved(systemDark)
+                val isLightSystemBars = !isThemeDark
                 LaunchedEffect(authUser?.uid) {
                     val signedInUid = authUser?.uid
                     if (!signedInUid.isNullOrBlank()) {
@@ -690,21 +693,33 @@ class MainActivity : FragmentActivity() {
                         controller.isAppearanceLightNavigationBars = isLightSystemBars
                     }
                 }
-                val isThemeDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                 var crystalBackdropState by remember {
                     mutableStateOf(CrystalBackdropState(isDark = isThemeDark))
                 }
-                LaunchedEffect(effectiveAppearance.customBackgroundImagePath, isThemeDark) {
-                    val loaded = StudioWallpaperManager.loadBackdropState(
-                        customImagePath = effectiveAppearance.customBackgroundImagePath,
-                        isDark = isThemeDark
-                    )
-                    crystalBackdropState = crystalBackdropState.copy(
-                        sharpWallpaper = loaded.sharpWallpaper,
-                        blurredWallpaper = loaded.blurredWallpaper,
-                        isDark = loaded.isDark,
-                        isCustomPhoto = loaded.isCustomPhoto
-                    )
+                LaunchedEffect(
+                    effectiveAppearance.customBackgroundImagePath,
+                    effectiveAppearance.usesNovaStudioWallpaperBackdrop,
+                    isThemeDark
+                ) {
+                    if (!effectiveAppearance.usesNovaStudioWallpaperBackdrop) {
+                        crystalBackdropState = crystalBackdropState.copy(
+                            sharpWallpaper = null,
+                            blurredWallpaper = null,
+                            isDark = isThemeDark,
+                            isCustomPhoto = false
+                        )
+                    } else {
+                        val loaded = StudioWallpaperManager.loadBackdropState(
+                            customImagePath = effectiveAppearance.customBackgroundImagePath,
+                            isDark = isThemeDark
+                        )
+                        crystalBackdropState = crystalBackdropState.copy(
+                            sharpWallpaper = loaded.sharpWallpaper,
+                            blurredWallpaper = loaded.blurredWallpaper,
+                            isDark = loaded.isDark,
+                            isCustomPhoto = loaded.isCustomPhoto
+                        )
+                    }
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val rootW = constraints.maxWidth.coerceAtLeast(1)
@@ -1302,6 +1317,11 @@ fun BukuKreditWorkspace(
     }
     LaunchedEffect(isRegionDivisionModuleEnabled) {
         if (!isRegionDivisionModuleEnabled) isRegionDivisionModeActive = false
+    }
+    LaunchedEffect(isAppearanceThemeModuleEnabled, appearance.activeCustomThemeId) {
+        if (!isAppearanceThemeModuleEnabled && appearance.activeCustomThemeId.isNotBlank()) {
+            customizationStore.saveAppearance(appearance.clearCustomThemeOverrides())
+        }
     }
 
     val latestSoundModuleEnabled by rememberUpdatedState(isSoundModuleEnabled)
@@ -2946,13 +2966,7 @@ fun BukuKreditWorkspace(
                     topNavData?.credits?.count { it.statusEnum() == CreditStatus.ACTIVE } ?: 0
                 }
                 val overdueCustomersCountForMenu = topNavData?.totalBadDebtBadgeCount ?: 0
-                val isDarkModeSelected = appearance.themeMode == AppThemeMode.DARK ||
-                    appearance.themeMode == AppThemeMode.GLASS_DARK ||
-                    appearance.themeMode == AppThemeMode.AMOLED ||
-                    appearance.themeMode == AppThemeMode.MIDNIGHT ||
-                    appearance.themeMode == AppThemeMode.FOREST ||
-                    appearance.themeMode == AppThemeMode.NEON_CYBER ||
-                    appearance.themeMode == AppThemeMode.AURORA_GLASS
+                val isDarkModeSelected = appearance.isDarkResolved(isSystemInDarkTheme())
                 BackHandler(enabled = showTopNavMenu) {
                     showTopNavMenu = false
                 }
@@ -3026,19 +3040,7 @@ fun BukuKreditWorkspace(
                     },
                     onToggleDarkMode = { dark ->
                         coroutineScope.launch {
-                            customizationStore.saveAppearance(
-                                appearance
-                                    .clearCustomThemeOverrides()
-                                    .copy(
-                                        themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
-                                        glassMaterialStyle = com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
-                                        blurCardsEnabled = true,
-                                        blurNavBarEnabled = true,
-                                        blurBackdropEnabled = false,
-                                        blurRadiusDp = 18f,
-                                        glassSurfaceAlpha = 0.68f
-                                    )
-                            )
+                            customizationStore.saveAppearance(appearance.toggledDarkMode(dark))
                             playAppSound(SoundEvent.NAVIGATION)
                         }
                     },

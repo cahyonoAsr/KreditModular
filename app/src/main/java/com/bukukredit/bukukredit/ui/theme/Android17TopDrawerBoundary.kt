@@ -464,15 +464,18 @@ fun Android17UpwardDrawerLayout(
     val openBadDebtRegistry = LocalOpenBadDebtRegistry.current
     val badDebtCount = LocalBadDebtCount.current
     val crystalState = LocalCrystalBackdropState.current
-    val isDarkSurface = crystalState.isDark ||
-        MaterialTheme.colorScheme.background.red * 0.299f +
-            MaterialTheme.colorScheme.background.green * 0.587f +
-            MaterialTheme.colorScheme.background.blue * 0.114f < 0.45f
-    val isCrystalMode = crystalState.sharpWallpaper != null && (
-        appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ||
-            crystalState.isCustomPhoto ||
-            !appearance.blurBackdropEnabled
+    val isDarkSurface = appearance.isDarkResolved(androidx.compose.foundation.isSystemInDarkTheme()) || crystalState.isDark
+    val isCrystalMode = crystalState.blurredWallpaper != null && appearance.usesNovaStudioWallpaperBackdrop
+    val isThemedGlass = !isCrystalMode && appearance.themeMode.isGlassMode && appearance.blurCardsEnabled
+    val topBarScheme = MaterialTheme.colorScheme
+    val topBarBorder = when {
+        isCrystalMode -> null
+        isThemedGlass -> null
+        else -> androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = topBarScheme.outlineVariant.copy(alpha = 0.72f)
         )
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Floating Frosted Top Boundary Capsule (left title, right Macet (N) pill + far-right circular GridView nav trigger)
@@ -486,15 +489,30 @@ fun Android17UpwardDrawerLayout(
                     bottom = 0.dp
                 )
                 .then(
-                    if (isCrystalMode) {
-                        Modifier.crystalGlassBackdrop(
+                    when {
+                        isCrystalMode -> Modifier.crystalGlassBackdrop(
                             cornerRadiusDp = 24.dp,
                             drawCrystalRim = true
                         )
-                    } else {
-                        Modifier
+                        isThemedGlass -> Modifier
                             .clip(RoundedCornerShape(24.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f))
+                            .background(topBarScheme.surfaceContainerLow)
+                            .glassAndFrameOverlay(
+                                appearance = appearance,
+                                colorScheme = topBarScheme,
+                                cornerRadiusDp = 24.dp,
+                                drawGlassRim = true
+                            )
+                        else -> Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(topBarScheme.surfaceContainerLow.copy(alpha = 1f))
+                            .then(
+                                if (topBarBorder != null) {
+                                    Modifier.border(topBarBorder, RoundedCornerShape(24.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                     }
                 )
                 .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -529,11 +547,14 @@ fun Android17UpwardDrawerLayout(
                 }
                 Row(
                     modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { openBadDebtRegistry() }
+                        .padding(vertical = 5.dp)
                         .height(38.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(macetBg)
                         .border(width = 1.dp, color = macetBorder, shape = RoundedCornerShape(16.dp))
-                        .clickable { openBadDebtRegistry() }
                         .padding(horizontal = 11.dp)
                         .testTag("floating_top_macet_button"),
                     verticalAlignment = Alignment.CenterVertically
@@ -557,37 +578,44 @@ fun Android17UpwardDrawerLayout(
 
             if (openTopNavigation != null) {
                 Spacer(modifier = Modifier.width(8.dp))
-                val navBtnBg = if (isDarkSurface) {
-                    Color(0xFF2B3137).copy(alpha = 0.88f)
-                } else {
-                    Color(0xFFFAF6EE).copy(alpha = 0.92f)
+                val navBtnBg = when {
+                    isCrystalMode && isDarkSurface -> Color(0xFF2B3137).copy(alpha = 0.88f)
+                    isCrystalMode -> Color(0xFFFAF6EE).copy(alpha = 0.92f)
+                    else -> topBarScheme.surfaceContainerHigh.copy(alpha = if (isThemedGlass) 0.88f else 1f)
                 }
-                val navBtnBorder = if (isDarkSurface) {
-                    Color.White.copy(alpha = 0.24f)
-                } else {
-                    Color.White.copy(alpha = 0.78f)
+                val navBtnBorder = when {
+                    isCrystalMode && isDarkSurface -> Color.White.copy(alpha = 0.24f)
+                    isCrystalMode -> Color.White.copy(alpha = 0.78f)
+                    else -> topBarScheme.outlineVariant.copy(alpha = 0.82f)
                 }
-                val navBtnTint = if (isDarkSurface) {
-                    Color(0xFFF3F5F7)
-                } else {
-                    Color(0xFF202224)
+                val navBtnTint = when {
+                    isCrystalMode && isDarkSurface -> Color(0xFFF3F5F7)
+                    isCrystalMode -> Color(0xFF202224)
+                    else -> topBarScheme.onSurface
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(CircleShape)
-                        .background(navBtnBg)
-                        .border(width = 1.dp, color = navBtnBorder, shape = CircleShape)
                         .clickable { openTopNavigation() }
                         .testTag("floating_top_nav_trigger"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GridView,
-                        contentDescription = "Buka Navigasi Atas",
-                        tint = navBtnTint,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(navBtnBg)
+                            .border(width = 1.dp, color = navBtnBorder, shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GridView,
+                            contentDescription = "Buka Navigasi Atas",
+                            tint = navBtnTint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -602,7 +630,7 @@ fun Android17UpwardDrawerLayout(
                 content = drawerContent
             )
         } else {
-            // Legacy full-width edge-to-edge precision curved drawer sheet for classic non-glass themes
+            // Precision curved top boundary drawer host for Aurora/JSON Glass & crisp Standard themes
             PrecisionTopBoundaryDrawerHost(
                 activeTriggerKey = activeTabKey,
                 appearance = appearance,

@@ -297,4 +297,183 @@ class AppearanceThemeJsonModuleTest {
         assertEquals(0f, appliedStandard.blurRadiusDp, 0.01f)
         assertTrue(standardJson.matchesSelection(appliedStandard))
     }
+
+    @Test
+    fun themeStability_backdropGating_darkPolarity_hexOpacity_andCatalogShadowing() {
+        val parsed = ModulePackageCodec.parsePackageJson(updatedAppearanceJson).getOrThrow()
+        val options = ModulePackageCodec.resolveActiveAppearanceThemeOptions(
+            forRole = WorkspaceRole.SUPER_USER,
+            forIdentifiers = setOf("owner@toko.id"),
+            installedModules = listOf(
+                InstalledWorkspaceModule(
+                    id = "builtin_appearance_theme",
+                    moduleKey = "builtin_appearance_theme",
+                    name = parsed.name,
+                    description = parsed.description,
+                    version = parsed.version,
+                    category = AppModuleCategory.FEATURE_TOGGLE.name,
+                    packageJson = parsed.normalizedJson,
+                    enabled = true
+                )
+            ),
+            catalogModules = emptyList()
+        )
+
+        // 1. Default SYSTEM appearance does NOT use Nova Studio wallpaper; built-in GLASS_LIGHT does; Aurora & JSON themes do NOT
+        val defaultSystem = AppAppearancePreferences()
+        assertFalse(defaultSystem.usesNovaStudioWallpaperBackdrop)
+        assertFalse(defaultSystem.isDarkResolved(systemDark = false))
+        assertTrue(defaultSystem.isDarkResolved(systemDark = true))
+
+        val builtInGlassLight = options.first { it.id == AppThemeMode.GLASS_LIGHT.name }
+        val defaultGlass = defaultSystem.applyAppearanceThemeOption(builtInGlassLight)
+        assertTrue(defaultGlass.usesNovaStudioWallpaperBackdrop)
+        assertFalse(defaultGlass.isDarkResolved(systemDark = false))
+        assertFalse(defaultGlass.isDarkResolved(systemDark = true))
+
+        val aurora = options.first { it.id == AppThemeMode.AURORA_GLASS.name }
+        val auroraPrefs = defaultGlass.applyAppearanceThemeOption(aurora)
+        assertFalse(auroraPrefs.usesNovaStudioWallpaperBackdrop)
+        assertTrue(auroraPrefs.isDarkResolved(systemDark = false))
+
+        val jsonGlass = options.first { it.id == "kaca_giok_imperial" }
+        val jsonGlassPrefs = defaultGlass.copy(customBackgroundImagePath = "/tmp/old_photo.jpg")
+            .applyAppearanceThemeOption(jsonGlass)
+        assertEquals("", jsonGlassPrefs.customBackgroundImagePath)
+        assertFalse(jsonGlassPrefs.usesNovaStudioWallpaperBackdrop)
+        assertTrue(jsonGlassPrefs.isDarkResolved(systemDark = false))
+
+        val jsonStandard = options.first { it.id == "standar_gading_klasik" }
+        val jsonStandardPrefs = jsonGlassPrefs.applyAppearanceThemeOption(jsonStandard)
+        assertFalse(jsonStandardPrefs.usesNovaStudioWallpaperBackdrop)
+        assertFalse(jsonStandardPrefs.isDarkResolved(systemDark = true))
+
+        // 2. toggledDarkMode keeps Standard as Standard and preserves gallery wallpaper path
+        val toggledToDarkStandard = jsonStandardPrefs.toggledDarkMode(true)
+        assertEquals(AppThemeMode.DARK, toggledToDarkStandard.themeMode)
+        assertEquals("", toggledToDarkStandard.activeCustomThemeId)
+        assertFalse(toggledToDarkStandard.usesNovaStudioWallpaperBackdrop)
+
+        val galleryPrefs = defaultGlass.copy(
+            themeMode = AppThemeMode.GLASS_LIGHT,
+            customBackgroundImagePath = "/tmp/custom_wall.jpg"
+        )
+        val galleryDark = galleryPrefs.toggledDarkMode(true)
+        assertEquals(AppThemeMode.GLASS_DARK, galleryDark.themeMode)
+        assertEquals("/tmp/custom_wall.jpg", galleryDark.customBackgroundImagePath)
+        assertTrue(galleryDark.usesNovaStudioWallpaperBackdrop)
+
+        // 3. Opaque hex color normalization & inferred dark mode when isDark is omitted in JSON
+        assertEquals(
+            0xFF10B981L,
+            com.bukukredit.bukukredit.data.preferences.CustomAppearanceThemeSpec.parseHexColor("#0010B981", 0L)
+        )
+        val darkNoFlagJson = """
+            {
+              "schemaVersion": 1,
+              "moduleKey": "builtin_appearance_theme",
+              "name": "Tema Tes",
+              "description": "Tes inferensi gelap",
+              "category": "FEATURE_TOGGLE",
+              "version": "1.0.0",
+              "payload": {
+                "featureKey": "APPEARANCE_THEME",
+                "defaultEnabled": true,
+                "customThemes": [
+                  {
+                    "id": "tema_gelap_otomatis",
+                    "label": "Gelap Otomatis",
+                    "kind": "STANDARD",
+                    "backgroundHex": "#090B14",
+                    "surfaceHex": "#141828"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val inferredFt = ModulePackageCodec.parsePackageJson(darkNoFlagJson).getOrThrow().payload
+            as ModulePackageCodec.ModulePayload.FeatureToggle
+        assertTrue(inferredFt.customAppearanceThemes.single().isDark)
+
+        // 4. Disabled installed builtin_appearance_theme shadows catalog module with same key
+        val disabledInstalled = InstalledWorkspaceModule(
+            id = "builtin_appearance_theme",
+            moduleKey = "builtin_appearance_theme",
+            name = "Disabled",
+            category = AppModuleCategory.FEATURE_TOGGLE.name,
+            packageJson = parsed.normalizedJson,
+            enabled = false
+        )
+        val catalogEntry = AppCatalogModule(
+            id = "builtin_appearance_theme",
+            moduleKey = "builtin_appearance_theme",
+            name = parsed.name,
+            category = AppModuleCategory.FEATURE_TOGGLE.name,
+            packageJson = parsed.normalizedJson,
+            active = true
+        )
+        val shadowedOptions = ModulePackageCodec.resolveActiveAppearanceThemeOptions(
+            forRole = WorkspaceRole.SUPER_USER,
+            forIdentifiers = setOf("owner@toko.id"),
+            installedModules = listOf(disabledInstalled),
+            catalogModules = listOf(catalogEntry)
+        )
+        assertTrue(shadowedOptions.none { it.isCustomJson })
+    }
+
+    @Test
+    fun deleteAppearanceThemes_deletesBuiltInAndJsonWithFallbackAndRestore() {
+        val parsed = ModulePackageCodec.parsePackageJson(updatedAppearanceJson).getOrThrow()
+        val installed = InstalledWorkspaceModule(
+            id = "builtin_appearance_theme",
+            moduleKey = "builtin_appearance_theme",
+            name = parsed.name,
+            description = parsed.description,
+            version = parsed.version,
+            category = AppModuleCategory.FEATURE_TOGGLE.name,
+            packageJson = parsed.normalizedJson,
+            enabled = true
+        )
+        val allOptions = ModulePackageCodec.resolveActiveAppearanceThemeOptions(
+            forRole = WorkspaceRole.SUPER_USER,
+            forIdentifiers = setOf("owner@toko.id"),
+            installedModules = listOf(installed),
+            catalogModules = emptyList()
+        )
+        val jsonGlass = allOptions.first { it.id == "kaca_giok_imperial" }
+        val builtInLight = allOptions.first { it.id == AppThemeMode.LIGHT.name }
+
+        // 1. Activate JSON theme, then delete it -> automatically falls back to first remaining theme
+        var prefs = AppAppearancePreferences().applyAppearanceThemeOption(jsonGlass)
+        prefs = prefs.deleteAppearanceTheme(jsonGlass, allOptions)
+        assertTrue("kaca_giok_imperial" in prefs.hiddenThemeIds)
+        var visible = prefs.filterVisibleAppearanceThemes(allOptions)
+        assertEquals(allOptions.size - 1, visible.size)
+        assertTrue(visible.none { it.id == "kaca_giok_imperial" })
+        assertTrue(visible.first().matchesSelection(prefs))
+
+        // 2. Delete a built-in theme (LIGHT) as well
+        prefs = prefs.deleteAppearanceTheme(builtInLight, allOptions)
+        visible = prefs.filterVisibleAppearanceThemes(allOptions)
+        assertEquals(allOptions.size - 2, visible.size)
+        assertTrue(visible.none { it.id == AppThemeMode.LIGHT.name })
+
+        // 3. Re-importing JSON unhides IDs included in the package, while keeping other deletions intact
+        prefs = prefs.unhideAppearanceThemeIds(listOf("kaca_giok_imperial"))
+        visible = prefs.filterVisibleAppearanceThemes(allOptions)
+        assertTrue(visible.any { it.id == "kaca_giok_imperial" })
+        assertTrue(visible.none { it.id == AppThemeMode.LIGHT.name })
+
+        // 4. Deleting ALL remaining themes leaves empty visible list and resets safely to SYSTEM fallback
+        for (opt in allOptions) {
+            prefs = prefs.deleteAppearanceTheme(opt, allOptions)
+        }
+        assertTrue(prefs.filterVisibleAppearanceThemes(allOptions).isEmpty())
+        assertEquals(AppThemeMode.SYSTEM, prefs.themeMode)
+        assertEquals("", prefs.activeCustomThemeId)
+
+        // 5. Restoring brings back all themes
+        prefs = prefs.restoreHiddenAppearanceThemes()
+        assertEquals(allOptions.size, prefs.filterVisibleAppearanceThemes(allOptions).size)
+    }
 }

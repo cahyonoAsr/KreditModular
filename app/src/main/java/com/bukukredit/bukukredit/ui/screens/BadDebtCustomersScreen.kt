@@ -89,9 +89,11 @@ import com.bukukredit.bukukredit.data.model.Customer
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.SharedBadDebtCustomer
 import com.bukukredit.bukukredit.ui.theme.JetBrainsMonoFontFamily
+import com.bukukredit.bukukredit.ui.theme.LocalAppAppearance
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
+import com.bukukredit.bukukredit.ui.theme.glassAndFrameOverlay
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import com.bukukredit.bukukredit.util.rememberDecodedImageBitmap
@@ -179,11 +181,11 @@ fun BadDebtCustomersModal(
         }
     }
 
+    val appearance = LocalAppAppearance.current
     val crystalState = LocalCrystalBackdropState.current
-    val isDark = crystalState.isDark ||
-        MaterialTheme.colorScheme.background.red * 0.299f +
-            MaterialTheme.colorScheme.background.green * 0.587f +
-            MaterialTheme.colorScheme.background.blue * 0.114f < 0.45f
+    val isDark = appearance.isDarkResolved(androidx.compose.foundation.isSystemInDarkTheme())
+    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop && crystalState.blurredWallpaper != null
+    val isThemedGlass = !hasCrystalBlur && appearance.themeMode.isGlassMode && appearance.blurCardsEnabled
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -193,11 +195,32 @@ fun BadDebtCustomersModal(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.90f)
-                .crystalGlassBackdrop(
-                    cornerRadiusDp = 28.dp,
-                    tintColor = if (isDark) Color(0xFF1A1F24) else Color(0xFFFDFBF7),
-                    tintAlpha = if (isDark) 0.88f else 0.90f,
-                    drawCrystalRim = true
+                .then(
+                    when {
+                        hasCrystalBlur -> Modifier.crystalGlassBackdrop(
+                            cornerRadiusDp = 28.dp,
+                            tintColor = if (isDark) Color(0xFF1A1F24) else Color(0xFFFDFBF7),
+                            tintAlpha = if (isDark) 0.88f else 0.90f,
+                            drawCrystalRim = true
+                        )
+                        isThemedGlass -> Modifier
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .glassAndFrameOverlay(
+                                appearance = appearance,
+                                colorScheme = MaterialTheme.colorScheme,
+                                cornerRadiusDp = 28.dp,
+                                drawGlassRim = true
+                            )
+                        else -> Modifier
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 1f))
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(28.dp)
+                            )
+                    }
                 )
                 .padding(16.dp)
                 .testTag("bad_debt_registry_modal")

@@ -400,8 +400,9 @@ fun DashboardScreen(
                 )
             }
         }
-        val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null &&
-            appearance.blurCardsEnabled
+        val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
+            appearance.blurCardsEnabled &&
+            com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null
         Column(
             modifier = Modifier
                 .fillMaxSize()

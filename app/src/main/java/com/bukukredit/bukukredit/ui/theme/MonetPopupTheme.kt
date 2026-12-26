@@ -504,7 +504,8 @@ fun MonetPopupContainer(
     val tintScale = appearance.popupMonetTintStrength.coerceIn(0.15f, 1f)
     val blurGlowScale = appearance.popupBlurIntensity.coerceIn(0f, 1f)
 
-    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null
+    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
+        LocalCrystalBackdropState.current.blurredWallpaper != null
 
     MaterialTheme(colorScheme = readableScheme) {
         Surface(

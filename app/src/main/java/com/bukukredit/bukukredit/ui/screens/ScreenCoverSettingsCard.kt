@@ -16,23 +16,34 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog as AlertDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -66,8 +77,10 @@ fun ScreenCoverSettingsContent(
     availableOptions: List<ResolvedCoverThemeOption> = ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) },
     onUpdatePrefs: (ScreenCoverPreferences) -> Unit,
     onLaunchNow: () -> Unit,
-    onLaunchOptionPreview: (ResolvedCoverThemeOption) -> Unit
+    onLaunchOptionPreview: (ResolvedCoverThemeOption) -> Unit,
+    onMessage: (String) -> Unit = {}
 ) {
+    var pendingDeleteOption by remember { mutableStateOf<ResolvedCoverThemeOption?>(null) }
     val swipeShield = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -151,135 +164,236 @@ fun ScreenCoverSettingsContent(
         val effectiveOptions = availableOptions.ifEmpty {
             ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) }
         }
-        val selectedOption = effectiveOptions.firstOrNull { it.matchesSelection(prefs) }
+        val visibleOptions = remember(effectiveOptions, prefs.hiddenThemeIds) {
+            prefs.filterVisibleCoverThemes(effectiveOptions)
+        }
+        val hiddenCount = (effectiveOptions.size - visibleOptions.size).coerceAtLeast(0)
+        val selectedOption = visibleOptions.firstOrNull { it.matchesSelection(prefs) }
         val activeIsPureBlackClock = selectedOption?.isPureBlackClock ?: prefs.theme.isPureBlackClock
-        val animatedCount = effectiveOptions.count { !it.isPureBlackClock }
-        val hasPureBlackClock = effectiveOptions.any { it.isPureBlackClock }
-        val jsonCustomCount = effectiveOptions.count { it.isCustomJson }
+        val animatedCount = visibleOptions.count { !it.isPureBlackClock }
+        val hasPureBlackClock = visibleOptions.any { it.isPureBlackClock }
+        val jsonCustomCount = visibleOptions.count { it.isCustomJson }
         val jsonSuffix = if (jsonCustomCount > 0) " • $jsonCustomCount JSON" else ""
         Text(
             text = if (hasPureBlackClock && animatedCount > 0) {
                 "Pilih Tema ($animatedCount Animasi + 1 Jam Hitam$jsonSuffix)"
             } else {
-                "Pilih Tema (${effectiveOptions.size} Tema$jsonSuffix)"
+                "Pilih Tema (${visibleOptions.size} Tema$jsonSuffix)"
             },
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            effectiveOptions.forEachIndexed { index, option ->
-                val selected = option.matchesSelection(prefs)
-                val badgeLabel = when {
-                    option.badge.isNotBlank() -> option.badge
-                    option.isPureBlackClock -> "AMOLED"
-                    else -> "Tema ${index + 1}"
-                }
-                Surface(
-                    onClick = {
-                        if (option.customSpec != null) {
-                            onUpdatePrefs(prefs.copy(customThemeId = option.customSpec.id))
-                        } else {
-                            onUpdatePrefs(
-                                prefs.copy(
-                                    theme = option.builtInTheme ?: ScreenCoverTheme.AURORA_SILK,
-                                    customThemeId = ""
-                                )
-                            )
-                        }
-                    },
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    border = BorderStroke(
-                        width = if (selected) 1.5.dp else 1.dp,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else if (option.isCustomJson) {
-                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        }
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("screen_cover_theme_${option.id}")
+        if (visibleOptions.isEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ScreenCoverResolvedThemeMiniPreview(
-                            option = option,
-                            modifier = Modifier.size(width = 62.dp, height = 44.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = badgeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (option.isCustomJson) {
-                                        MaterialTheme.colorScheme.tertiary
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                )
-                                Text(
-                                    text = option.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
+                    Text(
+                        text = "Semua tema penutup layar telah dihapus dari daftar.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hiddenCount > 0) {
+                        OutlinedButton(
+                            onClick = {
+                                onUpdatePrefs(prefs.restoreHiddenCoverThemes())
+                                onMessage("$hiddenCount tema penutup layar dipulihkan")
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("screen_cover_restore_hidden_themes")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pulihkan $hiddenCount Tema Terhapus")
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                visibleOptions.forEachIndexed { index, option ->
+                    val selected = option.matchesSelection(prefs)
+                    val badgeLabel = when {
+                        option.badge.isNotBlank() -> option.badge
+                        option.isPureBlackClock -> "AMOLED"
+                        else -> "Tema ${index + 1}"
+                    }
+                    Surface(
+                        onClick = {
+                            if (option.customSpec != null) {
+                                onUpdatePrefs(prefs.copy(customThemeId = option.customSpec.id))
+                            } else {
+                                onUpdatePrefs(
+                                    prefs.copy(
+                                        theme = option.builtInTheme ?: ScreenCoverTheme.AURORA_SILK,
+                                        customThemeId = ""
+                                    )
                                 )
                             }
-                            Text(
-                                text = option.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                        },
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else if (option.isCustomJson) {
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            }
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("screen_cover_theme_${option.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ScreenCoverResolvedThemeMiniPreview(
+                                option = option,
+                                modifier = Modifier.size(width = 62.dp, height = 44.dp)
                             )
-                        }
-                        if (selected) {
-                            Surface(
-                                onClick = { onLaunchOptionPreview(option) },
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
                                     Text(
-                                        text = "Coba",
+                                        text = badgeLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = if (option.isCustomJson) {
+                                            MaterialTheme.colorScheme.tertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                    Text(
+                                        text = option.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                 }
+                                Text(
+                                    text = option.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selected) {
+                                Surface(
+                                    onClick = { onLaunchOptionPreview(option) },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Coba",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { pendingDeleteOption = option },
+                                modifier = Modifier.testTag("screen_cover_delete_theme_${option.id.lowercase()}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Hapus tema ${option.label}",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
                 }
             }
+
+            if (hiddenCount > 0) {
+                TextButton(
+                    onClick = {
+                        onUpdatePrefs(prefs.restoreHiddenCoverThemes())
+                        onMessage("$hiddenCount tema penutup layar dipulihkan")
+                    },
+                    modifier = Modifier.testTag("screen_cover_restore_hidden_themes")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Pulihkan $hiddenCount Tema Terhapus")
+                }
+            }
+        }
+
+        val targetToDelete = pendingDeleteOption
+        if (targetToDelete != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDeleteOption = null },
+                title = { Text("Hapus Tema Penutup Layar?") },
+                text = {
+                    val activeNote = if (targetToDelete.matchesSelection(prefs)) {
+                        " Tema aktif akan otomatis dialihkan ke tema lain yang tersisa."
+                    } else {
+                        ""
+                    }
+                    Text("Tema \"${targetToDelete.label}\" akan dihapus dari daftar tema.$activeNote")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onUpdatePrefs(prefs.deleteCoverTheme(targetToDelete, effectiveOptions))
+                            onMessage("Tema \"${targetToDelete.label}\" dihapus")
+                            pendingDeleteOption = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier.testTag("screen_cover_confirm_delete_theme")
+                    ) {
+                        Text("Hapus")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteOption = null }) {
+                        Text("Batal")
+                    }
+                }
+            )
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))

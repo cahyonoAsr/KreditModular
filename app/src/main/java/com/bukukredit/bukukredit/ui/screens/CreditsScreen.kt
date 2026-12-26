@@ -852,8 +852,9 @@ private fun CreditContractCard(
         DueUrgency.UPCOMING -> Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, row.frequencyLabel)
     }
 
-    val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null &&
-        appearance.blurCardsEnabled
+    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
+        appearance.blurCardsEnabled &&
+        com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null
     Card(
         colors = CardDefaults.cardColors(
             containerColor = if (hasCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow
