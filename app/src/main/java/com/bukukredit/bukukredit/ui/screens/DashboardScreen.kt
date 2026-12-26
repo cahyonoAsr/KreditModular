@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -123,6 +124,7 @@ fun DashboardScreen(
     onOpenReports: () -> Unit,
     onOpenSettings: () -> Unit,
     onQuickPayCredit: (CreditContract) -> Unit,
+    onPayInstallment: (credit: CreditContract, amount: Long, method: com.bukukredit.bukukredit.data.model.PaymentMethod, notes: String) -> Unit = { _, _, _, _ -> },
     onOpenNewCredit: () -> Unit,
     onOpenNewHutang: () -> Unit = {},
     onOpenReceipt: (CashflowEntry) -> Unit,
@@ -163,6 +165,8 @@ fun DashboardScreen(
     var activeDynamicBundle by remember {
         mutableStateOf<Pair<com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule, com.bukukredit.bukukredit.service.ModulePackageCodec.ModulePayload.FeatureBundle>?>(null)
     }
+    var payDialogCredit by remember { mutableStateOf<CreditContract?>(null) }
+    var lastPaidCreditId by remember { mutableStateOf<String?>(null) }
 
     val userAccountsForFilter = remember(data.allStaffAccounts) {
         data.allStaffAccounts.filter { it.roleEnum() == WorkspaceRole.USER }
@@ -417,6 +421,9 @@ fun DashboardScreen(
         val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null &&
             appearance.blurCardsEnabled
         val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val dynamicWidgetListHeight = (maxHeight - floatingTopClearance - bottomClearance - 305.dp)
+                .coerceIn(280.dp, 540.dp)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -479,9 +486,7 @@ fun DashboardScreen(
                             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BALANCE_PRIVACY_EYE)) {
                                 IconButton(
                                     onClick = { onToggleHideBalances(!appearance.hideBalancesOnDashboard) },
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("dashboard_privacy_eye_button")
+                                    modifier = Modifier.testTag("dashboard_privacy_eye_button")
                                 ) {
                                     Icon(
                                         imageVector = if (appearance.hideBalancesOnDashboard) {
@@ -509,7 +514,7 @@ fun DashboardScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     AnimatedRupiahText(
                         targetAmount = data.totalOutstandingReceivables,
                         masked = appearance.hideBalancesOnDashboard,
@@ -519,147 +524,23 @@ fun DashboardScreen(
                         fontWeight = FontWeight.Bold,
                         fontFamily = JetBrainsMonoFontFamily
                     )
-
-                    if (isHutangMode) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                "Harian: ${data.dailyActiveCount}",
-                                "Mingguan: ${data.weeklyActiveCount}",
-                                "Bulanan: ${data.monthlyActiveCount}"
-                            ).forEach { chipText ->
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(999.dp)
-                                ) {
-                                    Text(
-                                        text = chipText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    val canShowCreditsShortcut = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_MODE) ||
-                        data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.HUTANG_PIUTANG)
-                    val canShowReportsShortcut = data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.REPORTS_TAB)
-                    if (appearance.showQuickActions && (canShowCreditsShortcut || canShowReportsShortcut)) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (canShowCreditsShortcut) {
-                                if (data.permissions.canCreateCredit) {
-                                    Button(
-                                        onClick = {
-                                            playSound(SoundEvent.NAVIGATION)
-                                            if (isHutangMode) onOpenNewHutang() else onOpenNewCredit()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        ),
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(appearance.buttonSize.heightDp.dp)
-                                            .tactilePressScale()
-                                            .testTag(if (isHutangMode) "dashboard_new_hutang_button" else "dashboard_new_credit_button")
-                                    ) {
-                                        PackButtonIcon(
-                                            action = ButtonActionIcon.ADD_NEW,
-                                            isHutangMode = isHutangMode,
-                                            iconSize = 18.dp
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(if (isHutangMode) "Hutang Baru" else "Kredit Baru", maxLines = 1)
-                                    }
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            playSound(SoundEvent.NAVIGATION)
-                                            onOpenCredits()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        ),
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(appearance.buttonSize.heightDp.dp)
-                                            .tactilePressScale()
-                                            .testTag("dashboard_due_credits_button")
-                                    ) {
-                                        PackButtonIcon(
-                                            action = ButtonActionIcon.PAY_INSTALLMENT,
-                                            isHutangMode = isHutangMode,
-                                            iconSize = 18.dp
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Tagihan Aktif", maxLines = 1)
-                                    }
-                                }
-                            }
-                            if (canShowReportsShortcut) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        playSound(SoundEvent.NAVIGATION)
-                                        onOpenReports()
-                                    },
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = Color.White.copy(alpha = 0.18f),
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    shape = MaterialTheme.shapes.small,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(appearance.buttonSize.heightDp.dp)
-                                        .tactilePressScale()
-                                        .testTag("dashboard_open_reports_button")
-                                ) {
-                                    PackButtonIcon(
-                                        action = ButtonActionIcon.CASHFLOW_REPORTS,
-                                        isHutangMode = isHutangMode,
-                                        iconSize = 18.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Arus Kas", maxLines = 1)
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
-            // 2. SIDE-BY-SIDE ATTRACTIVE DROPDOWN FILTERS: Semua Wilayah & Semua Data
-            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_FILTERS)) {
-                DashboardDualFilterSection(
+            // 2. Modul Widget Pembayaran Kredit & Piutang (Harian, Mingguan, Bulanan) — Scrollable, Bayar, Cetak Struk & Ingat Posisi
+            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET)) {
+                DashboardPaymentWidget(
                     data = data,
-                    userAccountsForFilter = userAccountsForFilter,
-                    collectorAccountsForSuperUser = collectorAccountsForSuperUser,
-                    myCollectorsForUser = myCollectorsForUser,
-                    onSelectFilter = { filterKey ->
+                    lastPaidCreditId = lastPaidCreditId,
+                    onPayClick = { credit ->
                         playSound(SoundEvent.NAVIGATION)
-                        onSelectSuperUserTenantFilter(filterKey)
-                    }
-                )
-            }
-
-            // 2b. Pendaftaran Super User baru aktif otomatis 7 hari tanpa antrean persetujuan manual.
-
-            // 3. Daily Remittance (Setoran Harian) Entry Card (gated by built-in module toggle)
-            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DAILY_REMITTANCE)) {
-                DailyRemittanceEntryCard(
-                    data = data,
-                    onOpenSheet = onOpenDailyRemittance
+                        payDialogCredit = credit
+                    },
+                    onPrintReceiptClick = { receipt ->
+                        playSound(SoundEvent.NAVIGATION)
+                        onOpenReceipt(receipt)
+                    },
+                    listViewportHeight = dynamicWidgetListHeight
                 )
             }
 
@@ -974,6 +855,19 @@ fun DashboardScreen(
                 )
             }
         }
+        }
+    }
+
+    payDialogCredit?.let { target ->
+        PayInstallmentDialog(
+            credit = target,
+            onDismiss = { payDialogCredit = null },
+            onConfirm = { amount, method, notes ->
+                lastPaidCreditId = target.id
+                payDialogCredit = null
+                onPayInstallment(target, amount, method, notes)
+            }
+        )
     }
 
     activeDynamicBundle?.let { (mod, bundle) ->

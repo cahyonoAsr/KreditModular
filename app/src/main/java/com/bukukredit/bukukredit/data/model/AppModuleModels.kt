@@ -204,7 +204,14 @@ enum class BuiltInFeatureModule(
     DAILY_REMITTANCE(
         docId = "builtin_daily_remittance",
         title = "Setoran Harian",
-        description = "Rekonsiliasi & verifikasi setoran kasir/kolektor di Beranda, Laporan & Menu.",
+        description = "Rekonsiliasi & verifikasi setoran kasir/kolektor di Laporan & Menu.",
+        defaultEnabled = true,
+        group = BuiltInFeatureGroup.TRANSAKSI
+    ),
+    DASHBOARD_PAYMENT_WIDGET(
+        docId = "builtin_dashboard_payment_widget",
+        title = "Widget Pembayaran Beranda",
+        description = "Widget tagihan Kredit & Piutang (Harian, Mingguan, Bulanan) di Beranda dengan bayar cepat, cetak struk & ingat posisi scroll.",
         defaultEnabled = true,
         group = BuiltInFeatureGroup.TRANSAKSI
     ),

@@ -2343,6 +2343,31 @@ fun BukuKreditWorkspace(
                                                 initialPayCredit = credit
                                                 selectTab(AppTab.CREDITS)
                                             },
+                                            onPayInstallment = { credit, amount, method, notes ->
+                                                viewModel.recordInstallmentPayment(credit, amount, method, notes) { receipt ->
+                                                    val targetPrinter = printerSettings.savedPrinter
+                                                    if (isThermalPrinterModuleEnabled &&
+                                                        printerSettings.autoPrintOnPayment &&
+                                                        targetPrinter != null &&
+                                                        printerManager.hasPermissions()
+                                                    ) {
+                                                        coroutineScope.launch {
+                                                            printerManager.printReceipt(
+                                                                printerAddress = targetPrinter.address,
+                                                                entry = receipt,
+                                                                profile = data.profile,
+                                                                relatedCredit = credit,
+                                                                nextDueDateMillis = receipt.nextDueDateMillis,
+                                                                receiptPrefs = receiptPrefs
+                                                            ).onSuccess {
+                                                                viewModel.postMessage("Struk cicilan dicetak otomatis ke ${targetPrinter.name}")
+                                                            }.onFailure { err ->
+                                                                viewModel.postMessage("Auto-cetak gagal: ${err.localizedMessage}")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
                                             onOpenNewCredit = {
                                                 createCreditInitialType = if (data.appMode == AppOperatingMode.HUTANG_PIUTANG) {
                                                     ContractType.HUTANG

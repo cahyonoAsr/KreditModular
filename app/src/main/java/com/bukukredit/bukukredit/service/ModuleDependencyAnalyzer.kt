@@ -562,6 +562,14 @@ object ModuleDependencyAnalyzer {
                 }
             }
 
+            BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET -> {
+                connected.add("Modul ${BuiltInFeatureModule.CREDIT_MODE.title}, ${BuiltInFeatureModule.HUTANG_PIUTANG.title} & ${BuiltInFeatureModule.THERMAL_PRINTER.title}")
+                connected.add("Menampilkan ${data.activeCreditsCount} tagihan aktif (Harian, Mingguan, Bulanan) di Beranda")
+                if (includeUnavailableEffects) {
+                    unavailable.add("Widget pembayaran cepat & cetak struk langsung di halaman Beranda")
+                }
+            }
+
             BuiltInFeatureModule.BAD_DEBT_REGISTRY -> {
                 connected.add("Modul ${BuiltInFeatureModule.CREDIT_MODE.title} / ${BuiltInFeatureModule.HUTANG_PIUTANG.title} (peringatan NIK form)")
                 connected.add("Modul ${BuiltInFeatureModule.TOP_NAVIGATION.title}")
