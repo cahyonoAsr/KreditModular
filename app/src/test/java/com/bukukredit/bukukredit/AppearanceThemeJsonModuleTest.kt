@@ -1,10 +1,14 @@
 package com.bukukredit.bukukredit
 
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.Uri
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppModuleCategory
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
@@ -17,12 +21,17 @@ import com.bukukredit.bukukredit.data.preferences.FloatingSurfaceShapePreset
 import com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption
 import com.bukukredit.bukukredit.data.preferences.TopBoundaryShapePreset
 import com.bukukredit.bukukredit.service.ModulePackageCodec
+import com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager
 import com.bukukredit.bukukredit.ui.theme.buildReadableMonetPopupColorScheme
 import com.bukukredit.bukukredit.ui.theme.resolveMonetPopupTones
 import com.bukukredit.bukukredit.ui.theme.resolveThemePopupCornerDp
 import com.bukukredit.bukukredit.ui.theme.resolveThemePopupShape
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -547,5 +556,85 @@ class AppearanceThemeJsonModuleTest {
         val lightPrefs = standardPrefs.applyAppearanceThemeOption(lightStandard)
         assertFalse(resolveMonetPopupTones(lightPrefs, lightColorScheme()).isGlassOrBlur)
         assertEquals(1f, buildReadableMonetPopupColorScheme(lightColorScheme(), lightPrefs).surface.alpha, 0.001f)
+    }
+
+    @Test
+    fun saveGalleryBackgroundOnly_readsImageUriAndPreservesActiveTheme() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sourceFile = File(context.cacheDir, "test_gallery_photo.png")
+        val bmp = Bitmap.createBitmap(120, 180, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(34, 139, 94))
+        }
+        FileOutputStream(sourceFile).use { fos ->
+            assertTrue(bmp.compress(Bitmap.CompressFormat.PNG, 100, fos))
+        }
+        bmp.recycle()
+
+        val activeThemePrefs = AppAppearancePreferences(
+            themeMode = AppThemeMode.DARK,
+            activeCustomThemeId = "standar_batik_sogan",
+            activeCustomThemeName = "Batik Sogan",
+            customPrimaryHex = 0xFFD97706L
+        )
+        val result = StudioWallpaperManager.saveGalleryBackgroundOnly(
+            context = context,
+            uri = Uri.fromFile(sourceFile),
+            currentAppearance = activeThemePrefs
+        )
+        assertTrue(result.isSuccess)
+        val updated = result.getOrThrow()
+        assertTrue(updated.hasCustomBackgroundImage)
+        assertTrue(File(updated.customBackgroundImagePath).exists())
+        assertTrue(File(updated.customBackgroundImagePath).length() > 0L)
+        assertEquals(AppThemeMode.DARK, updated.themeMode)
+        assertEquals("standar_batik_sogan", updated.activeCustomThemeId)
+        assertEquals(0xFFD97706L, updated.customPrimaryHex)
+
+        val loaded = StudioWallpaperManager.loadBackdropState(
+            customImagePath = updated.customBackgroundImagePath,
+            isDark = true
+        )
+        assertTrue(loaded.isCustomPhoto)
+        assertNotNull(loaded.sharpWallpaper)
+        assertNotNull(loaded.blurredWallpaper)
+
+        // Replacing with a larger image (>1440px) via content:// URI downscales cleanly and deletes old wallpaper
+        val largeBytes = java.io.ByteArrayOutputStream().use { baos ->
+            val bigBmp = Bitmap.createBitmap(2000, 1000, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(AndroidColor.rgb(24, 90, 180))
+            }
+            assertTrue(bigBmp.compress(Bitmap.CompressFormat.JPEG, 90, baos))
+            bigBmp.recycle()
+            baos.toByteArray()
+        }
+        val contentUri = Uri.parse("content://media/picker/0/com.android.providers.media.photopicker/media/1001")
+        org.robolectric.Shadows.shadowOf(context.contentResolver)
+            .registerInputStream(contentUri, java.io.ByteArrayInputStream(largeBytes))
+
+        val firstPath = updated.customBackgroundImagePath
+        val replacedResult = StudioWallpaperManager.saveGalleryBackgroundOnly(
+            context = context,
+            uri = contentUri,
+            currentAppearance = updated
+        )
+        assertTrue("Expected content:// photo picker URI to succeed: ${replacedResult.exceptionOrNull()}", replacedResult.isSuccess)
+        val replaced = replacedResult.getOrThrow()
+        assertTrue(replaced.customBackgroundImagePath != firstPath)
+        assertTrue(File(replaced.customBackgroundImagePath).exists())
+        assertFalse("Old wallpaper should be cleaned up after replacement", File(firstPath).exists())
+        val decodedReplaced = android.graphics.BitmapFactory.decodeFile(replaced.customBackgroundImagePath)
+        assertNotNull(decodedReplaced)
+        assertTrue(maxOf(decodedReplaced.width, decodedReplaced.height) <= 1440)
+        decodedReplaced.recycle()
+
+        // Unreadable URI must fail cleanly with diagnostic detail and NOT delete existing saved wallpaper
+        val brokenUri = Uri.parse("content://com.bukukredit.test.broken/missing/999")
+        val failedResult = StudioWallpaperManager.saveGalleryBackgroundOnly(
+            context = context,
+            uri = brokenUri,
+            currentAppearance = replaced
+        )
+        assertTrue(failedResult.isFailure)
+        assertTrue(File(replaced.customBackgroundImagePath).exists())
     }
 }

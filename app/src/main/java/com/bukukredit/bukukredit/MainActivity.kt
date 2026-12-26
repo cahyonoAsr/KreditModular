@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -1197,27 +1198,55 @@ fun BukuKreditWorkspace(
         }
     }
 
-    // Gallery wallpaper picker: strictly changes ONLY the background image without altering active theme or theme module.
+    // Gallery wallpaper picker: uses zero-permission Android Photo Picker (PickVisualMedia)
+    // with OpenDocument fallback, and strictly changes ONLY the background image without altering active theme or theme module.
+    val latestAppearanceForBg by rememberUpdatedState(appearance)
+    fun handlePickedGalleryBackgroundUri(uri: Uri) {
+        coroutineScope.launch {
+            StudioWallpaperManager.saveGalleryBackgroundOnly(
+                context = context,
+                uri = uri,
+                currentAppearance = latestAppearanceForBg
+            ).onSuccess { updatedAppearance ->
+                customizationStore.saveAppearance(updatedAppearance)
+                val activeDataNow = (workspaceState as? UiState.Success)?.data
+                val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
+                if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
+                    AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+                }
+                viewModel.postMessage("Latar belakang galeri diperbarui")
+            }.onFailure { err ->
+                viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
+            }
+        }
+    }
+
     val galleryBgPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            coroutineScope.launch {
-                StudioWallpaperManager.saveGalleryBackgroundOnly(
-                    context = context,
-                    uri = uri,
-                    currentAppearance = appearance
-                ).onSuccess { updatedAppearance ->
-                    customizationStore.saveAppearance(updatedAppearance)
-                    val activeDataNow = (workspaceState as? UiState.Success)?.data
-                    val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
-                    if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
-                        AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
-                    }
-                    viewModel.postMessage("Latar belakang galeri diperbarui")
-                }.onFailure { err ->
-                    viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
-                }
+            handlePickedGalleryBackgroundUri(uri)
+        }
+    }
+
+    val galleryBgDocumentFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            handlePickedGalleryBackgroundUri(uri)
+        }
+    }
+
+    fun launchGalleryBackgroundPicker() {
+        runCatching {
+            galleryBgPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }.onFailure {
+            runCatching {
+                galleryBgDocumentFallbackLauncher.launch(arrayOf("image/*"))
+            }.onFailure {
+                viewModel.postMessage("Tidak dapat membuka galeri pada perangkat ini")
             }
         }
     }
@@ -1225,7 +1254,7 @@ fun BukuKreditWorkspace(
     fun clearGalleryBackgroundOnly() {
         coroutineScope.launch {
             StudioWallpaperManager.clearCustomBackground(context)
-            customizationStore.saveAppearance(appearance.copy(customBackgroundImagePath = ""))
+            customizationStore.saveAppearance(latestAppearanceForBg.copy(customBackgroundImagePath = ""))
             val activeDataNow = (workspaceState as? UiState.Success)?.data
             val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
             if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
@@ -1237,7 +1266,7 @@ fun BukuKreditWorkspace(
 
     fun resetAppearanceToDefault() {
         coroutineScope.launch {
-            val preservedBg = appearance.customBackgroundImagePath
+            val preservedBg = latestAppearanceForBg.customBackgroundImagePath
             customizationStore.saveAppearance(
                 AppAppearancePreferences(customBackgroundImagePath = preservedBg)
             )
@@ -2786,7 +2815,7 @@ fun BukuKreditWorkspace(
                                                 resetAppearanceToDefault()
                                             },
                                             onPickGalleryBackground = {
-                                                galleryBgPickerLauncher.launch("image/*")
+                                                launchGalleryBackgroundPicker()
                                             },
                                             onClearGalleryBackground = {
                                                 clearGalleryBackgroundOnly()
@@ -3055,7 +3084,7 @@ fun BukuKreditWorkspace(
                     },
                     hasCustomBackground = appearance.hasCustomBackgroundImage,
                     onPickGalleryBackground = {
-                        galleryBgPickerLauncher.launch("image/*")
+                        launchGalleryBackgroundPicker()
                     },
                     onClearGalleryBackground = {
                         clearGalleryBackgroundOnly()

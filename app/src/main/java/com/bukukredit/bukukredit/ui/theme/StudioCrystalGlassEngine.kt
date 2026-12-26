@@ -1,14 +1,22 @@
 package com.bukukredit.bukukredit.ui.theme
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import android.util.Size as AndroidSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -51,7 +59,10 @@ import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.ColorHarmonyMode
 import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -212,45 +223,76 @@ object StudioWallpaperManager {
     ): Result<AppAppearancePreferences> = withContext(Dispatchers.IO) {
         runCatching {
             val appCtx = context.applicationContext
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
-            } ?: error("Tidak dapat membaca gambar dari galeri.")
+            val resolvers = buildList {
+                add(context.contentResolver)
+                val appResolver = appCtx.contentResolver
+                if (appResolver !== context.contentResolver) {
+                    add(appResolver)
+                }
+            }
+            val diagnostics = mutableListOf<String>()
+            val stageDir = File(appCtx.cacheDir, "custom_bg_stage").apply { mkdirs() }
+            val stagedFile = File(stageDir, "pick_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.tmp")
 
-            val srcW = boundsOpts.outWidth.coerceAtLeast(1)
-            val srcH = boundsOpts.outHeight.coerceAtLeast(1)
-            var sampleSize = 1
-            while ((srcW / sampleSize) > MAX_SHARP_SIDE_PX * 2 || (srcH / sampleSize) > MAX_SHARP_SIDE_PX * 2) {
-                sampleSize *= 2
+            val rawDecoded = try {
+                val copiedBytes = copyUriToLocalFile(resolvers, uri, stagedFile, diagnostics)
+                val fromStaged = if (copiedBytes > 0L) {
+                    decodeFromLocalFile(stagedFile, diagnostics)
+                } else {
+                    null
+                }
+                fromStaged ?: decodeDirectlyFromUri(resolvers, uri, diagnostics)
+            } finally {
+                runCatching { stagedFile.delete() }
             }
 
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            if (rawDecoded == null) {
+                val detail = diagnostics.lastOrNull()?.take(90)
+                Log.e("StudioWallpaper", "Failed to read gallery URI=$uri diagnostics=$diagnostics")
+                if (!detail.isNullOrBlank()) {
+                    error("Tidak dapat membaca gambar dari galeri ($detail).")
+                } else {
+                    error("Tidak dapat membaca gambar dari galeri.")
+                }
             }
-            val decoded = appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: error("Format gambar galeri tidak didukung.")
 
-            val maxSide = max(decoded.width, decoded.height)
+            val softwareBitmap = ensureSoftwareArgb8888(rawDecoded)
+            val maxSide = max(softwareBitmap.width, softwareBitmap.height)
             val finalBitmap = if (maxSide > MAX_SHARP_SIDE_PX) {
                 val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
-                val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
-                val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
-                    if (it !== decoded) decoded.recycle()
+                val targetW = (softwareBitmap.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (softwareBitmap.height * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(softwareBitmap, targetW, targetH, true).also {
+                    if (it !== softwareBitmap) softwareBitmap.recycle()
                 }
             } else {
-                decoded
+                softwareBitmap
             }
 
             val bgDir = File(appCtx.filesDir, BG_DIR_NAME).apply { mkdirs() }
-            bgDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
-            val outFile = File(bgDir, "wallpaper_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(outFile).use { fos ->
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+            val outFile = File(bgDir, "wallpaper_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg")
+            try {
+                FileOutputStream(outFile).use { fos ->
+                    check(finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)) {
+                        "Gagal menyimpan gambar latar belakang."
+                    }
+                    fos.fd.sync()
+                }
+                check(outFile.exists() && outFile.length() > 0L) {
+                    "File gambar latar belakang gagal ditulis."
+                }
+            } finally {
+                if (!finalBitmap.isRecycled) {
+                    finalBitmap.recycle()
+                }
             }
-            finalBitmap.recycle()
+
+            // Clean up previous wallpaper files ONLY after the new wallpaper is verified on disk
+            bgDir.listFiles()?.forEach { old ->
+                if (old.absolutePath != outFile.absolutePath) {
+                    runCatching { old.delete() }
+                }
+            }
 
             cachedKey = ""
             cachedState = null
@@ -259,6 +301,241 @@ object StudioWallpaperManager {
                 customBackgroundImagePath = outFile.absolutePath
             )
         }
+    }
+
+    private fun copyUriToLocalFile(
+        resolvers: List<ContentResolver>,
+        uri: Uri,
+        destFile: File,
+        diagnostics: MutableList<String>
+    ): Long {
+        if (uri.scheme.equals("file", ignoreCase = true) && !uri.path.isNullOrBlank()) {
+            val src = File(uri.path!!)
+            if (src.exists() && src.isFile && src.length() > 0L) {
+                val copied = runCatching {
+                    FileInputStream(src).use { input ->
+                        FileOutputStream(destFile).use { output -> input.copyTo(output, 8192) }
+                    }
+                }.onFailure { diagnostics.add("file:${it.javaClass.simpleName}") }.getOrDefault(0L)
+                if (copied > 0L) return copied
+            }
+        }
+
+        for (resolver in resolvers) {
+            val openers: List<Pair<String, () -> InputStream?>> = listOf(
+                "openInputStream" to { resolver.openInputStream(uri) },
+                "typedAfd" to { resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.createInputStream() },
+                "afd" to { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() },
+                "pfd" to {
+                    resolver.openFileDescriptor(uri, "r")?.let { pfd ->
+                        ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                    }
+                }
+            )
+            for ((label, open) in openers) {
+                val copied = runCatching {
+                    open()?.use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output, 8192)
+                        }
+                    } ?: 0L
+                }.onFailure { err ->
+                    diagnostics.add("$label:${err.javaClass.simpleName}")
+                }.getOrDefault(0L)
+                if (copied > 0L && destFile.exists() && destFile.length() > 0L) {
+                    return copied
+                }
+            }
+        }
+        return 0L
+    }
+
+    private fun decodeFromLocalFile(
+        file: File,
+        diagnostics: MutableList<String>
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val viaTargetSize = runCatching {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.setOnPartialImageListener { true }
+                    val rawW = info.size.width.coerceAtLeast(1)
+                    val rawH = info.size.height.coerceAtLeast(1)
+                    val maxSide = max(rawW, rawH)
+                    if (maxSide > MAX_SHARP_SIDE_PX) {
+                        val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (rawW * scale).roundToInt().coerceAtLeast(1),
+                            (rawH * scale).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.onFailure { diagnostics.add("imgDecFile:${it.javaClass.simpleName}") }.getOrNull()
+            if (viaTargetSize != null) return viaTargetSize
+
+            val viaSample = runCatching {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.setOnPartialImageListener { true }
+                    val maxSide = max(info.size.width.coerceAtLeast(1), info.size.height.coerceAtLeast(1))
+                    var sample = 1
+                    while (maxSide / sample > MAX_SHARP_SIDE_PX * 2) {
+                        sample *= 2
+                    }
+                    if (sample > 1) {
+                        decoder.setTargetSampleSize(sample)
+                    }
+                }
+            }.onFailure { diagnostics.add("imgDecSample:${it.javaClass.simpleName}") }.getOrNull()
+            if (viaSample != null) return viaSample
+        }
+
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, boundsOpts) }
+        var sampleSize = 1
+        if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+            while (
+                (boundsOpts.outWidth / sampleSize) > MAX_SHARP_SIDE_PX * 2 ||
+                (boundsOpts.outHeight / sampleSize) > MAX_SHARP_SIDE_PX * 2
+            ) {
+                sampleSize *= 2
+            }
+        }
+
+        val decodedRaw = runCatching {
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            )
+        }.onFailure { diagnostics.add("bmpFile:${it.javaClass.simpleName}") }.getOrNull()
+            ?: runCatching {
+                BitmapFactory.decodeFile(file.absolutePath)
+            }.onFailure { diagnostics.add("bmpFileRaw:${it.javaClass.simpleName}") }.getOrNull()
+            ?: return null
+
+        return applyExifOrientation(decodedRaw, file)
+    }
+
+    private fun decodeDirectlyFromUri(
+        resolvers: List<ContentResolver>,
+        uri: Uri,
+        diagnostics: MutableList<String>
+    ): Bitmap? {
+        for (resolver in resolvers) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val viaDecoder = runCatching {
+                    val source = ImageDecoder.createSource(resolver, uri)
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setOnPartialImageListener { true }
+                        val rawW = info.size.width.coerceAtLeast(1)
+                        val rawH = info.size.height.coerceAtLeast(1)
+                        val maxSide = max(rawW, rawH)
+                        if (maxSide > MAX_SHARP_SIDE_PX) {
+                            val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (rawW * scale).roundToInt().coerceAtLeast(1),
+                                (rawH * scale).roundToInt().coerceAtLeast(1)
+                            )
+                        }
+                    }
+                }.onFailure { diagnostics.add("imgDecUri:${it.javaClass.simpleName}") }.getOrNull()
+                if (viaDecoder != null) return viaDecoder
+            }
+
+            val viaFd = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    BitmapFactory.decodeFileDescriptor(pfd.fileDescriptor, null, bounds)
+                }
+                var sample = 1
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    while (
+                        (bounds.outWidth / sample) > MAX_SHARP_SIDE_PX * 2 ||
+                        (bounds.outHeight / sample) > MAX_SHARP_SIDE_PX * 2
+                    ) {
+                        sample *= 2
+                    }
+                }
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    BitmapFactory.decodeFileDescriptor(
+                        pfd.fileDescriptor,
+                        null,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    )
+                }
+            }.onFailure { diagnostics.add("bmpFd:${it.javaClass.simpleName}") }.getOrNull()
+            if (viaFd != null) return viaFd
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val viaThumb = runCatching {
+                    resolver.loadThumbnail(uri, AndroidSize(MAX_SHARP_SIDE_PX, MAX_SHARP_SIDE_PX), null)
+                }.onFailure { diagnostics.add("loadThumb:${it.javaClass.simpleName}") }.getOrNull()
+                if (viaThumb != null) return viaThumb
+            }
+        }
+        return null
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, file: File): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+                if (it !== bitmap) bitmap.recycle()
+            }
+        }.getOrDefault(bitmap)
+    }
+
+    private fun ensureSoftwareArgb8888(bitmap: Bitmap): Bitmap {
+        val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        if (!isHardware && bitmap.config == Bitmap.Config.ARGB_8888) {
+            return bitmap
+        }
+        val copied = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        if (copied != null) {
+            if (copied !== bitmap) bitmap.recycle()
+            return copied
+        }
+        val fallback = Bitmap.createBitmap(
+            bitmap.width.coerceAtLeast(1),
+            bitmap.height.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888
+        )
+        AndroidCanvas(fallback).drawBitmap(bitmap, 0f, 0f, null)
+        bitmap.recycle()
+        return fallback
     }
 
     suspend fun clearCustomBackground(context: Context) = withContext(Dispatchers.IO) {
