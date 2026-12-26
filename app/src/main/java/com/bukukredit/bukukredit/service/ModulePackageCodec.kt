@@ -707,7 +707,7 @@ object ModulePackageCodec {
                                     .map { it.label.trim().lowercase() }.toSet()
                                 val seenIds = mutableSetOf<String>()
                                 val seenLabels = mutableSetOf<String>()
-                                for (i in 0 until arr.length().coerceAtMost(32)) {
+                                for (i in 0 until arr.length().coerceAtMost(100)) {
                                     val cObj = arr.optJSONObject(i) ?: continue
                                     val cLabel = InputSanitizer.sanitizeText(
                                         cObj.optString("label", cObj.optString("name", "")),
