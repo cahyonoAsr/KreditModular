@@ -557,17 +557,28 @@ fun Android17UpwardDrawerLayout(
 
             if (openTopNavigation != null) {
                 Spacer(modifier = Modifier.width(8.dp))
-                val navBtnBg = if (isDarkSurface) {
+                val navBtnBg = if (crystalState.isCustomPhoto) {
+                    lerp(
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f),
+                        MaterialTheme.colorScheme.primary,
+                        if (isDarkSurface) 0.24f else 0.12f
+                    ).copy(alpha = 0.90f)
+                } else if (isDarkSurface) {
                     Color(0xFF2B3137).copy(alpha = 0.88f)
                 } else {
                     Color(0xFFFAF6EE).copy(alpha = 0.92f)
                 }
-                val navBtnBorder = if (isDarkSurface) {
+                val navBtnBorder = if (crystalState.isCustomPhoto) {
+                    lerp(Color.White, MaterialTheme.colorScheme.primary, 0.26f)
+                        .copy(alpha = if (isDarkSurface) 0.36f else 0.82f)
+                } else if (isDarkSurface) {
                     Color.White.copy(alpha = 0.24f)
                 } else {
                     Color.White.copy(alpha = 0.78f)
                 }
-                val navBtnTint = if (isDarkSurface) {
+                val navBtnTint = if (crystalState.isCustomPhoto) {
+                    MaterialTheme.colorScheme.onSurface
+                } else if (isDarkSurface) {
                     Color(0xFFF3F5F7)
                 } else {
                     Color(0xFF202224)

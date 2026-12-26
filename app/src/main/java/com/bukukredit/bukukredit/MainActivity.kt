@@ -15,8 +15,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -99,6 +101,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -232,6 +235,7 @@ import com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager
 import com.bukukredit.bukukredit.ui.theme.StyledBottomNavBar
 import com.bukukredit.bukukredit.ui.theme.StyledNavTabSpec
 import com.bukukredit.bukukredit.ui.theme.TactileNavItem
+import com.bukukredit.bukukredit.ui.theme.TabTransitionGate
 import com.bukukredit.bukukredit.ui.theme.bottomBarOverlayClearanceFor
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import com.bukukredit.bukukredit.util.MasterSecurityManager
@@ -243,6 +247,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -593,10 +598,15 @@ class MainActivity : FragmentActivity() {
                     (isCreditScreenActive && creditScreenAntiScreenshot)
                 )
             LaunchedEffect(shouldSecureScreen, privacyCurtainEnabled) {
-                // Defer clearing FLAG_SECURE past the tab-exit slide animation so WindowManager
-                // surface sync never drops frames when tapping/swiping away from Kredit.
-                if (!shouldSecureScreen && hasAppliedScreenSecureOnce) {
-                    delay(210L)
+                // Wait until any active horizontal swipe/settle animation finishes so WindowManager
+                // FLAG_SECURE surface re-allocation NEVER freezes frames when swiping to/from Kredit.
+                if (hasAppliedScreenSecureOnce && !masterSecurityPrefs.screenSecurityFlagEnabled) {
+                    if (TabTransitionGate.isTransitioning) {
+                        snapshotFlow { TabTransitionGate.isTransitioning }.first { !it }
+                    }
+                    if (!shouldSecureScreen) {
+                        delay(180L)
+                    }
                 }
                 applyWindowScreenSecurity(shouldSecureScreen, privacyCurtainEnabled)
             }
@@ -672,7 +682,22 @@ class MainActivity : FragmentActivity() {
                 appearance = effectiveAppearance,
                 activeAppMode = activeModePref
             ) {
-                val isLightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+                val systemDarkNow = isSystemInDarkTheme()
+                val isThemeDark = when (effectiveAppearance.themeMode) {
+                    AppThemeMode.SYSTEM -> systemDarkNow
+                    AppThemeMode.LIGHT,
+                    AppThemeMode.SEPIA,
+                    AppThemeMode.GLASS_LIGHT -> false
+                    AppThemeMode.DARK,
+                    AppThemeMode.MIDNIGHT,
+                    AppThemeMode.FOREST,
+                    AppThemeMode.AMOLED,
+                    AppThemeMode.NEON_CYBER,
+                    AppThemeMode.GLASS_DARK,
+                    AppThemeMode.AURORA_GLASS -> true
+                    AppThemeMode.GLASS -> systemDarkNow
+                }
+                val isLightSystemBars = !isThemeDark
                 LaunchedEffect(authUser?.uid) {
                     val signedInUid = authUser?.uid
                     if (!signedInUid.isNullOrBlank()) {
@@ -690,7 +715,6 @@ class MainActivity : FragmentActivity() {
                         controller.isAppearanceLightNavigationBars = isLightSystemBars
                     }
                 }
-                val isThemeDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                 var crystalBackdropState by remember {
                     mutableStateOf(CrystalBackdropState(isDark = isThemeDark))
                 }
@@ -703,7 +727,10 @@ class MainActivity : FragmentActivity() {
                         sharpWallpaper = loaded.sharpWallpaper,
                         blurredWallpaper = loaded.blurredWallpaper,
                         isDark = loaded.isDark,
-                        isCustomPhoto = loaded.isCustomPhoto
+                        isCustomPhoto = loaded.isCustomPhoto,
+                        glassTintColor = loaded.glassTintColor,
+                        accentColor = loaded.accentColor,
+                        secondaryAccentColor = loaded.secondaryAccentColor
                     )
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1181,27 +1208,50 @@ fun BukuKreditWorkspace(
         }
     }
 
-    // Gallery wallpaper picker (Tahap 3 & 6: sharp unblurred background + automatic full-app theme harmonization)
-    val galleryBgPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
-                    context = context,
-                    uri = uri,
-                    currentAppearance = appearance
-                ).onSuccess { updatedAppearance ->
-                    customizationStore.saveAppearance(updatedAppearance)
-                    val activeDataNow = (workspaceState as? UiState.Success)?.data
-                    val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
-                    if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
-                        AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
-                    }
-                    viewModel.postMessage("Latar belakang galeri diterapkan (tajam tanpa blur) & tampilan disesuaikan otomatis")
-                }.onFailure { err ->
-                    viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
+    // Gallery wallpaper picker (zero-permission Photo Picker + SAF fallback; sharp unblurred background + full-app theme sync)
+    val latestAppearanceForBg by rememberUpdatedState(appearance)
+    val latestSoundPrefsForBg by rememberUpdatedState(soundPrefs)
+    val latestWorkspaceStateForBg by rememberUpdatedState(workspaceState)
+
+    fun handlePickedGalleryBackgroundUri(uri: Uri?) {
+        if (uri == null) return
+        coroutineScope.launch {
+            StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+                context = context,
+                uri = uri,
+                currentAppearance = latestAppearanceForBg
+            ).onSuccess { updatedAppearance ->
+                customizationStore.saveAppearance(updatedAppearance)
+                val activeDataNow = (latestWorkspaceStateForBg as? UiState.Success)?.data
+                val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
+                if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
+                    AppSoundEngine.play(SoundEvent.RECORD_SAVED, latestSoundPrefsForBg, modeNow)
                 }
+                viewModel.postMessage("Latar belakang diterapkan & seluruh tampilan disesuaikan otomatis")
+            }.onFailure { err ->
+                viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
+            }
+        }
+    }
+
+    val galleryBgPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> handlePickedGalleryBackgroundUri(uri) }
+
+    val galleryBgOpenDocumentFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> handlePickedGalleryBackgroundUri(uri) }
+
+    fun launchGalleryBackgroundPicker() {
+        runCatching {
+            galleryBgPhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }.onFailure {
+            runCatching {
+                galleryBgOpenDocumentFallbackLauncher.launch(arrayOf("image/*"))
+            }.onFailure {
+                viewModel.postMessage("Tidak dapat membuka pemilih galeri di perangkat ini.")
             }
         }
     }
@@ -2744,7 +2794,7 @@ fun BukuKreditWorkspace(
                                                 resetAppearanceToDefault()
                                             },
                                             onPickGalleryBackground = {
-                                                galleryBgPickerLauncher.launch("image/*")
+                                                launchGalleryBackgroundPicker()
                                             },
                                             onSaveSoundPrefs = { updated ->
                                                 coroutineScope.launch {
@@ -3015,7 +3065,7 @@ fun BukuKreditWorkspace(
                         showSoundSettingsModal = true
                     },
                     onPickGalleryBackground = {
-                        galleryBgPickerLauncher.launch("image/*")
+                        launchGalleryBackgroundPicker()
                     },
                     onResetDefaultAppearance = {
                         resetAppearanceToDefault()

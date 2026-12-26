@@ -269,15 +269,16 @@ fun buildReadableMonetPopupColorScheme(
 
     // Boost text contrast inside glass/blur mode so form text is always crisp
     val contrastBoost = if (tones.isGlassOrBlur) 0.34f else 0.14f
+    val hasCustomBg = appearance.customBackgroundImagePath.isNotBlank()
     val readableOnSurface = if (isDark) {
         lerp(base.onSurface.copy(alpha = 1f), Color.White, contrastBoost)
     } else {
-        lerp(base.onSurface.copy(alpha = 1f), Color(0xFF0A110F), contrastBoost)
+        lerp(base.onSurface.copy(alpha = 1f), if (hasCustomBg) Color(0xFF0E1217) else Color(0xFF0A110F), contrastBoost)
     }
     val readableOnSurfaceVariant = if (isDark) {
-        lerp(base.onSurfaceVariant.copy(alpha = 1f), Color(0xFFE8F0EC), contrastBoost)
+        lerp(base.onSurfaceVariant.copy(alpha = 1f), if (hasCustomBg) Color(0xFFE4EBF3) else Color(0xFFE8F0EC), contrastBoost)
     } else {
-        lerp(base.onSurfaceVariant.copy(alpha = 1f), Color(0xFF22302B), contrastBoost)
+        lerp(base.onSurfaceVariant.copy(alpha = 1f), if (hasCustomBg) Color(0xFF2B333E) else Color(0xFF22302B), contrastBoost)
     }
     val readableOutline = lerp(
         base.outline.copy(alpha = 1f),
@@ -410,12 +411,21 @@ fun resolveMonetPopupFrameBrush(
             end = end
         )
         tones.materialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (tones.isDark) 0.88f else 0.99f),
-                Color(0xFF93C5FD).copy(alpha = if (tones.isDark) 0.72f else 0.88f),
-                Color(0xFFF9A8D4).copy(alpha = if (tones.isDark) 0.62f else 0.72f),
-                Color.White.copy(alpha = if (tones.isDark) 0.82f else 0.96f)
-            ),
+            colors = if (appearance.customBackgroundImagePath.isNotBlank()) {
+                listOf(
+                    Color.White.copy(alpha = if (tones.isDark) 0.84f else 0.98f),
+                    tones.primary.copy(alpha = if (tones.isDark) 0.78f else 0.86f),
+                    tones.secondary.copy(alpha = if (tones.isDark) 0.70f else 0.78f),
+                    Color.White.copy(alpha = if (tones.isDark) 0.78f else 0.94f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = if (tones.isDark) 0.88f else 0.99f),
+                    Color(0xFF93C5FD).copy(alpha = if (tones.isDark) 0.72f else 0.88f),
+                    Color(0xFFF9A8D4).copy(alpha = if (tones.isDark) 0.62f else 0.72f),
+                    Color.White.copy(alpha = if (tones.isDark) 0.82f else 0.96f)
+                )
+            },
             start = Offset.Zero,
             end = end
         )

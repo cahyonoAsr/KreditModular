@@ -3,6 +3,7 @@ package com.bukukredit.bukukredit.ui.theme
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -13,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,17 +28,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.pageLeft
 import androidx.compose.ui.semantics.pageRight
@@ -47,7 +46,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.bukukredit.bukukredit.data.preferences.AnimationPreset
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import kotlinx.coroutines.CoroutineScope
@@ -55,7 +53,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
-import kotlin.math.roundToInt
 
 /**
  * Pure circular index math for infinite left/right screen navigation.
@@ -83,7 +80,7 @@ object CircularTabRouter {
 
 /**
  * Physics & gesture calibration profile derived from the user's [AppAppearancePreferences].
- * Tuned for 0ms instant tap switching and 1:1 edge-to-edge interactive horizontal pager swiping.
+ * Tuned for 0ms instant tap switching and silky 60/90/120Hz GPU-only interactive horizontal swiping.
  */
 @Stable
 data class SwipeEngineConfig(
@@ -120,9 +117,10 @@ fun rememberSwipeEngineConfig(
 ): SwipeEngineConfig {
     val preset = appearance.animationPreset
     return remember(preset, density.density) {
+        // Critically-damped flagship pager spring (zero overshoot, silky ~190ms glide at 60–120Hz)
         val snapSpring = spring<Float>(
-            dampingRatio = 0.98f,
-            stiffness = 1950f,
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 520f,
             visibilityThreshold = 0.5f
         )
         with(density) {
@@ -131,24 +129,24 @@ fun rememberSwipeEngineConfig(
                 snapSpring = snapSpring,
                 tapArrivalDurationMs = 0,
                 tapMicroShiftPx = 0f,
-                positionalSnapThreshold = 0.20f,
-                midpointLiveCommitRatio = 0.65f,
+                positionalSnapThreshold = 0.22f,
+                midpointLiveCommitRatio = 0.995f,
                 verticalLockSlopFactor = 0.65f,
-                horizontalAllowSlopFactor = 0.45f,
+                horizontalAllowSlopFactor = 0.42f,
                 postScrollHorizontalSlopFactor = 0.68f,
                 minHorizontalSlopPx = 2.5.dp.toPx(),
-                baseDirectionalRatio = 1.25f,
-                postScrollDirectionalRatio = 1.65f,
-                verticalScrollCooldownMs = 85L,
+                baseDirectionalRatio = 1.15f,
+                postScrollDirectionalRatio = 1.55f,
+                verticalScrollCooldownMs = 80L,
                 horizontalSettleShieldMs = 55L,
-                seedCatchupFraction = 0.38f,
+                seedCatchupFraction = 1.0f,
                 activeCatchOffsetThreshold = 0.015f,
                 catchActiveGlideEnabled = true,
                 instantTapZeroDelay = true,
-                minFlickTriggerPx = 210f.dp.toPx(),
-                minCommitDragPx = 16.dp.toPx(),
-                minCancelReverseVelocityPx = 140.dp.toPx(),
-                minSnapVelocityPx = 920.dp.toPx(),
+                minFlickTriggerPx = 240f.dp.toPx(),
+                minCommitDragPx = 20.dp.toPx(),
+                minCancelReverseVelocityPx = 150.dp.toPx(),
+                minSnapVelocityPx = 0f,
                 subtleLiftPx = 0f,
                 pageGapPx = 18.dp.toPx()
             )
@@ -163,23 +161,19 @@ internal enum class SwipeAxisLock {
 }
 
 /**
- * Single-instance Keep-Alive 1:1 Interactive Swipe & 0ms Instant Tap Controller.
+ * Single-instance Keep-Alive 1:1 GPU-Only Interactive Swipe & 0ms Instant Tap Controller.
  *
- * Architectural advantages over `HorizontalPager(Int.MAX_VALUE)`:
- * 1. **Zero Duplicate / Cold Subcompositions:** Each tab `T` is composed AT MOST ONCE inside a single
- *    keep-alive `Layout` keyed by `key(tab)`. Swiping or tapping across any number of tabs never
- *    disposes or re-composes a tab and never loses `LazyListState` scroll positions.
- * 2. **0.0ms Same-Frame Tap Response:** When an external control (bottom navigation bar, rail, chip)
- *    switches `currentTab`, [syncToExternalTab] snaps [activeIndex] and zeroes [offsetPx] synchronously
- *    during composition so the new tab renders on the very first VSYNC frame with zero lag.
- * 3. **Synchronous Placement-Only 1:1 Finger Tracking:** On `PointerEventPass.Initial`, touch deltas
- *    write directly to [offsetPx] with zero coroutine dispatch or channel hops. [offsetPx] is read
- *    exclusively inside `Layout`'s placement block (`layout(w, h) { ... }`), so 60/120Hz dragging
- *    triggers **0 recompositions and 0 re-measurements**.
- * 4. **Midpoint & Release Coordinate Normalization:** Shifting `activeIndex` by `±1` while shifting
- *    `offsetPx` by `±widthPx` is a pixel-exact mathematical identity (`x_active = offsetPx`,
- *    `x_neighbor = ±widthPx + offsetPx`). This lets the bottom bar indicator update immediately at
- *    the 50% swipe midpoint or at the exact moment of finger release without a sub-pixel jump.
+ * Key stutter-elimination guarantees:
+ * 1. **Zero Per-Frame Layout / Placement / `onPlaced` Storms:** During active finger drag and
+ *    spring settle, `offsetPx` is read EXCLUSIVELY inside each tab's `Modifier.graphicsLayer {}`
+ *    block (RenderThread GPU matrix translation only). The parent `Layout` places active + neighbor
+ *    tabs at `(0, 0)` ONCE at drag start and ONCE at settle end — triggering ZERO child `onPlaced`
+ *    callbacks and ZERO `CrystalGlassBlurNode` DisplayList re-recordings per frame.
+ * 2. **Deferred Parent Tab Commit:** Parent workspace recomposition (and `FLAG_SECURE` window sync)
+ *    never interrupts an active finger drag or spring glide; `onCommitTabIndex` flushes the moment
+ *    the settle spring lands smoothly at `offsetPx = 0f`.
+ * 3. **Generation-Tokenized Settle Lifecycle:** Catching an active glide mid-flight cleanly cancels
+ *    the previous settle coroutine without a stale `finally` block ever clearing `TabTransitionGate`.
  */
 @Stable
 internal class SwipeNavigationEngineController(
@@ -193,11 +187,8 @@ internal class SwipeNavigationEngineController(
         private set
 
     /**
-     * Logical horizontal pixel offset of [activeIndex] within `[-containerWidthPx, +containerWidthPx]`.
-     * - `offsetPx < 0f`: swiping forward toward `nextIdx = toRealIndex(activeIndex + 1, tabCount)`
-     *   (in LTR: dragging finger left; current page at `offsetPx`, next page at `width + offsetPx`).
-     * - `offsetPx > 0f`: swiping backward toward `prevIdx = toRealIndex(activeIndex - 1, tabCount)`
-     *   (in LTR: dragging finger right; current page at `offsetPx`, prev page at `-width + offsetPx`).
+     * Logical horizontal pixel offset of [activeIndex] within `[-pageStridePx, +pageStridePx]`.
+     * Read exclusively in `graphicsLayer {}` so 60/90/120Hz drags trigger 0 recompositions & 0 layouts.
      */
     var offsetPx by mutableFloatStateOf(0f)
         private set
@@ -218,10 +209,15 @@ internal class SwipeNavigationEngineController(
         private set
 
     /**
-     * Tracks whether [activeIndex] switched to its neighbor during the current drag session
-     * via 52% midpoint crossing (`+1` if advanced to next tab, `-1` if retreated to prev tab, `0` if unchanged).
+     * Tracks whether [activeIndex] wrapped by a full page stride during a single continuous drag.
      */
-    private var dragMidpointStep: Int = 0
+    private var dragWrapSteps: Int = 0
+
+    /**
+     * Tracks the last tab index already reported to parent [onCommitTabIndex] so we flush exactly once
+     * when the settle glide lands (never mid-drag or mid-glide).
+     */
+    private var lastCommittedIndex: Int = initialIndex.coerceIn(0, (tabCount - 1).coerceAtLeast(0))
 
     @Volatile
     var axisLock: SwipeAxisLock = SwipeAxisLock.UNDECIDED
@@ -247,10 +243,15 @@ internal class SwipeNavigationEngineController(
     private val settleAnim: Animatable<Float, AnimationVector1D> =
         Animatable(initialValue = 0f, visibilityThreshold = 0.5f)
     private var settleJob: Job? = null
+    private var settleGeneration: Long = 0L
     private var reportedScrollGate: Boolean = false
 
-    val isTransitionActive: Boolean
-        get() = isHorizontalLocked || isSettling || offsetPx.absoluteValue > 0.5f
+    /**
+     * Placement-phase flag ONLY: flips once on drag/settle start and once on settle end.
+     * Deliberately does NOT read [offsetPx] so `Layout` never re-places on 120Hz drag frames!
+     */
+    val isLayoutTransitionActive: Boolean
+        get() = isHorizontalLocked || isSettling
 
     private fun acquireScrollGate() {
         if (!reportedScrollGate) {
@@ -263,6 +264,14 @@ internal class SwipeNavigationEngineController(
         if (reportedScrollGate) {
             reportedScrollGate = false
             ScrollPerformanceGate.onScrollStopped()
+        }
+    }
+
+    private fun flushCommittedTabIfNeeded() {
+        val current = activeIndex
+        if (current != lastCommittedIndex) {
+            lastCommittedIndex = current
+            onCommitTabIndex(current)
         }
     }
 
@@ -280,16 +289,17 @@ internal class SwipeNavigationEngineController(
     }
 
     /**
-     * Synchronously snaps to [targetIndex] in 0ms when the parent changes `currentTab` via a bottom-bar
-     * or rail tap. If [targetIndex] already matches [activeIndex] (because our own swipe midpoint or
-     * release just committed it), preserves any active settle glide seamlessly.
+     * Synchronously snaps to [targetIndex] in 0ms when the parent changes `currentTab` via a bottom-bar,
+     * top navigation drawer, or rail tap.
      */
     fun syncToExternalTab(targetIndex: Int, config: SwipeEngineConfig) {
         if (targetIndex < 0 || targetIndex >= tabCount) return
+        lastCommittedIndex = targetIndex
         if (targetIndex == activeIndex) return
+        settleGeneration++
         settleJob?.cancel()
         settleJob = null
-        dragMidpointStep = 0
+        dragWrapSteps = 0
         onRequestNeighborMount(targetIndex)
 
         if (config.instantTapZeroDelay || config.preset == AnimationPreset.NONE) {
@@ -307,6 +317,7 @@ internal class SwipeNavigationEngineController(
             isSettling = true
             TabTransitionGate.isTransitioning = true
             acquireScrollGate()
+            val myGen = ++settleGeneration
             settleJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     settleAnim.snapTo(startShift)
@@ -316,34 +327,39 @@ internal class SwipeNavigationEngineController(
                     ) {
                         offsetPx = value
                     }
-                    offsetPx = 0f
+                    if (settleGeneration == myGen) {
+                        offsetPx = 0f
+                    }
                 } finally {
-                    offsetPx = 0f
-                    isSettling = false
-                    TabTransitionGate.isTransitioning = false
-                    releaseScrollGate()
+                    if (settleGeneration == myGen) {
+                        offsetPx = 0f
+                        isSettling = false
+                        TabTransitionGate.isTransitioning = false
+                        releaseScrollGate()
+                    }
                 }
             }
         }
     }
 
-    fun startHorizontalSession(initialLogicalDeltaPx: Float, midpointRatio: Float = 0.62f) {
+    fun startHorizontalSession(initialLogicalDeltaPx: Float) {
+        settleGeneration++
         settleJob?.cancel()
         settleJob = null
         isSettling = false
-        dragMidpointStep = 0
+        dragWrapSteps = 0
         DisplayRefreshCoordinator.pulseInteractionBoost()
         TabTransitionGate.isTransitioning = true
         acquireScrollGate()
 
-        // Ensure both immediate neighbors are mounted before the first drag frame places them
+        // Ensure both immediate neighbors are mounted before the first drag frame
         val nextIdx = CircularTabRouter.toRealIndex(activeIndex + 1, tabCount)
         val prevIdx = CircularTabRouter.toRealIndex(activeIndex - 1, tabCount)
         onRequestNeighborMount(nextIdx)
         onRequestNeighborMount(prevIdx)
 
         if (initialLogicalDeltaPx != 0f) {
-            dispatchLogicalDragDelta(initialLogicalDeltaPx, midpointRatio)
+            dispatchLogicalDragDelta(initialLogicalDeltaPx)
         }
     }
 
@@ -351,33 +367,28 @@ internal class SwipeNavigationEngineController(
      * Applies a logical horizontal drag delta in pixels synchronously on the touch event thread.
      * Positive delta moves page toward right/previous (`offsetPx` increases);
      * negative delta moves page toward left/next (`offsetPx` decreases).
+     * Wraps cleanly only when dragging past a full screen stride — zero mid-drag parent recompositions!
      */
-    fun dispatchLogicalDragDelta(logicalDeltaPx: Float, midpointRatio: Float = 0.62f) {
+    fun dispatchLogicalDragDelta(logicalDeltaPx: Float) {
         if (logicalDeltaPx == 0f || tabCount <= 1) return
         val stride = pageStridePx
-        var nextOffset = (offsetPx + logicalDeltaPx).coerceIn(-stride, stride)
-        // Strict center-line hysteresis buffer (>= 62% of stride -> at least 24% dead-band around 50% center)
-        // plus directional movement guard so dragging slowly over the center line NEVER oscillates/flickers.
-        val safeMidpointRatio = midpointRatio.coerceIn(0.62f, 0.78f)
-        val midpointThreshold = stride * safeMidpointRatio
+        var nextOffset = offsetPx + logicalDeltaPx
 
-        if (logicalDeltaPx < 0f && nextOffset <= -midpointThreshold) {
+        if (nextOffset <= -stride) {
             val newIndex = CircularTabRouter.toRealIndex(activeIndex + 1, tabCount)
             activeIndex = newIndex
             nextOffset += stride
-            dragMidpointStep += 1
+            dragWrapSteps += 1
             onRequestNeighborMount(CircularTabRouter.toRealIndex(newIndex + 1, tabCount))
-            onCommitTabIndex(newIndex)
-        } else if (logicalDeltaPx > 0f && nextOffset >= midpointThreshold) {
+        } else if (nextOffset >= stride) {
             val newIndex = CircularTabRouter.toRealIndex(activeIndex - 1, tabCount)
             activeIndex = newIndex
             nextOffset -= stride
-            dragMidpointStep -= 1
+            dragWrapSteps -= 1
             onRequestNeighborMount(CircularTabRouter.toRealIndex(newIndex - 1, tabCount))
-            onCommitTabIndex(newIndex)
         }
 
-        offsetPx = nextOffset
+        offsetPx = nextOffset.coerceIn(-stride, stride)
     }
 
     fun finishHorizontalSession(
@@ -389,91 +400,65 @@ internal class SwipeNavigationEngineController(
         val stride = pageStridePx
         val currentOffset = offsetPx
 
-        if (tabCount <= 1 || (currentOffset.absoluteValue < 0.5f && dragMidpointStep == 0)) {
+        if (tabCount <= 1 || (currentOffset.absoluteValue < 0.5f && dragWrapSteps == 0)) {
             offsetPx = 0f
-            dragMidpointStep = 0
+            dragWrapSteps = 0
             isSettling = false
             TabTransitionGate.isTransitioning = false
             releaseScrollGate()
+            flushCommittedTabIfNeeded()
             return
         }
 
-        // Determine if we should shift activeIndex before settling to 0f:
-        // - If dragMidpointStep == 0 (finger released before crossing the 62%+ hysteresis commit point):
-        //   check if a flick or sufficient drag (>= positionalSnapThreshold * stride) commits to the neighbor.
-        // - If dragMidpointStep != 0 (finger already crossed hysteresis commit during drag):
-        //   keep the new activeIndex unless the user flicked strongly backward or dragged the previous page back past 52%.
-        if (dragMidpointStep == 0) {
-            val commitDistPx = (stride * config.positionalSnapThreshold).coerceAtLeast(config.minCommitDragPx)
-            val movingToNext = currentOffset < -0.5f || (currentOffset == 0f && totalLogicalDisplacementPx < 0f)
-            val movingToPrev = currentOffset > 0.5f || (currentOffset == 0f && totalLogicalDisplacementPx > 0f)
+        val commitDistPx = (stride * config.positionalSnapThreshold).coerceAtLeast(config.minCommitDragPx)
+        val movingToNext = currentOffset < -0.5f || (currentOffset == 0f && totalLogicalDisplacementPx < 0f)
+        val movingToPrev = currentOffset > 0.5f || (currentOffset == 0f && totalLogicalDisplacementPx > 0f)
 
-            val commitNext = movingToNext && (
-                logicalVelocityPxPerSec <= -config.minFlickTriggerPx ||
-                    (currentOffset <= -commitDistPx && logicalVelocityPxPerSec <= config.minCancelReverseVelocityPx)
-                )
-            val commitPrev = movingToPrev && (
-                logicalVelocityPxPerSec >= config.minFlickTriggerPx ||
-                    (currentOffset >= commitDistPx && logicalVelocityPxPerSec >= -config.minCancelReverseVelocityPx)
-                )
+        val commitNext = movingToNext && (
+            logicalVelocityPxPerSec <= -config.minFlickTriggerPx ||
+                (currentOffset <= -commitDistPx && logicalVelocityPxPerSec <= config.minCancelReverseVelocityPx)
+            )
+        val commitPrev = movingToPrev && (
+            logicalVelocityPxPerSec >= config.minFlickTriggerPx ||
+                (currentOffset >= commitDistPx && logicalVelocityPxPerSec >= -config.minCancelReverseVelocityPx)
+            )
 
-            if (commitNext) {
-                val newIndex = CircularTabRouter.toRealIndex(activeIndex + 1, tabCount)
-                activeIndex = newIndex
-                offsetPx = (currentOffset + stride).coerceIn(-stride, stride)
-                onRequestNeighborMount(newIndex)
-                onCommitTabIndex(newIndex)
-            } else if (commitPrev) {
-                val newIndex = CircularTabRouter.toRealIndex(activeIndex - 1, tabCount)
-                activeIndex = newIndex
-                offsetPx = (currentOffset - stride).coerceIn(-stride, stride)
-                onRequestNeighborMount(newIndex)
-                onCommitTabIndex(newIndex)
-            }
-        } else {
-            val revertByFlickBack =
-                dragMidpointStep > 0 && currentOffset > 0f && logicalVelocityPxPerSec >= config.minFlickTriggerPx * 1.25f
-            val revertByPositionBack =
-                dragMidpointStep > 0 && currentOffset >= stride * 0.52f && logicalVelocityPxPerSec >= -config.minCancelReverseVelocityPx
-            val revertByFlickForward =
-                dragMidpointStep < 0 && currentOffset < 0f && logicalVelocityPxPerSec <= -config.minFlickTriggerPx * 1.25f
-            val revertByPositionForward =
-                dragMidpointStep < 0 && currentOffset <= -stride * 0.52f && logicalVelocityPxPerSec <= config.minCancelReverseVelocityPx
-
-            if (revertByFlickBack || revertByPositionBack) {
-                val revertedIndex = CircularTabRouter.toRealIndex(activeIndex - 1, tabCount)
-                activeIndex = revertedIndex
-                offsetPx = (currentOffset - stride).coerceIn(-stride, stride)
-                onRequestNeighborMount(revertedIndex)
-                onCommitTabIndex(revertedIndex)
-            } else if (revertByFlickForward || revertByPositionForward) {
-                val revertedIndex = CircularTabRouter.toRealIndex(activeIndex + 1, tabCount)
-                activeIndex = revertedIndex
-                offsetPx = (currentOffset + stride).coerceIn(-stride, stride)
-                onRequestNeighborMount(revertedIndex)
-                onCommitTabIndex(revertedIndex)
-            }
+        if (commitNext) {
+            val newIndex = CircularTabRouter.toRealIndex(activeIndex + 1, tabCount)
+            activeIndex = newIndex
+            offsetPx = (currentOffset + stride).coerceIn(-stride, stride)
+            onRequestNeighborMount(newIndex)
+        } else if (commitPrev) {
+            val newIndex = CircularTabRouter.toRealIndex(activeIndex - 1, tabCount)
+            activeIndex = newIndex
+            offsetPx = (currentOffset - stride).coerceIn(-stride, stride)
+            onRequestNeighborMount(newIndex)
         }
 
-        dragMidpointStep = 0
+        dragWrapSteps = 0
         val startSettleOffset = offsetPx
         if (startSettleOffset.absoluteValue < 0.5f || config.preset == AnimationPreset.NONE) {
             offsetPx = 0f
             isSettling = false
             TabTransitionGate.isTransitioning = false
             releaseScrollGate()
+            flushCommittedTabIfNeeded()
             return
         }
 
-        // Launch critically-damped zero-overshoot settle glide from startSettleOffset -> 0f
+        // Keep layout transition active continuously across finger-lift -> spring-settle handoff
+        val myGen = ++settleGeneration
         settleJob?.cancel()
         isSettling = true
+
+        // Preserve natural flick momentum ONLY toward 0f (never push away from target & never inject harsh jumps)
+        val maxSettleVel = (stride * 4.5f).coerceAtLeast(2400f)
         val initialVel = when {
             startSettleOffset > 0f && logicalVelocityPxPerSec < 0f ->
-                logicalVelocityPxPerSec.coerceAtMost(-config.minSnapVelocityPx)
+                logicalVelocityPxPerSec.coerceIn(-maxSettleVel, 0f)
             startSettleOffset < 0f && logicalVelocityPxPerSec > 0f ->
-                logicalVelocityPxPerSec.coerceAtLeast(config.minSnapVelocityPx)
-            else -> logicalVelocityPxPerSec
+                logicalVelocityPxPerSec.coerceIn(0f, maxSettleVel)
+            else -> 0f
         }
 
         settleJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -486,14 +471,17 @@ internal class SwipeNavigationEngineController(
                 ) {
                     offsetPx = value
                 }
-                offsetPx = 0f
-            } finally {
-                if (offsetPx.absoluteValue < 1f) {
+                if (settleGeneration == myGen) {
                     offsetPx = 0f
                 }
-                isSettling = false
-                TabTransitionGate.isTransitioning = false
-                releaseScrollGate()
+            } finally {
+                if (settleGeneration == myGen) {
+                    offsetPx = 0f
+                    isSettling = false
+                    TabTransitionGate.isTransitioning = false
+                    releaseScrollGate()
+                    flushCommittedTabIfNeeded()
+                }
             }
         }
     }
@@ -506,8 +494,8 @@ internal class SwipeNavigationEngineController(
         onRequestNeighborMount(newIndex)
         activeIndex = newIndex
         offsetPx = if (step > 0) stride else -stride
-        onCommitTabIndex(newIndex)
 
+        val myGen = ++settleGeneration
         settleJob?.cancel()
         isSettling = true
         TabTransitionGate.isTransitioning = true
@@ -521,17 +509,23 @@ internal class SwipeNavigationEngineController(
                 ) {
                     offsetPx = value
                 }
-                offsetPx = 0f
+                if (settleGeneration == myGen) {
+                    offsetPx = 0f
+                }
             } finally {
-                offsetPx = 0f
-                isSettling = false
-                TabTransitionGate.isTransitioning = false
-                releaseScrollGate()
+                if (settleGeneration == myGen) {
+                    offsetPx = 0f
+                    isSettling = false
+                    TabTransitionGate.isTransitioning = false
+                    releaseScrollGate()
+                    flushCommittedTabIfNeeded()
+                }
             }
         }
     }
 
     fun dispose() {
+        settleGeneration++
         settleJob?.cancel()
         settleJob = null
         isSettling = false
@@ -546,7 +540,6 @@ internal class SwipeNavigationEngineController(
                 if (available.y == 0f) return Offset.Zero
                 val horizontalActive = axisLock == SwipeAxisLock.HORIZONTAL_ENGINE ||
                     isSettling ||
-                    offsetPx.absoluteValue > 2f ||
                     (lastHorizontalSwipeEndMs > 0L &&
                         (SystemClock.uptimeMillis() - lastHorizontalSwipeEndMs) < config.horizontalSettleShieldMs)
                 return if (horizontalActive) {
@@ -575,7 +568,6 @@ internal class SwipeNavigationEngineController(
                 if (available.y == 0f) return Velocity.Zero
                 val horizontalActive = axisLock == SwipeAxisLock.HORIZONTAL_ENGINE ||
                     isSettling ||
-                    offsetPx.absoluteValue > 2f ||
                     (lastHorizontalSwipeEndMs > 0L &&
                         (SystemClock.uptimeMillis() - lastHorizontalSwipeEndMs) < config.horizontalSettleShieldMs)
                 return if (horizontalActive) {
@@ -635,10 +627,7 @@ private fun Modifier.swipeEngineInputArbiter(
             if (catchingActiveGlide) {
                 controller.axisLock = SwipeAxisLock.HORIZONTAL_ENGINE
                 down.consume()
-                controller.startHorizontalSession(
-                    initialLogicalDeltaPx = 0f,
-                    midpointRatio = cfgAtDown.midpointLiveCommitRatio
-                )
+                controller.startHorizontalSession(initialLogicalDeltaPx = 0f)
             } else {
                 controller.axisLock = SwipeAxisLock.UNDECIDED
             }
@@ -647,8 +636,7 @@ private fun Modifier.swipeEngineInputArbiter(
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     if (controller.axisLock == SwipeAxisLock.VERTICAL_OR_CHILD) {
-                        // Vertical scroll or child control took ownership: exit immediately so 120Hz
-                        // vertical scrolling runs with zero parent pointer-input overhead!
+                        // Vertical scroll or child control took ownership: exit immediately!
                         break
                     }
                     val anyPressed = event.changes.any { it.pressed }
@@ -689,8 +677,7 @@ private fun Modifier.swipeEngineInputArbiter(
                         val dx = activeChange.position.x - activeChange.previousPosition.x
                         event.changes.forEach { it.consume() }
                         controller.dispatchLogicalDragDelta(
-                            logicalDeltaPx = if (isRtl) -dx else dx,
-                            midpointRatio = configProvider().midpointLiveCommitRatio
+                            logicalDeltaPx = if (isRtl) -dx else dx
                         )
                     }
                 }
@@ -700,6 +687,8 @@ private fun Modifier.swipeEngineInputArbiter(
                         .calculateVelocity(Velocity(maxFling, maxFling))
                         .x
                     val totalDx = controller.currentPosition.x - controller.downPosition.x
+                    // Call finishHorizontalSession BEFORE releasing axisLock so isSettling turns true
+                    // before isHorizontalLocked turns false -> zero layout flicker across handoff!
                     controller.finishHorizontalSession(
                         logicalVelocityPxPerSec = if (isRtl) -vx else vx,
                         totalLogicalDisplacementPx = if (isRtl) -totalDx else totalDx,
@@ -723,7 +712,6 @@ private fun Modifier.swipeEngineInputArbiter(
                 if (!anyPressed) break
 
                 if (controller.axisLock != SwipeAxisLock.UNDECIDED) {
-                    // Once horizontal or vertical lock is determined, Main pass needs no further work
                     break
                 }
 
@@ -767,10 +755,15 @@ private fun Modifier.swipeEngineInputArbiter(
                 ) {
                     controller.axisLock = SwipeAxisLock.HORIZONTAL_ENGINE
                     event.changes.forEach { it.consume() }
-                    val rawSeed = dxFromDown * cfg.seedCatchupFraction
+                    // Smooth zero-jump entry: apply only the displacement past touchSlop so page
+                    // glides smoothly from 0px without lurching or lagging behind the finger.
+                    val excessDx = if (dxFromDown > 0f) {
+                        (dxFromDown - horizontalAllowSlop).coerceAtLeast(0f)
+                    } else {
+                        (dxFromDown + horizontalAllowSlop).coerceAtMost(0f)
+                    }
                     controller.startHorizontalSession(
-                        initialLogicalDeltaPx = if (isRtl) -rawSeed else rawSeed,
-                        midpointRatio = cfg.midpointLiveCommitRatio
+                        initialLogicalDeltaPx = if (isRtl) -excessDx else excessDx
                     )
                     break
                 }
@@ -779,14 +772,12 @@ private fun Modifier.swipeEngineInputArbiter(
     }
 
 /**
- * Single-Instance Keep-Alive Horizontal Swipe & 0ms Tap Navigation Engine.
+ * Single-Instance Keep-Alive GPU-Only Horizontal Swipe & 0ms Tap Navigation Engine.
  *
- * Delivers WhatsApp-grade navigation fluidity:
- * - **0ms Tap Navigation:** Tapping any tab switches screens on the very same VSYNC frame with zero
- *   intermediate page scrolling and zero cold-composition stutter.
- * - **1:1 Interactive Horizontal Swipe:** Dragging left/right moves the current page and adjacent page
- *   side-by-side 1:1 with the finger solely inside the `Layout` placement phase (0 recompositions,
- *   0 re-measurements, 0 subcomposition disposals).
+ * - **0ms Tap Navigation:** Tapping any tab switches screens on the same VSYNC frame.
+ * - **60/90/120Hz GPU-Only Horizontal Swipe:** Dragging & spring-settling mutate ONLY each page's
+ *   `graphicsLayer { translationX = ... }` on RenderThread — ZERO recompositions, ZERO re-measures,
+ *   ZERO per-frame `Layout` placements, ZERO child `onPlaced` / `CrystalGlassBlurNode` redraws!
  * - **100% Keep-Alive State Retention:** Each tab in [allTabs] is composed once and kept warm in memory.
  */
 @Composable
@@ -809,8 +800,6 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
     val appearance = LocalAppAppearance.current
     val effectivePrewarm = prewarmIdleTabs
     val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val latestHapticEnabled by rememberUpdatedState(appearance.hapticFeedbackEnabled)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val engineScope = rememberCoroutineScope()
     val config = rememberSwipeEngineConfig(
@@ -841,12 +830,10 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
         mountedTabs.add(currentTab)
     }
 
-    // Stagger-mount any remaining tabs 1 per frame right after the initial frame so tapping or swiping
-    // to any tab in the app has 0.0ms composition cost while keeping Frame 0 startup instant.
+    // Stagger-mount remaining tabs 1 per frame after initial frame so swiping has 0ms cold-mount hitch
     LaunchedEffect(allTabs, effectivePrewarm) {
         withFrameNanos { }
         val startIdx = allTabs.indexOf(latestCurrentTab).coerceAtLeast(0)
-        // First ensure immediate left & right neighbors are warm
         val neighbors = listOf(
             CircularTabRouter.toRealIndex(startIdx + 1, tabCount),
             CircularTabRouter.toRealIndex(startIdx - 1, tabCount)
@@ -859,7 +846,6 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
             }
         }
         if (effectivePrewarm) {
-            // Then warm all remaining tabs 1 per frame
             for (tab in allTabs) {
                 if (tab !in mountedTabs) {
                     mountedTabs.add(tab)
@@ -883,9 +869,6 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
             onCommitTabIndex = { committedIdx ->
                 val newTab = allTabs.getOrNull(committedIdx)
                 if (newTab != null && newTab != latestCurrentTab) {
-                    if (latestHapticEnabled) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
                     latestOnTabSelected(newTab)
                 }
             }
@@ -894,9 +877,7 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
 
     val latestConfig by rememberUpdatedState(config)
 
-    // Synchronous 0ms tap switch: only sync when the parent ACTUALLY changed `currentTab`
-    // (e.g., user tapped bottom bar / rail) and NOT while a finger is actively dragging horizontally.
-    // This eliminates stale-tab snap-back flicker during live midpoint commits!
+    // Synchronous 0ms tap switch when parent explicitly changes currentTab (e.g. bottom nav / top menu / rail).
     var lastObservedExternalTabIndex by remember(allTabs) { mutableIntStateOf(initialIdx) }
     val targetIdx = allTabs.indexOf(currentTab)
     if (targetIdx >= 0 && targetIdx != lastObservedExternalTabIndex) {
@@ -913,12 +894,6 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
     DisposableEffect(controller) {
         onDispose {
             controller.dispose()
-        }
-    }
-
-    val isTopNavigationLayerActive by remember(controller) {
-        derivedStateOf {
-            controller.isHorizontalLocked || controller.isSettling
         }
     }
 
@@ -945,15 +920,44 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
         Layout(
             modifier = Modifier
                 .fillMaxSize()
-                .clipToBounds()
-                .zIndex(if (isTopNavigationLayerActive) 50f else 0f),
+                .clipToBounds(),
             content = {
                 for (tab in mountedTabs) {
                     key(tab) {
+                        val realIdx = allTabs.indexOf(tab)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clipToBounds()
+                                .graphicsLayer {
+                                    clip = true
+                                    val activeIdx = controller.activeIndex.coerceIn(0, tabCount - 1)
+                                    val rawOffset = controller.offsetPx
+                                    val stride = controller.pageStridePx
+                                    val tx: Float
+                                    val visible: Boolean
+                                    when {
+                                        realIdx == activeIdx -> {
+                                            tx = rawOffset
+                                            visible = true
+                                        }
+                                        rawOffset < -0.5f &&
+                                            realIdx == CircularTabRouter.toRealIndex(activeIdx + 1, tabCount) -> {
+                                            tx = stride + rawOffset
+                                            visible = true
+                                        }
+                                        rawOffset > 0.5f &&
+                                            realIdx == CircularTabRouter.toRealIndex(activeIdx - 1, tabCount) -> {
+                                            tx = -stride + rawOffset
+                                            visible = true
+                                        }
+                                        else -> {
+                                            tx = stride * 2f
+                                            visible = false
+                                        }
+                                    }
+                                    translationX = if (isRtl) -tx else tx
+                                    alpha = if (visible) 1f else 0f
+                                }
                                 .nestedScroll(nestedScrollShield)
                         ) {
                             tabContent(tab)
@@ -965,12 +969,8 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
             val width = constraints.maxWidth
             val height = constraints.maxHeight
             val gapPx = config.pageGapPx.coerceAtLeast(0f)
-            val gapInt = gapPx.roundToInt()
-            val stridePx = width.toFloat() + gapPx
-            val strideInt = width + gapInt
             controller.updateContainerMetrics(widthPx = width, gapPx = gapPx)
 
-            // Measure mounted tabs (Compose LayoutNode caches unchanged measurements automatically)
             val placeablesByTabIndex = arrayOfNulls<Placeable>(tabCount)
             for (i in measurables.indices) {
                 val tab = mountedTabs.getOrNull(i) ?: continue
@@ -980,58 +980,23 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
                 }
             }
 
-            // Placement-only 1:1 tracking with clean inter-page gap (`pageGapPx` = 24dp):
-            // Adjacent pages never collide flush at the center seam and never form a sharp center line!
+            // Placement runs ONLY on drag/settle start & settle end (NOT per frame during drag!).
+            // All 60/90/120Hz horizontal movement happens purely in each page's GPU graphicsLayer!
             layout(width, height) {
                 val activeIdx = controller.activeIndex.coerceIn(0, tabCount - 1)
-                val rawOffset = controller.offsetPx.coerceIn(-stridePx, stridePx)
-                val activePlaceable = placeablesByTabIndex[activeIdx]
+                placeablesByTabIndex[activeIdx]?.placeRelative(0, 0)
 
-                if (rawOffset.absoluteValue < 0.5f) {
-                    // Settled state (or 0ms instant tap cut): only place the active tab!
-                    activePlaceable?.placeRelative(0, 0)
-                } else if (rawOffset < 0f) {
-                    // Swiping forward toward next tab (`activeIdx + 1` enters cleanly across the 24dp gap)
+                if (controller.isLayoutTransitionActive) {
                     val nextIdx = CircularTabRouter.toRealIndex(activeIdx + 1, tabCount)
-                    val offsetInt = rawOffset.roundToInt()
-                    activePlaceable?.placeRelative(offsetInt, 0)
-                    if (nextIdx != activeIdx) {
-                        placeablesByTabIndex[nextIdx]?.placeRelative(strideInt + offsetInt, 0)
-                    }
-                } else {
-                    // Swiping backward toward previous tab (`activeIdx - 1` enters cleanly across the 24dp gap)
                     val prevIdx = CircularTabRouter.toRealIndex(activeIdx - 1, tabCount)
-                    val offsetInt = rawOffset.roundToInt()
-                    activePlaceable?.placeRelative(offsetInt, 0)
-                    if (prevIdx != activeIdx) {
-                        placeablesByTabIndex[prevIdx]?.placeRelative(-strideInt + offsetInt, 0)
+                    if (nextIdx != activeIdx) {
+                        placeablesByTabIndex[nextIdx]?.placeRelative(0, 0)
+                    }
+                    if (prevIdx != activeIdx && prevIdx != nextIdx) {
+                        placeablesByTabIndex[prevIdx]?.placeRelative(0, 0)
                     }
                 }
             }
-        }
-
-        if (isTopNavigationLayerActive) {
-            // Topmost navigation shield layer: once left/right swipe navigation is active,
-            // sit strictly above all lower-layer content so child buttons/inputs underneath
-            // cannot be accidentally triggered until the swipe settles.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(999f)
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Final
-                            ).consume()
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Final)
-                                event.changes.forEach { it.consume() }
-                                if (event.changes.none { it.pressed }) break
-                            }
-                        }
-                    }
-            )
         }
     }
 }

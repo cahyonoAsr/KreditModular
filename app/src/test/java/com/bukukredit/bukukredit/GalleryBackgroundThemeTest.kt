@@ -1,0 +1,228 @@
+package com.bukukredit.bukukredit
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import com.bukukredit.bukukredit.data.preferences.AnimationPreset
+import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
+import com.bukukredit.bukukredit.data.preferences.AppColorPalette
+import com.bukukredit.bukukredit.data.preferences.AppThemeMode
+import com.bukukredit.bukukredit.data.preferences.FrameColorPreset
+import com.bukukredit.bukukredit.data.preferences.PopupGlassThemePreset
+import com.bukukredit.bukukredit.ui.theme.CircularTabRouter
+import com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager
+import com.bukukredit.bukukredit.ui.theme.SwipeEngineConfig
+import com.bukukredit.bukukredit.ui.theme.SwipeNavigationEngineController
+import com.bukukredit.bukukredit.ui.theme.TabTransitionGate
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class GalleryBackgroundThemeTest {
+
+    private fun createSolidPngBytes(width: Int, height: Int, argb: Int): ByteArray {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(argb)
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `gallery file URI saves crisp wallpaper, extracts bright light theme, and populates backdrop colors`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val srcFile = File(context.cacheDir, "bright_sky_wallpaper.png")
+        FileOutputStream(srcFile).use {
+            it.write(createSolidPngBytes(320, 480, AndroidColor.rgb(120, 195, 255)))
+        }
+
+        val result = StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+            context = context,
+            uri = Uri.fromFile(srcFile),
+            currentAppearance = AppAppearancePreferences()
+        )
+        assertTrue("Expected gallery background save to succeed: ${result.exceptionOrNull()}", result.isSuccess)
+        val updated = result.getOrThrow()
+
+        assertTrue(updated.customBackgroundImagePath.isNotBlank())
+        assertTrue(File(updated.customBackgroundImagePath).exists())
+        assertTrue(File(updated.customBackgroundImagePath).length() > 0L)
+        assertEquals(AppColorPalette.CUSTOM, updated.colorPalette)
+        assertEquals(AppThemeMode.GLASS_LIGHT, updated.themeMode)
+        assertEquals(PopupGlassThemePreset.AUTO_MONET, updated.popupGlassTheme)
+        assertEquals(FrameColorPreset.AUTO_THEME, updated.frameColorPreset)
+
+        val backdrop = StudioWallpaperManager.loadBackdropState(
+            customImagePath = updated.customBackgroundImagePath,
+            isDark = false
+        )
+        assertTrue(backdrop.isCustomPhoto)
+        assertNotNull(backdrop.sharpWallpaper)
+        assertNotNull(backdrop.blurredWallpaper)
+        assertNotEquals(Color.Unspecified, backdrop.glassTintColor)
+        assertNotEquals(Color.Unspecified, backdrop.accentColor)
+        assertNotEquals(Color.Unspecified, backdrop.secondaryAccentColor)
+    }
+
+    @Test
+    fun `content picker URI with dark crimson image switches to GLASS_DARK and replaces old wallpaper cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // First save a bright blue wallpaper
+        val firstBytes = createSolidPngBytes(240, 360, AndroidColor.rgb(90, 185, 255))
+        val firstUri = Uri.parse("content://media/picker/0/com.android.providers.media.photopicker/media/101")
+        Shadows.shadowOf(context.contentResolver).registerInputStream(firstUri, ByteArrayInputStream(firstBytes))
+
+        val firstAppearance = StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+            context = context,
+            uri = firstUri,
+            currentAppearance = AppAppearancePreferences()
+        ).getOrThrow()
+        val firstPath = firstAppearance.customBackgroundImagePath
+        assertTrue(File(firstPath).exists())
+
+        // Now replace with a dark crimson oversized image (>1440px) via picker content:// URI
+        val secondBytes = createSolidPngBytes(1800, 900, AndroidColor.rgb(95, 18, 28))
+        val secondUri = Uri.parse("content://media/picker/0/com.android.providers.media.photopicker/media/202")
+        Shadows.shadowOf(context.contentResolver).registerInputStream(secondUri, ByteArrayInputStream(secondBytes))
+
+        val secondResult = StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+            context = context,
+            uri = secondUri,
+            currentAppearance = firstAppearance
+        )
+        assertTrue("Expected second content:// picker save to succeed: ${secondResult.exceptionOrNull()}", secondResult.isSuccess)
+        val secondAppearance = secondResult.getOrThrow()
+
+        assertNotEquals(firstPath, secondAppearance.customBackgroundImagePath)
+        assertTrue(File(secondAppearance.customBackgroundImagePath).exists())
+        assertFalse("Old wallpaper file should be cleaned after new wallpaper is committed", File(firstPath).exists())
+        assertEquals(AppThemeMode.GLASS_DARK, secondAppearance.themeMode)
+        assertNotEquals(firstAppearance.customHue, secondAppearance.customHue)
+
+        val backdrop = StudioWallpaperManager.loadBackdropState(
+            customImagePath = secondAppearance.customBackgroundImagePath,
+            isDark = true
+        )
+        assertTrue(backdrop.isCustomPhoto)
+        assertTrue((backdrop.sharpWallpaper?.width ?: 0) <= 1440)
+        assertTrue((backdrop.sharpWallpaper?.height ?: 0) <= 1440)
+        assertNotEquals(Color.Unspecified, backdrop.glassTintColor)
+    }
+
+    @Test
+    fun `unreadable URI fails gracefully without deleting existing saved wallpaper`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val validFile = File(context.cacheDir, "existing_wallpaper.png")
+        FileOutputStream(validFile).use {
+            it.write(createSolidPngBytes(200, 200, AndroidColor.rgb(30, 140, 90)))
+        }
+        val saved = StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+            context = context,
+            uri = Uri.fromFile(validFile),
+            currentAppearance = AppAppearancePreferences()
+        ).getOrThrow()
+        assertTrue(File(saved.customBackgroundImagePath).exists())
+
+        val badUri = Uri.parse("content://com.example.missing/nonexistent_image_999")
+        val failed = StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+            context = context,
+            uri = badUri,
+            currentAppearance = saved
+        )
+        assertTrue(failed.isFailure)
+        assertTrue(
+            "Existing saved wallpaper must remain intact if a new pick fails",
+            File(saved.customBackgroundImagePath).exists()
+        )
+    }
+
+    @Test
+    fun `swipe controller does not commit parent tab mid-drag and commits cleanly once settled`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val committedTabs = mutableListOf<Int>()
+            val mounted = mutableSetOf(0)
+            val controller = SwipeNavigationEngineController(
+                initialIndex = 0,
+                tabCount = 5,
+                scope = scope,
+                onRequestNeighborMount = { mounted.add(it) },
+                onCommitTabIndex = { committedTabs.add(it) }
+            )
+            controller.updateContainerMetrics(widthPx = 1080, gapPx = 48f)
+
+            val instantConfig = SwipeEngineConfig(
+                preset = AnimationPreset.NONE,
+                snapSpring = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f),
+                tapArrivalDurationMs = 0,
+                tapMicroShiftPx = 0f,
+                positionalSnapThreshold = 0.22f,
+                midpointLiveCommitRatio = 0.995f,
+                verticalLockSlopFactor = 0.65f,
+                horizontalAllowSlopFactor = 0.42f,
+                postScrollHorizontalSlopFactor = 0.68f,
+                minHorizontalSlopPx = 6f,
+                baseDirectionalRatio = 1.15f,
+                postScrollDirectionalRatio = 1.55f,
+                verticalScrollCooldownMs = 80L,
+                horizontalSettleShieldMs = 55L,
+                seedCatchupFraction = 1.0f,
+                activeCatchOffsetThreshold = 0.015f,
+                catchActiveGlideEnabled = true,
+                instantTapZeroDelay = true,
+                minFlickTriggerPx = 720f,
+                minCommitDragPx = 60f,
+                minCancelReverseVelocityPx = 450f,
+                minSnapVelocityPx = 0f,
+                subtleLiftPx = 0f,
+                pageGapPx = 48f
+            )
+
+            // Drag 75% across screen -> must NOT trigger mid-drag parent commit recomposition!
+            controller.startHorizontalSession(initialLogicalDeltaPx = -100f)
+            controller.dispatchLogicalDragDelta(logicalDeltaPx = -700f)
+            assertTrue(TabTransitionGate.isTransitioning)
+            assertTrue("Neighbors should be mounted at drag start", mounted.contains(1) && mounted.contains(4))
+            assertTrue("No premature parent tab commit mid-drag", committedTabs.isEmpty())
+
+            // Release -> commits to tab 1 cleanly and clears transition gate
+            controller.finishHorizontalSession(
+                logicalVelocityPxPerSec = -900f,
+                totalLogicalDisplacementPx = -800f,
+                config = instantConfig
+            )
+            assertEquals(1, controller.activeIndex)
+            assertEquals(listOf(1), committedTabs)
+            assertFalse(TabTransitionGate.isTransitioning)
+            assertEquals(4, CircularTabRouter.toRealIndex(-1, 5))
+            assertEquals(0, CircularTabRouter.toRealIndex(5, 5))
+        } finally {
+            scope.cancel()
+        }
+    }
+}

@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
@@ -60,6 +61,10 @@ private fun adjustVibrancy(color: Color, vibrancy: Float, lightnessShift: Float 
     val newSat = (hsv[1] * vibrancy).coerceIn(0.08f, 1f)
     val newVal = (hsv[2] + lightnessShift).coerceIn(0.18f, 0.96f)
     return hsvToColor(hsv[0], newSat, newVal)
+}
+
+private fun contrastingOnColor(bg: Color): Color {
+    return if (bg.luminance() > 0.50f) Color(0xFF0E1412) else Color.White
 }
 
 private fun buildColorScheme(
@@ -108,7 +113,7 @@ private fun buildColorScheme(
         appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
             lerp(Color(appearance.colorPalette.primaryHex), Color(0xFF00F5D4), 0.55f)
         appearance.colorPalette == AppColorPalette.CUSTOM -> {
-            val targetVal = if (isDark) (lightness + 0.28f).coerceIn(0.62f, 0.94f) else lightness.coerceIn(0.32f, 0.68f)
+            val targetVal = if (isDark) (lightness + 0.30f).coerceIn(0.66f, 0.90f) else lightness.coerceIn(0.36f, 0.56f)
             hsvToColor(appearance.customHue + modeHueOffset, sat, targetVal)
         }
         else -> {
@@ -247,8 +252,8 @@ private fun buildColorScheme(
             else -> 1f
         }
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
-            val darkGlassBase = if (hasCustomBg) lerp(Color(0xFF1E1915), basePrimary, 0.24f) else Color(0xFF2A211A)
-            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.16f else 0.08f)
+            val darkGlassBase = if (hasCustomBg) lerp(Color(0xFF10141C), basePrimary, 0.28f) else Color(0xFF2A211A)
+            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.14f else 0.08f)
         } else {
             lerp(basePrimary, Color.Black, 0.62f)
         }
@@ -257,30 +262,30 @@ private fun buildColorScheme(
         val surfCont = lerp(primaryContRgb, Color.White, 0.05f).copy(alpha = (darkCardAlpha + 0.06f).coerceAtMost(0.92f))
         val surfHigh = lerp(primaryContRgb, Color.White, 0.10f).copy(alpha = (darkCardAlpha + 0.10f).coerceAtMost(0.94f))
         val onSurf = if (isTranslucentInterior) {
-            Color(0xFFFAF6F1)
+            if (hasCustomBg) lerp(Color(0xFFF6F8FC), basePrimary, 0.05f) else Color(0xFFFAF6F1)
         } else {
             lerp(DarkOnSurface, Color.White, (contrast * 0.7f + 0.30f).coerceAtMost(1f))
         }
         val onSurfVar = if (isTranslucentInterior) {
-            Color(0xFFDCD2C6)
+            if (hasCustomBg) lerp(Color(0xFFCDD5E1), basePrimary, 0.14f) else Color(0xFFDCD2C6)
         } else {
             lerp(DarkOnSurfaceVariant, Color(0xFFEAF4F0), (contrast * 0.45f + 0.28f).coerceAtMost(1f))
         }
-        val outlineCol = lerp(rawOutline, basePrimary, 0.24f)
+        val outlineCol = lerp(rawOutline, basePrimary, if (hasCustomBg) 0.45f else 0.24f)
 
         darkColorScheme(
             primary = basePrimary,
-            onPrimary = Color(0xFF062018),
+            onPrimary = contrastingOnColor(basePrimary),
             primaryContainer = primaryContRgb.copy(alpha = darkCardAlpha),
-            onPrimaryContainer = lerp(basePrimary, Color.White, 0.74f),
+            onPrimaryContainer = lerp(basePrimary, Color.White, 0.76f),
             secondary = baseSecondary,
-            onSecondary = Color(0xFF2B1800),
-            secondaryContainer = lerp(baseSecondary, Color.Black, 0.60f),
-            onSecondaryContainer = lerp(baseSecondary, Color.White, 0.74f),
+            onSecondary = contrastingOnColor(baseSecondary),
+            secondaryContainer = lerp(baseSecondary, Color.Black, 0.58f),
+            onSecondaryContainer = lerp(baseSecondary, Color.White, 0.76f),
             tertiary = baseTertiary,
-            onTertiary = Color(0xFF04202C),
-            tertiaryContainer = lerp(baseTertiary, Color.Black, 0.60f),
-            onTertiaryContainer = lerp(baseTertiary, Color.White, 0.74f),
+            onTertiary = contrastingOnColor(baseTertiary),
+            tertiaryContainer = lerp(baseTertiary, Color.Black, 0.58f),
+            onTertiaryContainer = lerp(baseTertiary, Color.White, 0.76f),
             background = bg,
             onBackground = onSurf,
             surface = surfLow,
@@ -292,7 +297,7 @@ private fun buildColorScheme(
             surfaceContainer = surfCont,
             surfaceContainerHigh = surfHigh,
             outline = outlineCol,
-            outlineVariant = lerp(rawOutline, Color.White, (contrast * 0.25f + 0.08f).coerceAtMost(0.45f)),
+            outlineVariant = lerp(outlineCol, Color.White, (contrast * 0.22f + 0.08f).coerceAtMost(0.45f)),
             error = ErrorCoral,
             onError = OnErrorCoral
         )
@@ -349,24 +354,24 @@ private fun buildColorScheme(
             else -> 1f
         }
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
-            if (hasCustomBg) lerp(Color(0xFFFCF8F2), basePrimary, 0.14f) else Color(0xFFFDF5EA)
+            if (hasCustomBg) lerp(Color(0xFFF7FAFD), basePrimary, 0.16f) else Color(0xFFFDF5EA)
         } else {
             lerp(basePrimary, Color.White, 0.82f)
         }
         val surfLowest = lerp(primaryContRgb, Color.White, 0.42f).copy(alpha = lightCardAlpha)
         val surfLow = primaryContRgb.copy(alpha = lightCardAlpha)
-        val surfCont = lerp(primaryContRgb, basePrimary, 0.04f).copy(alpha = (lightCardAlpha + 0.06f).coerceAtMost(0.92f))
-        val surfHigh = lerp(primaryContRgb, basePrimary, 0.08f).copy(alpha = (lightCardAlpha + 0.10f).coerceAtMost(0.94f))
+        val surfCont = lerp(primaryContRgb, basePrimary, 0.05f).copy(alpha = (lightCardAlpha + 0.06f).coerceAtMost(0.92f))
+        val surfHigh = lerp(primaryContRgb, basePrimary, 0.09f).copy(alpha = (lightCardAlpha + 0.10f).coerceAtMost(0.94f))
 
         val baseInk = if (isSepia) Color(0xFF231A12) else Color(0xFF101A17)
         val baseInkVar = if (isSepia) Color(0xFF544333) else Color(0xFF33433E)
         val ink = if (isTranslucentInterior) {
-            Color(0xFF1A1511)
+            if (hasCustomBg) lerp(Color(0xFF11151B), basePrimary, 0.12f) else Color(0xFF1A1511)
         } else {
             lerp(baseInk, Color.Black, (contrast * 0.8f + 0.16f).coerceAtMost(1f))
         }
         val inkVar = if (isTranslucentInterior) {
-            Color(0xFF4F4338)
+            if (hasCustomBg) lerp(Color(0xFF424B57), basePrimary, 0.18f) else Color(0xFF4F4338)
         } else {
             lerp(baseInkVar, Color.Black, (contrast * 0.55f + 0.12f).coerceAtMost(1f))
         }
@@ -375,17 +380,17 @@ private fun buildColorScheme(
 
         lightColorScheme(
             primary = basePrimary,
-            onPrimary = Color.White,
+            onPrimary = contrastingOnColor(basePrimary),
             primaryContainer = primaryContRgb.copy(alpha = lightCardAlpha),
             onPrimaryContainer = lerp(basePrimary, Color.Black, 0.45f),
             secondary = baseSecondary,
-            onSecondary = Color.White,
-            secondaryContainer = lerp(baseSecondary, Color.White, 0.84f),
-            onSecondaryContainer = lerp(baseSecondary, Color.Black, 0.45f),
+            onSecondary = contrastingOnColor(baseSecondary),
+            secondaryContainer = lerp(baseSecondary, Color.White, 0.82f),
+            onSecondaryContainer = lerp(baseSecondary, Color.Black, 0.48f),
             tertiary = baseTertiary,
-            onTertiary = Color.White,
-            tertiaryContainer = lerp(baseTertiary, Color.White, 0.82f),
-            onTertiaryContainer = lerp(baseTertiary, Color.Black, 0.45f),
+            onTertiary = contrastingOnColor(baseTertiary),
+            tertiaryContainer = lerp(baseTertiary, Color.White, 0.80f),
+            onTertiaryContainer = lerp(baseTertiary, Color.Black, 0.48f),
             background = bg,
             onBackground = ink,
             surface = surfLow,
@@ -396,8 +401,8 @@ private fun buildColorScheme(
             surfaceContainerLow = surfLow,
             surfaceContainer = surfCont,
             surfaceContainerHigh = surfHigh,
-            outline = lerp(baseOutline, basePrimary, 0.22f),
-            outlineVariant = lerp(baseOutlineVar, basePrimary, 0.16f),
+            outline = lerp(baseOutline, basePrimary, if (hasCustomBg) 0.40f else 0.22f),
+            outlineVariant = lerp(baseOutlineVar, basePrimary, if (hasCustomBg) 0.30f else 0.16f),
             error = ErrorCoral,
             onError = OnErrorCoral,
             errorContainer = ErrorContainer,

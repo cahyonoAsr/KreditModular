@@ -195,7 +195,13 @@ fun BadDebtCustomersModal(
                 .fillMaxHeight(0.90f)
                 .crystalGlassBackdrop(
                     cornerRadiusDp = 28.dp,
-                    tintColor = if (isDark) Color(0xFF1A1F24) else Color(0xFFFDFBF7),
+                    tintColor = if (crystalState.isCustomPhoto) {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 1f)
+                    } else if (isDark) {
+                        Color(0xFF1A1F24)
+                    } else {
+                        Color(0xFFFDFBF7)
+                    },
                     tintAlpha = if (isDark) 0.88f else 0.90f,
                     drawCrystalRim = true
                 )

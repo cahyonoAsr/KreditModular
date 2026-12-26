@@ -1,14 +1,20 @@
 package com.bukukredit.bukukredit.ui.theme
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
+import android.util.Size as AndroidSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -29,6 +35,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -44,10 +51,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppColorPalette
+import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.ColorHarmonyMode
+import com.bukukredit.bukukredit.data.preferences.FrameColorPreset
 import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
+import com.bukukredit.bukukredit.data.preferences.PopupGlassThemePreset
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -70,6 +83,9 @@ data class CrystalBackdropState(
     val blurredWallpaper: ImageBitmap? = null,
     val isDark: Boolean = false,
     val isCustomPhoto: Boolean = false,
+    val glassTintColor: Color = Color.Unspecified,
+    val accentColor: Color = Color.Unspecified,
+    val secondaryAccentColor: Color = Color.Unspecified,
     val rootWidthPx: Int = 1080,
     val rootHeightPx: Int = 2400
 )
@@ -82,6 +98,7 @@ val LocalCrystalBackdropState = compositionLocalOf { CrystalBackdropState() }
 
 object StudioWallpaperManager {
     private const val BG_DIR_NAME = "custom_bg"
+    private const val STAGE_DIR_NAME = "custom_bg_stage"
     private const val MAX_SHARP_SIDE_PX = 1440
     private const val BLUR_TARGET_WIDTH = 180
     private const val BLUR_RADIUS = 16
@@ -91,6 +108,15 @@ object StudioWallpaperManager {
 
     @Volatile
     private var cachedState: CrystalBackdropState? = null
+
+    private fun hsvToComposeColor(hue: Float, sat: Float, value: Float): Color {
+        val wrappedHue = ((hue % 360f) + 360f) % 360f
+        return Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(wrappedHue, sat.coerceIn(0f, 1f), value.coerceIn(0f, 1f))
+            )
+        )
+    }
 
     /**
      * Pure perceptual palette extraction from ARGB pixel samples (unit-testable on JVM without Android).
@@ -158,18 +184,19 @@ object StudioWallpaperManager {
             }
         }
         if (bestBin < 0 || binCount[bestBin] == 0) {
+            // Neutral monochrome wallpaper (pure white/gray/black): keep cool slate neutral tint
             return ExtractedThemeColors(
-                primaryHue = 135f,
-                saturation = 0.52f,
+                primaryHue = 212f,
+                saturation = 0.26f,
                 lightness = 0.44f,
-                secondaryHue = 32f,
-                isMostlyDark = avgLum < 0.42
+                secondaryHue = 192f,
+                isMostlyDark = avgLum < 0.44
             )
         }
 
         val primaryHue = (bestBin * 10f + 5f) % 360f
         val avgSat = (satSum[bestBin] / binCount[bestBin]).coerceIn(0.42f, 0.88f)
-        val avgLight = (lightSum[bestBin] / binCount[bestBin]).coerceIn(0.36f, 0.58f)
+        val avgLight = (lightSum[bestBin] / binCount[bestBin]).coerceIn(0.36f, 0.56f)
 
         // Find a distinct secondary hue at least 40 degrees away
         var secondBin = -1
@@ -192,15 +219,302 @@ object StudioWallpaperManager {
             saturation = avgSat,
             lightness = avgLight,
             secondaryHue = secondaryHue,
-            isMostlyDark = avgLum < 0.42
+            isMostlyDark = avgLum < 0.44
         )
+    }
+
+    private fun extractPaletteFromBitmap(bitmap: Bitmap): ExtractedThemeColors {
+        val sampleW = 48.coerceAtMost(bitmap.width).coerceAtLeast(1)
+        val sampleH = 48.coerceAtMost(bitmap.height).coerceAtLeast(1)
+        val tiny = if (bitmap.width == sampleW && bitmap.height == sampleH) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, sampleW, sampleH, true)
+        }
+        val pixels = IntArray(sampleW * sampleH)
+        tiny.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH)
+        if (tiny !== bitmap) tiny.recycle()
+        return extractPaletteFromArgbPixels(pixels)
+    }
+
+    private fun copyStreamToFile(input: InputStream, dest: File): Long {
+        var total = 0L
+        val buffer = ByteArray(8 * 1024)
+        FileOutputStream(dest).use { out ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                out.write(buffer, 0, read)
+                total += read
+            }
+            out.flush()
+        }
+        return total
+    }
+
+    /**
+     * Stages any gallery / Photo Picker / SAF / file:// URI into a private local temp file in a
+     * single read pass so non-seekable and single-use picker streams never fail on second access.
+     */
+    private fun stageUriToTempFile(context: Context, uri: Uri): File? {
+        val appCtx = context.applicationContext
+        val stageDir = File(appCtx.cacheDir, STAGE_DIR_NAME).apply { mkdirs() }
+        val tempFile = File(stageDir, "pick_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.tmp")
+
+        // 1) Direct file:// URI fast-path
+        if ("file".equals(uri.scheme, ignoreCase = true)) {
+            val srcPath = uri.path
+            if (!srcPath.isNullOrBlank()) {
+                val srcFile = File(srcPath)
+                if (srcFile.exists() && srcFile.canRead() && srcFile.length() > 0L) {
+                    val copied = runCatching {
+                        FileInputStream(srcFile).use { copyStreamToFile(it, tempFile) }
+                    }.getOrDefault(0L)
+                    if (copied > 0L && tempFile.length() > 0L) return tempFile
+                }
+            }
+        }
+
+        val resolvers = buildList<ContentResolver> {
+            add(context.contentResolver)
+            if (appCtx.contentResolver !== context.contentResolver) {
+                add(appCtx.contentResolver)
+            }
+        }
+
+        for (resolver in resolvers) {
+            // 2) Standard openInputStream
+            val copiedInput = runCatching {
+                resolver.openInputStream(uri)?.use { copyStreamToFile(it, tempFile) } ?: 0L
+            }.getOrDefault(0L)
+            if (copiedInput > 0L && tempFile.length() > 0L) return tempFile
+
+            // 3) Typed asset file descriptor (handles virtual / cloud / HEIC transcode providers)
+            val copiedTyped = runCatching {
+                resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.use { afd ->
+                    afd.createInputStream().use { copyStreamToFile(it, tempFile) }
+                } ?: 0L
+            }.getOrDefault(0L)
+            if (copiedTyped > 0L && tempFile.length() > 0L) return tempFile
+
+            // 4) Generic asset file descriptor
+            val copiedAfd = runCatching {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    afd.createInputStream().use { copyStreamToFile(it, tempFile) }
+                } ?: 0L
+            }.getOrDefault(0L)
+            if (copiedAfd > 0L && tempFile.length() > 0L) return tempFile
+
+            // 5) Raw ParcelFileDescriptor
+            val copiedPfd = runCatching {
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    FileInputStream(pfd.fileDescriptor).use { copyStreamToFile(it, tempFile) }
+                } ?: 0L
+            }.getOrDefault(0L)
+            if (copiedPfd > 0L && tempFile.length() > 0L) return tempFile
+        }
+
+        runCatching { tempFile.delete() }
+        return null
+    }
+
+    private fun computeSampleSize(srcW: Int, srcH: Int): Int {
+        if (srcW <= 0 || srcH <= 0) return 1
+        var sample = 1
+        while ((srcW / (sample * 2)) >= MAX_SHARP_SIDE_PX || (srcH / (sample * 2)) >= MAX_SHARP_SIDE_PX) {
+            sample *= 2
+        }
+        return sample.coerceAtLeast(1)
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, filePath: String): Bitmap {
+        val orientation = runCatching {
+            ExifInterface(filePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        return runCatching {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            rotated
+        }.getOrDefault(bitmap)
+    }
+
+    /**
+     * Ensures software-backed ARGB_8888 bitmap (converting HARDWARE, 10-bit Ultra HDR RGBA_1010102,
+     * RGBA_F16, or RGB_565 bitmaps safely so getPixels() and JPEG compression never fail).
+     */
+    private fun ensureSoftwareArgb8888(source: Bitmap): Bitmap {
+        val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && source.config == Bitmap.Config.HARDWARE
+        if (!isHardware && source.config == Bitmap.Config.ARGB_8888) {
+            return source
+        }
+        val copied = runCatching { source.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        if (copied != null) {
+            if (copied !== source) source.recycle()
+            return copied
+        }
+        val drawn = Bitmap.createBitmap(source.width.coerceAtLeast(1), source.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(drawn)
+        canvas.drawBitmap(source, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+        source.recycle()
+        return drawn
+    }
+
+    private fun decodeBitmapFromLocalFile(file: File): Bitmap? {
+        if (!file.exists() || file.length() <= 0L) return null
+
+        // Strategy A: Android 9+ ImageDecoder (native HEIC, WebP, EXIF rotation, Samsung Motion Photo)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decodedTarget = runCatching {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                    decoder.setOnPartialImageListener { true }
+                    val w = info.size.width
+                    val h = info.size.height
+                    val maxSide = max(w, h)
+                    if (maxSide > MAX_SHARP_SIDE_PX && w > 0 && h > 0) {
+                        val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
+                        decoder.setTargetSize(
+                            (w * scale).roundToInt().coerceAtLeast(1),
+                            (h * scale).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }.getOrNull()
+            if (decodedTarget != null && decodedTarget.width > 0 && decodedTarget.height > 0) {
+                return decodedTarget
+            }
+
+            val decodedSampled = runCatching {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.setOnPartialImageListener { true }
+                    decoder.setTargetSampleSize(computeSampleSize(info.size.width, info.size.height))
+                }
+            }.getOrNull()
+            if (decodedSampled != null && decodedSampled.width > 0 && decodedSampled.height > 0) {
+                return decodedSampled
+            }
+        }
+
+        // Strategy B: BitmapFactory.decodeFile (never treat bounds pass null return as error!)
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, boundsOpts) }
+        val sampleSize = computeSampleSize(boundsOpts.outWidth, boundsOpts.outHeight)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val factoryBmp = runCatching {
+            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        }.getOrNull() ?: runCatching {
+            // Retry with doubled sample size in case of low memory
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = (sampleSize * 2).coerceAtLeast(2)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            )
+        }.getOrNull()
+
+        return factoryBmp?.let { applyExifOrientation(it, file.absolutePath) }
+    }
+
+    private fun decodeBitmapDirectlyFromUri(context: Context, uri: Uri): Bitmap? {
+        val appCtx = context.applicationContext
+        val resolvers = buildList<ContentResolver> {
+            add(context.contentResolver)
+            if (appCtx.contentResolver !== context.contentResolver) {
+                add(appCtx.contentResolver)
+            }
+        }
+
+        for (resolver in resolvers) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val directDecoded = runCatching {
+                    val source = ImageDecoder.createSource(resolver, uri)
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.setOnPartialImageListener { true }
+                        val maxSide = max(info.size.width, info.size.height)
+                        if (maxSide > MAX_SHARP_SIDE_PX && info.size.width > 0 && info.size.height > 0) {
+                            val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                                (info.size.height * scale).roundToInt().coerceAtLeast(1)
+                            )
+                        }
+                    }
+                }.getOrNull()
+                if (directDecoded != null && directDecoded.width > 0 && directDecoded.height > 0) {
+                    return directDecoded
+                }
+            }
+
+            // Fresh ParcelFileDescriptor for bounds, then SECOND fresh ParcelFileDescriptor for pixels
+            val pfdDecoded = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    BitmapFactory.decodeFileDescriptor(pfd.fileDescriptor, null, bounds)
+                }
+                val sample = computeSampleSize(bounds.outWidth, bounds.outHeight)
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    BitmapFactory.decodeFileDescriptor(
+                        pfd.fileDescriptor,
+                        null,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    )
+                }
+            }.getOrNull()
+            if (pfdDecoded != null && pfdDecoded.width > 0 && pfdDecoded.height > 0) {
+                return pfdDecoded
+            }
+
+            // API 29+ system thumbnail provider fallback (works even for restricted cloud media URIs)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val thumb = runCatching {
+                    resolver.loadThumbnail(uri, AndroidSize(MAX_SHARP_SIDE_PX, MAX_SHARP_SIDE_PX), null)
+                }.getOrNull()
+                if (thumb != null && thumb.width > 0 && thumb.height > 0) {
+                    return thumb
+                }
+            }
+        }
+        return null
     }
 
     /**
      * Copies a chosen gallery image into internal storage at crisp display resolution,
-     * extracts its harmonious color theme, and returns the updated [AppAppearancePreferences]
-     * so changing the wallpaper automatically transforms the entire app theme while keeping
-     * the background itself 100% razor-sharp (never blurred).
+     * extracts its harmonious color theme & dark/light polarity, and returns the updated
+     * [AppAppearancePreferences] so changing the wallpaper automatically transforms EVERY visual
+     * layer of the app while keeping the wallpaper itself 100% razor-sharp (never blurred).
      */
     suspend fun saveGalleryBackgroundAndBuildTheme(
         context: Context,
@@ -209,66 +523,72 @@ object StudioWallpaperManager {
     ): Result<AppAppearancePreferences> = withContext(Dispatchers.IO) {
         runCatching {
             val appCtx = context.applicationContext
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
-            } ?: error("Tidak dapat membaca gambar dari galeri.")
-
-            val srcW = boundsOpts.outWidth.coerceAtLeast(1)
-            val srcH = boundsOpts.outHeight.coerceAtLeast(1)
-            var sampleSize = 1
-            while ((srcW / sampleSize) > MAX_SHARP_SIDE_PX * 2 || (srcH / sampleSize) > MAX_SHARP_SIDE_PX * 2) {
-                sampleSize *= 2
+            val stagedFile = stageUriToTempFile(context, uri)
+            val rawDecoded: Bitmap = try {
+                val fromStaged = stagedFile?.let { decodeBitmapFromLocalFile(it) }
+                fromStaged ?: decodeBitmapDirectlyFromUri(context, uri)
+                    ?: error("Tidak dapat membaca gambar dari galeri. Pilih foto JPG/PNG/WebP lain.")
+            } finally {
+                if (stagedFile != null) {
+                    runCatching { stagedFile.delete() }
+                }
             }
 
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val decoded = appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: error("Format gambar galeri tidak didukung.")
-
-            val maxSide = max(decoded.width, decoded.height)
+            val softwareBmp = ensureSoftwareArgb8888(rawDecoded)
+            val maxSide = max(softwareBmp.width, softwareBmp.height)
             val finalBitmap = if (maxSide > MAX_SHARP_SIDE_PX) {
                 val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
-                val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
-                val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
-                    if (it !== decoded) decoded.recycle()
+                val targetW = (softwareBmp.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (softwareBmp.height * scale).roundToInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(softwareBmp, targetW, targetH, true).also {
+                    if (it !== softwareBmp) softwareBmp.recycle()
                 }
             } else {
-                decoded
+                softwareBmp
             }
 
-            // Sample pixels for automatic dynamic theme harmonization
-            val sampleW = 48.coerceAtMost(finalBitmap.width)
-            val sampleH = 48.coerceAtMost(finalBitmap.height)
-            val tiny = Bitmap.createScaledBitmap(finalBitmap, sampleW, sampleH, true)
-            val pixels = IntArray(sampleW * sampleH)
-            tiny.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH)
-            if (tiny !== finalBitmap) tiny.recycle()
-            val palette = extractPaletteFromArgbPixels(pixels)
+            // Sample pixels for automatic full-app dynamic theme harmonization
+            val palette = extractPaletteFromBitmap(finalBitmap)
 
             val bgDir = File(appCtx.filesDir, BG_DIR_NAME).apply { mkdirs() }
-            bgDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
-            val outFile = File(bgDir, "wallpaper_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(outFile).use { fos ->
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+            val outFile = File(
+                bgDir,
+                "wallpaper_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+            )
+            val compressed = FileOutputStream(outFile).use { fos ->
+                val ok = finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+                ok
             }
             finalBitmap.recycle()
+
+            if (!compressed || !outFile.exists() || outFile.length() <= 0L) {
+                runCatching { outFile.delete() }
+                error("Gagal menyimpan gambar latar belakang.")
+            }
+
+            // Only delete previous wallpapers AFTER the new file is safely verified on disk
+            bgDir.listFiles()?.forEach { old ->
+                if (old.absolutePath != outFile.absolutePath) {
+                    runCatching { old.delete() }
+                }
+            }
 
             cachedKey = ""
             cachedState = null
 
             currentAppearance.copy(
                 customBackgroundImagePath = outFile.absolutePath,
+                themeMode = if (palette.isMostlyDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
                 colorPalette = AppColorPalette.CUSTOM,
                 customHue = palette.primaryHue,
                 customSaturation = palette.saturation,
                 customLightness = palette.lightness,
                 customSecondaryHue = palette.secondaryHue,
                 colorHarmony = ColorHarmonyMode.CUSTOM_DUAL,
+                popupGlassTheme = PopupGlassThemePreset.AUTO_MONET,
+                frameColorPreset = FrameColorPreset.AUTO_THEME,
                 glassMaterialStyle = GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
                 blurCardsEnabled = true,
                 blurNavBarEnabled = true,
@@ -313,11 +633,37 @@ object StudioWallpaperManager {
 
         val resolvedSharp = sharpBitmap ?: synthesizeNovaStudioWallpaper(isDark)
         val blurred = buildFastBlurredCompanion(resolvedSharp)
+
+        val (glassTint, accent, secondaryAccent) = if (isCustom) {
+            val palette = extractPaletteFromBitmap(blurred)
+            val primaryTone = hsvToComposeColor(
+                hue = palette.primaryHue,
+                sat = palette.saturation.coerceIn(0.36f, 0.85f),
+                value = if (isDark) 0.76f else 0.52f
+            )
+            val secondaryTone = hsvToComposeColor(
+                hue = palette.secondaryHue,
+                sat = (palette.saturation * 0.90f).coerceIn(0.32f, 0.82f),
+                value = if (isDark) 0.78f else 0.54f
+            )
+            val tint = if (isDark) {
+                lerp(Color(0xFF10131A), primaryTone, 0.24f)
+            } else {
+                lerp(Color(0xFFF9FBFD), primaryTone, 0.16f)
+            }
+            Triple(tint, primaryTone, secondaryTone)
+        } else {
+            Triple(Color.Unspecified, Color.Unspecified, Color.Unspecified)
+        }
+
         val state = CrystalBackdropState(
             sharpWallpaper = resolvedSharp.asImageBitmap(),
             blurredWallpaper = blurred.asImageBitmap(),
             isDark = isDark,
-            isCustomPhoto = isCustom
+            isCustomPhoto = isCustom,
+            glassTintColor = glassTint,
+            accentColor = accent,
+            secondaryAccentColor = secondaryAccent
         )
         cachedKey = key
         cachedState = state
@@ -437,7 +783,7 @@ object StudioWallpaperManager {
     }
 
     /**
-     * 3-pass separable box blur approximating a true Gaussian frosted-glass blur in O(W*H) time.
+     * 2-pass separable box blur approximating a true Gaussian frosted-glass blur in O(W*H) time.
      */
     private fun applyFastBoxBlurInPlace(bitmap: Bitmap, radius: Int) {
         val w = bitmap.width
@@ -506,7 +852,11 @@ fun StudioCrystalWallpaperBackdrop(
     modifier: Modifier = Modifier
 ) {
     val sharp = backdropState.sharpWallpaper
-    val fallbackBg = if (backdropState.isDark) Color(0xFF1A1510) else Color(0xFFE7D3B9)
+    val fallbackBg = when {
+        backdropState.glassTintColor != Color.Unspecified -> backdropState.glassTintColor
+        backdropState.isDark -> Color(0xFF1A1510)
+        else -> Color(0xFFE7D3B9)
+    }
     Canvas(modifier = modifier.fillMaxSize()) {
         if (sharp == null) {
             drawRect(fallbackBg)
@@ -541,7 +891,7 @@ fun StudioCrystalWallpaperBackdrop(
  *
  * - Tracks window offset in primitive Float fields (zero mutableStateOf, zero Modifier.composed overhead).
  * - Draws the exact screen-aligned slice of the pre-blurred wallpaper (`FilterQuality.Low`)
- *   + single merged translucent glaze/sheen pass + razor-crisp Nova Studio crystal rim border.
+ *   + single merged translucent glaze/sheen pass + razor-crisp wallpaper-harmonized crystal rim border.
  */
 fun Modifier.crystalGlassBackdrop(
     cornerRadiusDp: Dp = 22.dp,
@@ -610,13 +960,14 @@ private class CrystalGlassBlurNode(
     private var lastBrushH: Float = -1f
     private var lastBrushDark: Boolean = false
     private var lastBrushTint: Color = Color.Unspecified
+    private var lastBrushAccent: Color = Color.Unspecified
     private var lastBrushAlpha: Float = -1f
 
     override fun onPlaced(coordinates: LayoutCoordinates) {
-        if (!coordinates.isAttached) return
+        if (!coordinates.isAttached || TabTransitionGate.isTransitioning) return
         val pos = coordinates.positionInWindow()
-        // Only invalidate draw when shifted by >= 4px to prevent micro-jitter work during fast scroll
-        if (abs(pos.x - windowX) >= 4f || abs(pos.y - windowY) >= 4f) {
+        // Only invalidate draw when shifted by >= 6px to prevent micro-jitter work during fast scroll
+        if (abs(pos.x - windowX) >= 6f || abs(pos.y - windowY) >= 6f) {
             windowX = pos.x
             windowY = pos.y
             invalidateDraw()
@@ -650,13 +1001,15 @@ private class CrystalGlassBlurNode(
 
         val resolvedTint = when {
             tintColor != Color.Unspecified -> tintColor
+            state.glassTintColor != Color.Unspecified -> state.glassTintColor
             isDark -> Color(0xFF281F17)
             else -> Color(0xFFFBF3E7)
         }
+        val resolvedAccent = state.accentColor
         val resolvedAlpha = if (!tintAlpha.isNaN()) {
             tintAlpha.coerceIn(0.08f, 0.92f)
         } else {
-            if (isDark) 0.46f else 0.50f
+            if (isDark) 0.48f else 0.54f
         }
 
         if (
@@ -665,6 +1018,7 @@ private class CrystalGlassBlurNode(
             lastBrushH != h ||
             lastBrushDark != isDark ||
             lastBrushTint != resolvedTint ||
+            lastBrushAccent != resolvedAccent ||
             lastBrushAlpha != resolvedAlpha
         ) {
             val topHighlight = if (isDark) {
@@ -673,7 +1027,7 @@ private class CrystalGlassBlurNode(
                 Color.White.copy(alpha = 0.64f)
             }
             val bodyTint = resolvedTint.copy(alpha = resolvedAlpha)
-            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + 0.08f).coerceAtMost(0.86f))
+            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + 0.08f).coerceAtMost(0.88f))
             cachedGlazeBrush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to topHighlight,
@@ -683,20 +1037,25 @@ private class CrystalGlassBlurNode(
                 startY = 0f,
                 endY = h
             )
+            val rimAccent = if (resolvedAccent != Color.Unspecified) {
+                lerp(Color.White, resolvedAccent, if (isDark) 0.42f else 0.32f)
+            } else {
+                Color.White
+            }
             cachedRimBrush = Brush.linearGradient(
                 colorStops = if (isDark) {
                     arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.46f),
-                        0.30f to Color.White.copy(alpha = 0.16f),
-                        0.70f to Color.White.copy(alpha = 0.14f),
-                        1.0f to Color.White.copy(alpha = 0.34f)
+                        0.0f to Color.White.copy(alpha = 0.48f),
+                        0.32f to rimAccent.copy(alpha = 0.28f),
+                        0.70f to rimAccent.copy(alpha = 0.22f),
+                        1.0f to Color.White.copy(alpha = 0.36f)
                     )
                 } else {
                     arrayOf(
                         0.0f to Color.White.copy(alpha = 0.94f),
-                        0.30f to Color.White.copy(alpha = 0.48f),
-                        0.72f to Color.White.copy(alpha = 0.40f),
-                        1.0f to Color.White.copy(alpha = 0.82f)
+                        0.32f to rimAccent.copy(alpha = 0.56f),
+                        0.72f to rimAccent.copy(alpha = 0.48f),
+                        1.0f to Color.White.copy(alpha = 0.84f)
                     )
                 },
                 start = Offset.Zero,
@@ -706,6 +1065,7 @@ private class CrystalGlassBlurNode(
             lastBrushH = h
             lastBrushDark = isDark
             lastBrushTint = resolvedTint
+            lastBrushAccent = resolvedAccent
             lastBrushAlpha = resolvedAlpha
         }
 
@@ -749,7 +1109,7 @@ private class CrystalGlassBlurNode(
         // Foreground child content (100% razor-sharp text & icons — NEVER blurred!)
         drawContent()
 
-        // 3) Crisp Nova Studio Crystal Rim (thin luminous specular outline)
+        // 3) Crisp Nova Studio Crystal Rim (thin luminous specular outline harmonized with wallpaper)
         if (drawCrystalRim) {
             val strokePx = 1.15.dp.toPx()
             val inset = strokePx * 0.5f

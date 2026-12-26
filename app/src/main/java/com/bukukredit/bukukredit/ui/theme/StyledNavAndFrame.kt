@@ -520,18 +520,23 @@ fun Modifier.glassAndFrameOverlay(
                 glassRimStroke = Stroke(width = 1.3.dp.toPx())
             }
             GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> {
+                val hasCustomBg = appearance.customBackgroundImagePath.isNotBlank()
+                val sheenC1 = if (hasCustomBg) colorScheme.primary else Color(0xFFBAE6FD)
+                val sheenC2 = if (hasCustomBg) colorScheme.secondary else Color(0xFFFBCFE8)
+                val rimC1 = if (hasCustomBg) colorScheme.primary else Color(0xFF93C5FD)
+                val rimC2 = if (hasCustomBg) colorScheme.tertiary else Color(0xFFF9A8D4)
                 glassLayer1 = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to Color.White.copy(alpha = (if (isDarkSurf) 0.24f else 0.70f) * reflection),
-                        0.32f to Color(0xFFBAE6FD).copy(alpha = (if (isDarkSurf) 0.14f else 0.28f) * reflection),
-                        0.70f to Color(0xFFFBCFE8).copy(alpha = (if (isDarkSurf) 0.10f else 0.22f) * reflection),
+                        0.32f to sheenC1.copy(alpha = (if (isDarkSurf) 0.14f else 0.22f) * reflection),
+                        0.70f to sheenC2.copy(alpha = (if (isDarkSurf) 0.10f else 0.18f) * reflection),
                         1.0f to Color.White.copy(alpha = (if (isDarkSurf) 0.18f else 0.54f) * reflection)
                     )
                 )
                 glassLayer2 = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to Color(0xFFF9A8D4).copy(alpha = (if (isDarkSurf) 0.16f else 0.24f) * reflection),
-                        0.56f to Color(0xFF93C5FD).copy(alpha = (if (isDarkSurf) 0.10f else 0.16f) * reflection),
+                        0.0f to rimC2.copy(alpha = (if (isDarkSurf) 0.14f else 0.18f) * reflection),
+                        0.56f to rimC1.copy(alpha = (if (isDarkSurf) 0.10f else 0.14f) * reflection),
                         1.0f to Color.Transparent
                     ),
                     center = Offset(size.width * 0.62f, size.height * 0.42f),
@@ -541,9 +546,9 @@ fun Modifier.glassAndFrameOverlay(
                 glassRimBrush = Brush.linearGradient(
                     colorStops = arrayOf(
                         0.0f to Color.White.copy(alpha = (if (isDarkSurf) 0.86f else 0.99f) * reflection),
-                        0.28f to Color(0xFF93C5FD).copy(alpha = (if (isDarkSurf) 0.48f else 0.56f) * reflection),
+                        0.28f to rimC1.copy(alpha = (if (isDarkSurf) 0.48f else 0.56f) * reflection),
                         0.58f to Color.White.copy(alpha = (if (isDarkSurf) 0.34f else 0.60f) * reflection),
-                        0.82f to Color(0xFFF9A8D4).copy(alpha = (if (isDarkSurf) 0.40f else 0.46f) * reflection),
+                        0.82f to rimC2.copy(alpha = (if (isDarkSurf) 0.40f else 0.46f) * reflection),
                         1.0f to Color.White.copy(alpha = (if (isDarkSurf) 0.80f else 0.96f) * reflection)
                     ),
                     start = Offset.Zero,
@@ -747,11 +752,19 @@ fun resolveBottomNavDockBaseColor(
 ): Color {
     val opaqueBase = baseSurfaceContainer.copy(alpha = 1f)
     return when (appearance.glassMaterialStyle) {
-        GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> lerp(
-            opaqueBase,
-            if (isDarkDock) Color(0xFF1A2238) else Color(0xFFFAF4FC),
-            0.70f
-        )
+        GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> if (appearance.customBackgroundImagePath.isNotBlank()) {
+            lerp(
+                opaqueBase,
+                if (isDarkDock) Color(0xFF10141C) else Color(0xFFF8FAFD),
+                0.36f
+            )
+        } else {
+            lerp(
+                opaqueBase,
+                if (isDarkDock) Color(0xFF1A2238) else Color(0xFFFAF4FC),
+                0.70f
+            )
+        }
         GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> lerp(
             opaqueBase,
             if (isDarkDock) Color(0xFF061E2B) else Color(0xFFFFFFFF),
@@ -1658,7 +1671,7 @@ fun StyledFloatingActionButton(
             onClick = onClick,
             shape = CircleShape,
             containerColor = Color.Transparent,
-            contentColor = Color.White,
+            contentColor = contentColor,
             elevation = FloatingActionButtonDefaults.elevation(
                 defaultElevation = 0.dp,
                 pressedElevation = 0.dp,

@@ -151,12 +151,42 @@ fun TopNavigationMenuOverlay(
     val navBotPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var searchQuery by remember(visible) { mutableStateOf("") }
 
-    val primaryText = if (useDarkGlass) Color(0xFFFBF7F2) else Color(0xFF1A1511)
-    val secondaryText = if (useDarkGlass) Color(0xFFCBBFB2) else Color(0xFF5D4E40)
-    val sectionLabelColor = if (useDarkGlass) Color(0xFFB5A89A) else Color(0xFF6B5B4D)
-    val emeraldAccent = if (useDarkGlass) Color(0xFF5A9A66) else Color(0xFF3E784B)
-    val glassTint = if (useDarkGlass) Color(0xFF281F17) else Color(0xFFFDF3E6)
-    val glassAlpha = if (useDarkGlass) 0.54f else 0.56f
+    val scheme = MaterialTheme.colorScheme
+    val isCustomPhoto = backdropState.isCustomPhoto
+    val primaryText = if (isCustomPhoto) {
+        scheme.onSurface
+    } else if (useDarkGlass) {
+        Color(0xFFFBF7F2)
+    } else {
+        Color(0xFF1A1511)
+    }
+    val secondaryText = if (isCustomPhoto) {
+        scheme.onSurfaceVariant
+    } else if (useDarkGlass) {
+        Color(0xFFCBBFB2)
+    } else {
+        Color(0xFF5D4E40)
+    }
+    val sectionLabelColor = if (isCustomPhoto) {
+        scheme.onSurfaceVariant.copy(alpha = 0.86f)
+    } else if (useDarkGlass) {
+        Color(0xFFB5A89A)
+    } else {
+        Color(0xFF6B5B4D)
+    }
+    val emeraldAccent = if (isCustomPhoto) {
+        scheme.primary
+    } else if (useDarkGlass) {
+        Color(0xFF5A9A66)
+    } else {
+        Color(0xFF3E784B)
+    }
+    val glassTint = when {
+        backdropState.glassTintColor != Color.Unspecified -> backdropState.glassTintColor
+        useDarkGlass -> Color(0xFF281F17)
+        else -> Color(0xFFFDF3E6)
+    }
+    val glassAlpha = if (useDarkGlass) 0.56f else 0.58f
 
     val mainItems = remember(
         activeTabId,
@@ -459,7 +489,11 @@ fun TopNavigationMenuOverlay(
                                     .clip(RoundedCornerShape(15.dp))
                                     .background(
                                         Brush.linearGradient(
-                                            colors = listOf(Color(0xFF6BA66E), Color(0xFF3E6F44))
+                                            colors = if (isCustomPhoto) {
+                                                listOf(scheme.primary, scheme.tertiary)
+                                            } else {
+                                                listOf(Color(0xFF6BA66E), Color(0xFF3E6F44))
+                                            }
                                         )
                                     )
                                     .border(
@@ -472,7 +506,7 @@ fun TopNavigationMenuOverlay(
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = if (isCustomPhoto) scheme.onPrimary else Color.White,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -602,7 +636,13 @@ fun TopNavigationMenuOverlay(
                                 color = if (useDarkGlass) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.72f),
                                 border = androidx.compose.foundation.BorderStroke(
                                     width = 0.9.dp,
-                                    color = if (useDarkGlass) Color.White.copy(alpha = 0.24f) else Color(0xFFCBBBA9)
+                                    color = if (isCustomPhoto) {
+                                        scheme.outlineVariant
+                                    } else if (useDarkGlass) {
+                                        Color.White.copy(alpha = 0.24f)
+                                    } else {
+                                        Color(0xFFCBBBA9)
+                                    }
                                 )
                             ) {
                                 Text(
@@ -777,12 +817,12 @@ private fun NovaStudioNavRow(
             val badgeBg = when {
                 item.isAlertBadge -> Color(0xFFD93025)
                 useDarkGlass -> Color.White.copy(alpha = 0.16f)
-                else -> Color(0xFFD6C8B8).copy(alpha = 0.78f)
+                else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
             }
             val badgeFg = when {
                 item.isAlertBadge -> Color.White
                 useDarkGlass -> Color(0xFFF6EFE7)
-                else -> Color(0xFF2B231B)
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
             }
             Surface(
                 shape = RoundedCornerShape(999.dp),
@@ -828,7 +868,11 @@ private fun NovaStudioToggleRow(
         animationSpec = tween(durationMillis = 180, easing = NovaMenuEasing),
         label = "nova_toggle_track"
     )
-    val uncheckedTrack = if (useDarkGlass) Color.White.copy(alpha = 0.18f) else Color(0xFF9C8976).copy(alpha = 0.36f)
+    val uncheckedTrack = if (useDarkGlass) {
+        Color.White.copy(alpha = 0.18f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)
+    }
     val trackColor = if (trackAlpha > 0.5f) accentColor else uncheckedTrack
 
     Row(
