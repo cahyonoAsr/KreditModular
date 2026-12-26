@@ -1423,6 +1423,7 @@ fun BukuKreditWorkspace(
     // and adapt polling cadence to battery profile & radio power tier to minimize CPU/radio wakeups.
     LaunchedEffect(context, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            delay(12_000L)
             while (true) {
                 withContext(Dispatchers.IO) {
                     AppIntelligenceGuardian.sampleMemoryAndPeakGuard(context, forceOptimize = false)

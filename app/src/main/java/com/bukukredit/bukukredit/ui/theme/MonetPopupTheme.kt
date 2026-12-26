@@ -526,16 +526,17 @@ fun MonetPopupContainer(
                     initialScale = 0.962f,
                     enableVerticalFloat = !topCornersOnly
                 )
+                .clip(shape)
                 .then(
                     if (hasCrystalBlur) {
                         Modifier.crystalGlassBackdrop(
                             cornerRadiusDp = cornerRadiusDp,
                             tintColor = readableScheme.surface.copy(alpha = 1f),
-                            tintAlpha = if (tones.isDark) 0.80f else 0.86f,
-                            drawCrystalRim = true
+                            tintAlpha = if (tones.isDark) 0.82f else 0.88f,
+                            drawCrystalRim = false
                         )
                     } else {
-                        Modifier.clip(shape)
+                        Modifier
                     }
                 )
                 .drawWithCache {
@@ -650,11 +651,19 @@ fun MonetPopupContainer(
                     } else null
 
                     onDrawWithContent {
-                        // 1) Subtle multi-tone Monet edge tint + translucent optical glass sheen
-                        drawRect(brush = topWashBrush)
-                        drawRect(brush = bottomWashBrush)
-                        if (topGlassSheenBrush != null) {
-                            drawRect(brush = topGlassSheenBrush)
+                        // 1) Subtle multi-tone Monet edge tint + translucent optical glass sheen (rounded cleanly)
+                        if (topCornersOnly) {
+                            drawRect(brush = topWashBrush)
+                            drawRect(brush = bottomWashBrush)
+                            if (topGlassSheenBrush != null) {
+                                drawRect(brush = topGlassSheenBrush)
+                            }
+                        } else {
+                            drawRoundRect(brush = topWashBrush, cornerRadius = cornerRad)
+                            drawRoundRect(brush = bottomWashBrush, cornerRadius = cornerRad)
+                            if (topGlassSheenBrush != null) {
+                                drawRoundRect(brush = topGlassSheenBrush, cornerRadius = cornerRad)
+                            }
                         }
 
                         // 2) Draw crisp form content
@@ -781,6 +790,11 @@ private fun findDialogWindow(view: android.view.View): android.view.Window? {
 
 private fun applyDialogWindowSecureFlag(view: android.view.View, secure: Boolean) {
     val dialogWindow = findDialogWindow(view) ?: return
+    // Force transparent dialog window background so OEM/Android decor NEVER paints square corner artifacts
+    runCatching {
+        dialogWindow.setBackgroundDrawableResource(android.R.color.transparent)
+        dialogWindow.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    }
     // Disable Android's slow legacy XML dialog window transition so Compose's 120Hz
     // GPU graphicsLayer entrance runs on frame 1 with zero double-fade lag.
     if (dialogWindow.attributes.windowAnimations != 0) {
@@ -1029,12 +1043,14 @@ fun MonetDatePickerDialog(
         DatePickerDialog(
             onDismissRequest = onDismissRequest,
             confirmButton = confirmButton,
-            modifier = modifier.monetPopupEntranceMotion(
-                enabled = true,
-                appearance = appearance,
-                floatDistanceDp = 8.dp,
-                initialScale = 0.962f
-            ),
+            modifier = modifier
+                .monetPopupEntranceMotion(
+                    enabled = true,
+                    appearance = appearance,
+                    floatDistanceDp = 8.dp,
+                    initialScale = 0.962f
+                )
+                .clip(shape),
             dismissButton = dismissButton,
             shape = shape,
             tonalElevation = tonalElevation,

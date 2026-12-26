@@ -16,7 +16,9 @@ data class CrashRecoveryStatus(
     val totalRecoveredCrashes: Int = 0,
     val lastCrashSummary: String? = null,
     val lastCrashAtMillis: Long = 0L,
-    val lastRecoveryClearedCache: Boolean = false
+    val lastRecoveryClearedCache: Boolean = false,
+    val nonFatalErrorCount: Int = 0,
+    val lastNonFatalSummary: String? = null
 )
 
 /**
@@ -35,6 +37,8 @@ object GlobalCrashRecoveryManager {
     private const val KEY_TOTAL_RECOVERED = "total_recovered_crashes"
     private const val KEY_LAST_RESTART_AT = "last_auto_restart_at"
     private const val KEY_LAST_CLEARED_CACHE = "last_cleared_cache"
+    private const val KEY_NON_FATAL_COUNT = "non_fatal_error_count"
+    private const val KEY_LAST_NON_FATAL_SUMMARY = "last_non_fatal_summary"
     private const val KEY_ENABLED = "auto_recovery_enabled"
 
     private const val CRASH_LOOP_WINDOW_MS = 18_000L
@@ -68,8 +72,30 @@ object GlobalCrashRecoveryManager {
             totalRecoveredCrashes = prefs.getInt(KEY_TOTAL_RECOVERED, 0),
             lastCrashSummary = prefs.getString(KEY_LAST_CRASH_SUMMARY, null),
             lastCrashAtMillis = prefs.getLong(KEY_LAST_CRASH_AT, 0L),
-            lastRecoveryClearedCache = prefs.getBoolean(KEY_LAST_CLEARED_CACHE, false)
+            lastRecoveryClearedCache = prefs.getBoolean(KEY_LAST_CLEARED_CACHE, false),
+            nonFatalErrorCount = prefs.getInt(KEY_NON_FATAL_COUNT, 0),
+            lastNonFatalSummary = prefs.getString(KEY_LAST_NON_FATAL_SUMMARY, null)
         )
+    }
+
+    /**
+     * Records a caught non-fatal error for unified diagnostics and triggers immediate RAM image
+     * cache relief when an OutOfMemoryError is intercepted.
+     */
+    fun recordNonFatalError(context: Context, source: String, throwable: Throwable) {
+        runCatching {
+            if (throwable is OutOfMemoryError || throwable.cause is OutOfMemoryError) {
+                com.bukukredit.bukukredit.util.CustomerMediaUtils.trimRamImageCache(
+                    android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+                )
+            }
+            val summary = "[$source] ${throwable.javaClass.simpleName}: ${throwable.message?.take(120) ?: "unknown"}"
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .putInt(KEY_NON_FATAL_COUNT, prefs.getInt(KEY_NON_FATAL_COUNT, 0) + 1)
+                .putString(KEY_LAST_NON_FATAL_SUMMARY, summary)
+                .apply()
+        }
     }
 
     fun install(application: Application) {
@@ -103,6 +129,13 @@ object GlobalCrashRecoveryManager {
                 val summary = "${throwable.javaClass.simpleName}: ${throwable.message?.take(140) ?: "unknown"}"
                 val recoveryEnabled = prefs.getBoolean(KEY_ENABLED, true)
 
+                if (throwable is OutOfMemoryError || throwable.cause is OutOfMemoryError) {
+                    runCatching {
+                        com.bukukredit.bukukredit.util.CustomerMediaUtils.trimRamImageCache(
+                            android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+                        )
+                    }
+                }
                 var clearedCache = false
                 if (recoveryEnabled && (isCrashLoop || isLikelyCacheOrPrefsCorruption(throwable))) {
                     clearedCache = purgeVolatileCachesSafely(appCtx)
@@ -186,11 +219,17 @@ object GlobalCrashRecoveryManager {
         val cacheDir = context.applicationContext.cacheDir ?: return 0
         val cutoffMillis = System.currentTimeMillis() - maxAgeHours.coerceAtLeast(1) * 3_600_000L
         val turboCutoffMillis = System.currentTimeMillis() - 14L * 24L * 3_600_000L
+        val stageCutoffMillis = System.currentTimeMillis() - 3_600_000L
         var removed = 0
         runCatching {
             cacheDir.listFiles()?.forEach { child ->
                 val isTurboDir = child.name == "turbo_image_cache" || child.name == "turbo_fast_cache"
-                val effectiveCutoff = if (isTurboDir) turboCutoffMillis else cutoffMillis
+                val isBgStageFile = child.name.startsWith("custom_bg_stage")
+                val effectiveCutoff = when {
+                    isTurboDir -> turboCutoffMillis
+                    isBgStageFile -> stageCutoffMillis
+                    else -> cutoffMillis
+                }
                 if (child.lastModified() in 1L..effectiveCutoff) {
                     if (deleteRecursivelySafe(child)) removed++
                 }
@@ -216,6 +255,8 @@ object GlobalCrashRecoveryManager {
             name.contains("SQLite", ignoreCase = true) ||
             name.contains("Json", ignoreCase = true) ||
             name.contains("OutOfMemory", ignoreCase = true) ||
+            name.contains("TransactionTooLarge", ignoreCase = true) ||
+            name.contains("BadParcelable", ignoreCase = true) ||
             msg.contains("corrupt", ignoreCase = true) ||
             msg.contains("Parcel", ignoreCase = true)
     }

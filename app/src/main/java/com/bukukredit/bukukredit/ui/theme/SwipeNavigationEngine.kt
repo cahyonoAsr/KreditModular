@@ -131,16 +131,16 @@ fun rememberSwipeEngineConfig(
                 tapMicroShiftPx = 0f,
                 positionalSnapThreshold = 0.22f,
                 midpointLiveCommitRatio = 0.995f,
-                verticalLockSlopFactor = 0.65f,
-                horizontalAllowSlopFactor = 0.42f,
-                postScrollHorizontalSlopFactor = 0.68f,
-                minHorizontalSlopPx = 2.5.dp.toPx(),
-                baseDirectionalRatio = 1.15f,
-                postScrollDirectionalRatio = 1.55f,
-                verticalScrollCooldownMs = 80L,
-                horizontalSettleShieldMs = 55L,
+                verticalLockSlopFactor = 0.50f,
+                horizontalAllowSlopFactor = 1.15f,
+                postScrollHorizontalSlopFactor = 1.70f,
+                minHorizontalSlopPx = 8.dp.toPx(),
+                baseDirectionalRatio = 1.50f,
+                postScrollDirectionalRatio = 2.0f,
+                verticalScrollCooldownMs = 240L,
+                horizontalSettleShieldMs = 35L,
                 seedCatchupFraction = 1.0f,
-                activeCatchOffsetThreshold = 0.015f,
+                activeCatchOffsetThreshold = 0.16f,
                 catchActiveGlideEnabled = true,
                 instantTapZeroDelay = true,
                 minFlickTriggerPx = 240f.dp.toPx(),
@@ -534,14 +534,20 @@ internal class SwipeNavigationEngineController(
         releaseScrollGate()
     }
 
+    /**
+     * Returns true ONLY when the pager is genuinely mid-flight (> [SwipeEngineConfig.activeCatchOffsetThreshold]
+     * of a page width away from rest). Once the spring enters its final landing tail (<=16%),
+     * vertical scrolling and taps on the destination screen are immediately unblocked.
+     */
+    fun isMidFlightGlide(config: SwipeEngineConfig): Boolean =
+        isSettling && (offsetPx.absoluteValue / pageStridePx) > config.activeCatchOffsetThreshold
+
     fun createNestedScrollShield(config: SwipeEngineConfig): NestedScrollConnection =
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (available.y == 0f) return Offset.Zero
                 val horizontalActive = axisLock == SwipeAxisLock.HORIZONTAL_ENGINE ||
-                    isSettling ||
-                    (lastHorizontalSwipeEndMs > 0L &&
-                        (SystemClock.uptimeMillis() - lastHorizontalSwipeEndMs) < config.horizontalSettleShieldMs)
+                    isMidFlightGlide(config)
                 return if (horizontalActive) {
                     Offset(0f, available.y)
                 } else {
@@ -554,8 +560,16 @@ internal class SwipeNavigationEngineController(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (consumed.y.absoluteValue > 24f) {
+                if (consumed.y.absoluteValue > 1f) {
                     lastVerticalScrollMs = SystemClock.uptimeMillis()
+                    if (axisLock == SwipeAxisLock.UNDECIDED) {
+                        axisLock = SwipeAxisLock.VERTICAL_OR_CHILD
+                    }
+                }
+                if (consumed.x.absoluteValue > 1f && axisLock == SwipeAxisLock.UNDECIDED) {
+                    // A child horizontal scroller (e.g. filter chips LazyRow / horizontalScroll)
+                    // actively scrolled: yield ownership for the rest of this gesture.
+                    axisLock = SwipeAxisLock.VERTICAL_OR_CHILD
                 }
                 return if (consumed.x.absoluteValue > 0.5f && available.x != 0f) {
                     Offset(available.x, 0f)
@@ -567,9 +581,7 @@ internal class SwipeNavigationEngineController(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (available.y == 0f) return Velocity.Zero
                 val horizontalActive = axisLock == SwipeAxisLock.HORIZONTAL_ENGINE ||
-                    isSettling ||
-                    (lastHorizontalSwipeEndMs > 0L &&
-                        (SystemClock.uptimeMillis() - lastHorizontalSwipeEndMs) < config.horizontalSettleShieldMs)
+                    isMidFlightGlide(config)
                 return if (horizontalActive) {
                     Velocity(0f, available.y)
                 } else {
@@ -578,7 +590,7 @@ internal class SwipeNavigationEngineController(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (consumed.y.absoluteValue > 400f) {
+                if (consumed.y.absoluteValue > 50f) {
                     lastVerticalScrollMs = SystemClock.uptimeMillis()
                 }
                 return if (consumed.x.absoluteValue > 50f && available.x != 0f) {
@@ -620,15 +632,19 @@ private fun Modifier.swipeEngineInputArbiter(
             controller.velocityTracker.resetTracking()
             controller.velocityTracker.addPosition(down.uptimeMillis, down.position)
 
-            val stride = controller.pageStridePx
             val catchingActiveGlide = tabCount > 1 &&
                 cfgAtDown.catchActiveGlideEnabled &&
-                (controller.isSettling || (controller.offsetPx.absoluteValue / stride) > cfgAtDown.activeCatchOffsetThreshold)
+                controller.isMidFlightGlide(cfgAtDown)
             if (catchingActiveGlide) {
                 controller.axisLock = SwipeAxisLock.HORIZONTAL_ENGINE
                 down.consume()
                 controller.startHorizontalSession(initialLogicalDeltaPx = 0f)
             } else {
+                // If a child vertical list is currently mid-fling, engage vertical scroll cooldown
+                // immediately so touching to continue scrolling never accidentally triggers a tab swipe.
+                if (ScrollPerformanceGate.isActivelyScrolling && !controller.isSettling) {
+                    controller.lastVerticalScrollMs = SystemClock.uptimeMillis()
+                }
                 controller.axisLock = SwipeAxisLock.UNDECIDED
             }
 
@@ -745,7 +761,11 @@ private fun Modifier.swipeEngineInputArbiter(
                     cfg.baseDirectionalRatio
                 }
 
-                if (absDy >= verticalLockSlop && absDy > absDx * cfg.baseDirectionalRatio) {
+                val isVerticalIntent =
+                    (absDy >= verticalLockSlop && absDy >= absDx * 1.05f) ||
+                        (absDy >= touchSlop * 0.85f && absDx < horizontalAllowSlop)
+
+                if (isVerticalIntent) {
                     controller.axisLock = SwipeAxisLock.VERTICAL_OR_CHILD
                     break
                 } else if (

@@ -15,6 +15,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.view.Choreographer
 import com.bukukredit.bukukredit.ui.LedgerWorkspaceData
+import com.bukukredit.bukukredit.ui.theme.ScrollPerformanceGate
+import com.bukukredit.bukukredit.ui.theme.TabTransitionGate
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,9 +115,9 @@ object AdaptivePerformanceAiEngine {
     private var lastInteractionBurstAtMs = 0L
 
     private const val BURST_WINDOW_NS = 1_500_000_000L
-    private const val BURST_COOLDOWN_NORMAL_MS = 18_000L
-    private const val BURST_COOLDOWN_ECO_MS = 35_000L
-    private const val INTERACTION_BURST_MIN_GAP_MS = 6_500L
+    private const val BURST_COOLDOWN_NORMAL_MS = 30_000L
+    private const val BURST_COOLDOWN_ECO_MS = 60_000L
+    private const val INTERACTION_BURST_MIN_GAP_MS = 9_000L
 
     @Volatile
     private var latestJankMitigation = false
@@ -131,6 +133,11 @@ object AdaptivePerformanceAiEngine {
 
     private fun beginFrameBurstOnMain() {
         if (!frameMonitorRunning.get()) return
+        // Avoid competing with active touch scrolling or horizontal page transitions
+        if (ScrollPerformanceGate.isActivelyScrolling || TabTransitionGate.isTransitioning) {
+            scheduleNextFrameBurstOnMain()
+            return
+        }
         if (!frameBurstActive.compareAndSet(false, true)) return
         lastFrameTimeNanos = 0L
         windowFrames = 0
@@ -348,6 +355,12 @@ object AdaptivePerformanceAiEngine {
         val tempC = (tempTenths / 10f).coerceIn(10f, 70f)
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val batteryHealth = batteryIntent?.getIntExtra(
+            BatteryManager.EXTRA_HEALTH,
+            BatteryManager.BATTERY_HEALTH_GOOD
+        ) ?: BatteryManager.BATTERY_HEALTH_GOOD
+        val isBatteryOverheatHealth = batteryHealth == BatteryManager.BATTERY_HEALTH_OVERHEAT ||
+            batteryHealth == BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE
 
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isPowerSave = pm?.isPowerSaveMode == true
@@ -358,9 +371,13 @@ object AdaptivePerformanceAiEngine {
         }
 
         val thermalLevel = when {
-            tempC >= 43.0f || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && osThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) ->
+            tempC >= 43.0f ||
+                batteryHealth == BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && osThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) ->
                 ThermalGuardLevel.CRITICAL
-            tempC >= 39.5f || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && osThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) ->
+            tempC >= 39.5f ||
+                isBatteryOverheatHealth ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && osThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE) ->
                 ThermalGuardLevel.HOT
             tempC >= 37.0f || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && osThermalStatus >= PowerManager.THERMAL_STATUS_LIGHT) ->
                 ThermalGuardLevel.WARM

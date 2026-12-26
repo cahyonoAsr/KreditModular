@@ -97,7 +97,7 @@ data class GuardianLogEntry(
 
 data class SecurityPostureReport(
     val score: Int = 85,
-    val policyVersion: String = "v2026.2.25-shield",
+    val policyVersion: String = "v2026.2.42-shield",
     val appCheckActive: Boolean = false,
     val appCheckMode: String = "Belum diinisialisasi",
     val googleAuthActive: Boolean = false,
@@ -520,7 +520,8 @@ object AppIntelligenceGuardian {
             }
         }
         return cleaned
-            .replace(Regex("(?i)<\\s*/?\\s*script[^>]*>"), "")
+            .replace(Regex("(?i)<\\s*/?\\s*(script|iframe|object|embed|svg)[^>]*>"), "")
+            .replace(Regex("(?i)javascript\\s*:"), "")
             .trim()
             .take(maxLength)
     }
@@ -589,6 +590,9 @@ object AppIntelligenceGuardian {
 
     fun recordBugIntercepted(featureName: String, throwable: Throwable) {
         Log.e(TAG, "Auto bug shield caught error in [$featureName]", throwable)
+        appContext?.let { ctx ->
+            GlobalCrashRecoveryManager.recordNonFatalError(ctx, featureName, throwable)
+        }
         recordEvent(
             category = GuardianEventCategory.BUG_SHIELD,
             title = "Bug Fitur Ditangani: $featureName",
@@ -684,6 +688,15 @@ object AppIntelligenceGuardian {
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 320) ?: 320
+        val tempC = (tempTenths / 10f).coerceIn(10f, 70f)
+        val batteryHealth = batteryIntent?.getIntExtra(
+            BatteryManager.EXTRA_HEALTH,
+            BatteryManager.BATTERY_HEALTH_GOOD
+        ) ?: BatteryManager.BATTERY_HEALTH_GOOD
+        val isBatteryOverheat = tempC >= 40.5f ||
+            batteryHealth == BatteryManager.BATTERY_HEALTH_OVERHEAT ||
+            batteryHealth == BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE
         val powerManager = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isOsPowerSave = powerManager?.isPowerSaveMode == true
 
@@ -697,17 +710,16 @@ object AppIntelligenceGuardian {
         val settings = _snapshot.value.settings
         val profile = when {
             !settings.adaptiveBatteryLearning -> AdaptiveBatteryProfile.BALANCED
-            isOsPowerSave || (!isCharging && batteryPct <= 20) -> AdaptiveBatteryProfile.DEEP_ECO
+            isBatteryOverheat || isOsPowerSave || (!isCharging && batteryPct <= 20) -> AdaptiveBatteryProfile.DEEP_ECO
             !isCharging && (batteryPct <= 40 || isQuietHour) -> AdaptiveBatteryProfile.SMART_ECO
             isCharging && !isQuietHour -> AdaptiveBatteryProfile.PERFORMANCE
             else -> AdaptiveBatteryProfile.BALANCED
         }
 
-        val batteryScore = if (!settings.adaptiveBatteryLearning) {
-            82
-        } else {
-            // Adaptive Battery AI is actively managing power optimally across all profiles including DEEP_ECO
-            100
+        val batteryScore = when {
+            !settings.adaptiveBatteryLearning -> 82
+            isBatteryOverheat -> 88
+            else -> 100
         }
 
         val prevProfile = _snapshot.value.activeBatteryProfile
@@ -725,10 +737,11 @@ object AppIntelligenceGuardian {
         recomputeOverallHealthScore()
 
         if (settings.adaptiveBatteryLearning && prevProfile != profile) {
+            val heatNote = if (isBatteryOverheat) " • Suhu tinggi ${"%.1f".format(tempC)}°C" else ""
             recordEvent(
                 category = GuardianEventCategory.BATTERY_AI,
                 title = "Profil Baterai Adaptif: ${profile.labelId}",
-                detail = "Baterai $batteryPct%${if (isCharging) " (Mengisi)" else ""}${if (isQuietHour) " • Jam sepi terdeteksi" else ""}. Menyesuaikan efek visual & beban latar otomatis.",
+                detail = "Baterai $batteryPct%${if (isCharging) " (Mengisi)" else ""}$heatNote${if (isQuietHour) " • Jam sepi terdeteksi" else ""}. Menyesuaikan efek visual & beban latar otomatis.",
                 autoFixed = true
             )
             onBatteryProfileChangeCallback?.invoke(profile)
@@ -892,7 +905,8 @@ object AppIntelligenceGuardian {
             "Legacy"
         }
 
-        var score = 30 // Baseline Firestore TLS + Tenant isolation + Play-compliant runtime
+        val currentSettings = _snapshot.value.settings
+        var score = 20 // Baseline Firestore TLS + Tenant isolation + Play-compliant runtime
         val findings = mutableListOf<String>()
         var anomalies = 0
 
@@ -917,6 +931,26 @@ object AppIntelligenceGuardian {
         } else {
             findings.add("Proteksi anti-screenshot halaman informasi kredit belum diaktifkan.")
         }
+        if (currentSettings.strictInputSanitizationEnabled) {
+            score += 3
+        } else {
+            findings.add("Sanitasi input ketat belum diaktifkan untuk menyaring karakter berbahaya.")
+        }
+        if (currentSettings.antiDuplicateTransactionGuard) {
+            score += 3
+        } else {
+            findings.add("Pelindung anti-duplikasi transaksi sedang nonaktif.")
+        }
+        if (currentSettings.globalCrashAutoRecoveryEnabled) {
+            score += 2
+        } else {
+            findings.add("Pemulihan otomatis pasca-crash global sedang nonaktif.")
+        }
+        if (currentSettings.autoPrivacyCurtainEnabled) {
+            score += 2
+        } else {
+            findings.add("Tirai privasi otomatis saat berpindah aplikasi sedang nonaktif.")
+        }
         if (!suspiciousDevice) {
             score += 10
         } else {
@@ -931,7 +965,7 @@ object AppIntelligenceGuardian {
         }
 
         val clampedScore = score.coerceIn(25, 100)
-        val policyVersion = "v2026.$nextRev-shield"
+        val policyVersion = "v2026.2.42.$nextRev-shield"
         val integrityStatus = when {
             suspiciousDevice -> "Waspada Lingkungan Root/Mod"
             appCheckActive && googleAuthActive -> "Terverifikasi (App Check + Auth)"
@@ -1006,7 +1040,8 @@ object AppIntelligenceGuardian {
                     (credit.remainingBalance == 0L && credit.statusEnum() != CreditStatus.PAID_OFF)
             }
             val negativePayments = data.payments.count { it.amount < 0L }
-            anomalies = brokenCredits + negativePayments
+            val brokenProducts = data.products.count { it.cashPrice < 0L || it.defaultCreditPrice < 0L || it.stock < 0L }
+            anomalies = brokenCredits + negativePayments + brokenProducts
 
             if (anomalies > 0) {
                 details.add("Terdeteksi $anomalies anomali kalkulasi data (diamankan dengan guard tampilan)")
@@ -1020,9 +1055,30 @@ object AppIntelligenceGuardian {
             }
         }
 
-        appContext?.let {
-            sampleBatteryAndAdapt(it)
-            sampleMemoryAndPeakGuard(it, forceOptimize = true)
+        appContext?.let { ctx ->
+            sampleBatteryAndAdapt(ctx)
+            val memTelemetry = sampleMemoryAndPeakGuard(ctx, forceOptimize = true)
+            if (memTelemetry.heapUsagePercent >= 78) {
+                runCatching {
+                    com.bukukredit.bukukredit.util.CustomerMediaUtils.trimRamImageCache(
+                        android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+                    )
+                }
+                repaired += 1
+                details.add("Cache RAM gambar diringankan otomatis (heap ${memTelemetry.heapUsagePercent}%)")
+            }
+            if (_snapshot.value.settings.autoSweepStaleCacheEnabled && memTelemetry.cacheSizeKb >= 8_192L) {
+                val swept = GlobalCrashRecoveryManager.autoSweepStaleCaches(ctx, maxAgeHours = 6)
+                if (swept > 0) {
+                    val nextTotal = _snapshot.value.staleCacheSweptTotal + swept
+                    _snapshot.update { it.copy(staleCacheSweptTotal = nextTotal) }
+                    ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                        .putInt(KEY_STALE_CACHE_SWEPT, nextTotal)
+                        .apply()
+                    repaired += 1
+                    details.add("Cache sementara ($swept item) dibersihkan otomatis")
+                }
+            }
         }
 
         val hadLagDebt = _snapshot.value.smoothnessScore < 100 || _snapshot.value.jankEventsSession > 0
@@ -1199,6 +1255,14 @@ object AppIntelligenceGuardian {
     }
 
     private fun recomputeOverallHealthScore() {
+        val perfSnap = AdaptivePerformanceAiEngine.snapshot.value
+        val thermalPenalty = when (perfSnap.thermalLevel) {
+            ThermalGuardLevel.CRITICAL -> 10
+            ThermalGuardLevel.HOT -> 5
+            ThermalGuardLevel.WARM -> 2
+            ThermalGuardLevel.COOL -> 0
+        }
+        val jankPenalty = if (perfSnap.jankMitigationActive) 4 else 0
         _snapshot.update { snap ->
             val memScore = when {
                 snap.memoryTelemetry.heapUsagePercent >= 92 -> 88
@@ -1214,12 +1278,13 @@ object AppIntelligenceGuardian {
             } else {
                 80
             }
-            val combined = kotlin.math.round(
+            val baseCombined = kotlin.math.round(
                 snap.smoothnessScore * 0.40 +
                     snap.batteryScore * 0.25 +
                     memScore * 0.20 +
                     selfHealShieldScore * 0.15
-            ).toInt().coerceIn(30, 100)
+            ).toInt()
+            val combined = (baseCombined - thermalPenalty - jankPenalty).coerceIn(30, 100)
             snap.copy(healthScore = combined)
         }
     }
@@ -1247,7 +1312,11 @@ object AppIntelligenceGuardian {
             "/system/xbin/su",
             "/system/bin/su",
             "/sbin/su",
-            "/su/bin/su"
+            "/su/bin/su",
+            "/data/local/bin/su",
+            "/data/local/xbin/su",
+            "/sbin/magisk",
+            "/system/app/Superuser.apk"
         )
         val hasSuBinary = commonSuPaths.any { path ->
             try {
