@@ -203,7 +203,12 @@ fun SuperAdminModulesTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_modules_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
+            bottom = 16.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {

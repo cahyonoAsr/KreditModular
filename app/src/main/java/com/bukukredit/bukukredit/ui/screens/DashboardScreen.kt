@@ -202,7 +202,7 @@ fun DashboardScreen(
         activeTabKey = "DASHBOARD",
         appearance = appearance,
         topHeader = {
-            // Store Header, Calculator & Chat Notification Badge inside Top Boundary
+            // Store Header, Quick Offline, Calculator & Chat Notification Badge inside Floating Top Capsule
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -218,22 +218,22 @@ fun DashboardScreen(
                             contentDescription = "Logo $storeTitle",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
                         text = storeTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val networkPolicy = data.effectiveNetworkModePolicy()
@@ -244,57 +244,67 @@ fun DashboardScreen(
                         isLockedOnline -> false
                         else -> liveManualOffline
                     }
-                    FilledTonalIconButton(
+                    IconButton(
                         onClick = {
                             onToggleManualOfflineMode(!chipOfflineVisual)
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = if (chipOfflineVisual) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                            contentColor = if (chipOfflineVisual) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            }
-                        ),
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("dashboard_quick_offline_chip")
+                        modifier = Modifier.testTag("dashboard_quick_offline_chip")
                     ) {
-                        Icon(
-                            imageVector = if (chipOfflineVisual) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
-                            contentDescription = when {
-                                isLockedOffline -> "Hanya Mode Offline (Dikunci pengelola)"
-                                isLockedOnline -> "Hanya Mode Online (Dikunci pengelola)"
-                                chipOfflineVisual -> "Matikan Mode Offline"
-                                else -> "Aktifkan Mode Offline"
-                            },
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (chipOfflineVisual) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (chipOfflineVisual) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
+                                contentDescription = when {
+                                    isLockedOffline -> "Hanya Mode Offline (Dikunci pengelola)"
+                                    isLockedOnline -> "Hanya Mode Online (Dikunci pengelola)"
+                                    chipOfflineVisual -> "Matikan Mode Offline"
+                                    else -> "Aktifkan Mode Offline"
+                                },
+                                tint = if (chipOfflineVisual) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                     if (data.permissions.canUseCalculator &&
                         data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.CREDIT_CALCULATOR)
                     ) {
-                        FilledTonalIconButton(
+                        IconButton(
                             onClick = {
                                 playSound(SoundEvent.CALCULATOR_TAP)
                                 onOpenCalculator()
                             },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("dashboard_calculator_button")
+                            modifier = Modifier.testTag("dashboard_calculator_button")
                         ) {
-                            PackButtonIcon(
-                                action = ButtonActionIcon.CALCULATOR,
-                                contentDescription = if (isHutangMode) "Kalkulator Pinjaman" else "Kalkulator Kredit",
-                                isHutangMode = isHutangMode,
-                                iconSize = 17.dp
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                PackButtonIcon(
+                                    action = ButtonActionIcon.CALCULATOR,
+                                    contentDescription = if (isHutangMode) "Kalkulator Pinjaman" else "Kalkulator Kredit",
+                                    isHutangMode = isHutangMode,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    iconSize = 17.dp
+                                )
+                            }
                         }
                     }
                     if (data.currentRole == WorkspaceRole.SUPER_USER &&
@@ -302,41 +312,45 @@ fun DashboardScreen(
                     ) {
                         val hasUnread = unreadChatCount > 0
                         Box(
-                            modifier = Modifier.size(34.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            FilledTonalIconButton(
+                            IconButton(
                                 onClick = {
                                     playSound(SoundEvent.NAVIGATION)
                                     onOpenSuperUserChat()
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                    containerColor = if (hasUnread) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                    contentColor = if (hasUnread) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    }
-                                ),
                                 modifier = Modifier
-                                    .size(34.dp)
                                     .tactilePressScale()
                                     .testTag("dashboard_chat_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Forum,
-                                    contentDescription = if (hasUnread) {
-                                        "Chat Super User ($unreadChatCount notifikasi belum dibaca)"
-                                    } else {
-                                        "Chat Super User"
-                                    },
-                                    modifier = Modifier.size(17.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (hasUnread) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Forum,
+                                        contentDescription = if (hasUnread) {
+                                            "Chat Super User ($unreadChatCount notifikasi belum dibaca)"
+                                        } else {
+                                            "Chat Super User"
+                                        },
+                                        tint = if (hasUnread) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                             Surface(
                                 color = if (hasUnread) {
@@ -349,7 +363,7 @@ fun DashboardScreen(
                                 shadowElevation = if (hasUnread) 2.dp else 0.dp,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .offset(x = 3.dp, y = (-3).dp)
+                                    .offset(x = (-3).dp, y = 3.dp)
                                     .testTag("dashboard_chat_badge")
                             ) {
                                 Text(
@@ -402,6 +416,7 @@ fun DashboardScreen(
         }
         val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null &&
             appearance.blurCardsEnabled
+        val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -412,7 +427,7 @@ fun DashboardScreen(
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP,
+                    top = floatingTopClearance,
                     bottom = bottomClearance + 12.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(appearance.layoutDensity.itemSpacingDp.dp)

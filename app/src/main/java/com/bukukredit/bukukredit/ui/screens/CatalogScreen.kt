@@ -92,6 +92,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.BadDebtRegistryEngine
 import com.bukukredit.bukukredit.data.model.CreditContract
@@ -294,19 +295,20 @@ fun CatalogScreen(
             topHeader = {
                 Text(
                     text = if (isHutangMode) "Debitur & Pinjaman" else "Pelanggan & Barang",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         ) {
             val density = LocalDensity.current
+            val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
             var floatingControlsHeightPx by remember { mutableIntStateOf(0) }
             val listTopPadding = if (floatingControlsHeightPx > 0) {
                 with(density) { floatingControlsHeightPx.toDp() } + 8.dp
             } else {
-                72.dp
+                floatingTopClearance + 52.dp
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -438,7 +440,7 @@ fun CatalogScreen(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
+                            top = floatingTopClearance
                         )
                 ) {
                     SlimFloatingSearchBar(

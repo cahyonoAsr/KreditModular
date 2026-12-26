@@ -305,6 +305,7 @@ fun RegionDivisionModeScreen(
                     }
                 }
             ) {
+                val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (useRail) {
                         NavigationRail(
@@ -313,7 +314,7 @@ fun RegionDivisionModeScreen(
                                 WindowInsetsSides.Start + WindowInsetsSides.Bottom
                             )
                         ) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(floatingTopClearance))
                             tabs.forEach { tab ->
                                 TactileNavItem(
                                     selected = activeTab == tab,
@@ -464,7 +465,12 @@ private fun RegionOverviewTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
@@ -923,7 +929,12 @@ private fun RegionTransferTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 12.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
+                bottom = 12.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Step 1: Target Region Picker
@@ -1304,7 +1315,12 @@ private fun RegionStaffControlTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
@@ -1615,7 +1631,12 @@ private fun RegionPolicyControlsTab(
                 state = rulesScrollState,
                 flingBehavior = rememberSmoothVerticalFlingBehavior()
             )
-            .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
+                bottom = 8.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(

@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -106,32 +107,45 @@ fun SlimFloatingSearchBar(
     val pageSizeShortLabel = remember(pageSize) {
         DATA_PAGE_SIZE_OPTIONS.firstOrNull { it.first == pageSize }?.second ?: pageSize.toString()
     }
-    val shape = RoundedCornerShape(16.dp)
-    val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null
+    val shape = RoundedCornerShape(22.dp)
+    val crystalState = LocalCrystalBackdropState.current
+    val hasCrystalBlur = crystalState.blurredWallpaper != null
+    val isDarkSurface = crystalState.isDark ||
+        MaterialTheme.colorScheme.background.red * 0.299f +
+            MaterialTheme.colorScheme.background.green * 0.587f +
+            MaterialTheme.colorScheme.background.blue * 0.114f < 0.45f
     val frameBorder = if (hasCrystalBlur) {
         null
     } else {
         cardBorderForAppearance(appearance) ?: BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f)
         )
     }
 
     Surface(
         shape = shape,
-        color = if (hasCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = if (hasCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
         border = frameBorder,
-        shadowElevation = if (hasCrystalBlur) 0.dp else 1.dp,
+        shadowElevation = if (hasCrystalBlur) 0.dp else 4.dp,
         tonalElevation = if (hasCrystalBlur) 0.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .then(
                 if (hasCrystalBlur) {
-                    Modifier.crystalGlassBackdrop(
-                        cornerRadiusDp = 16.dp,
-                        drawCrystalRim = true
-                    )
+                    Modifier
+                        .shadow(
+                            elevation = if (isDarkSurface) 6.dp else 5.dp,
+                            shape = shape,
+                            ambientColor = Color.Black.copy(alpha = if (isDarkSurface) 0.36f else 0.11f),
+                            spotColor = Color.Black.copy(alpha = if (isDarkSurface) 0.42f else 0.14f),
+                            clip = false
+                        )
+                        .crystalGlassBackdrop(
+                            cornerRadiusDp = 22.dp,
+                            drawCrystalRim = true
+                        )
                 } else {
                     Modifier
                 }

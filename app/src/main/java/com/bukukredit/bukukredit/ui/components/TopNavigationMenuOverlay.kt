@@ -85,9 +85,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
+import com.bukukredit.bukukredit.ui.theme.FLOATING_TOP_BAR_HORIZONTAL_MARGIN
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
+import com.bukukredit.bukukredit.ui.theme.topCurvedBoundaryClearanceFor
 
 private val NovaMenuEasing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
 
@@ -450,9 +452,9 @@ fun TopNavigationMenuOverlay(
                         .fillMaxWidth()
                         .widthIn(max = 460.dp)
                         .padding(
-                            start = 18.dp,
-                            end = 18.dp,
-                            top = statusTopPad + 12.dp,
+                            start = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
+                            end = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
+                            top = topCurvedBoundaryClearanceFor(statusTopPad),
                             bottom = navBotPad + 12.dp
                         )
                         .clickable(
@@ -470,8 +472,15 @@ fun TopNavigationMenuOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .shadow(
+                                elevation = if (useDarkGlass) 12.dp else 10.dp,
+                                shape = RoundedCornerShape(26.dp),
+                                ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.44f else 0.16f),
+                                spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.50f else 0.20f),
+                                clip = false
+                            )
                             .crystalGlassBackdrop(
-                                cornerRadiusDp = 28.dp,
+                                cornerRadiusDp = 26.dp,
                                 tintColor = glassTint,
                                 tintAlpha = glassAlpha,
                                 drawCrystalRim = true

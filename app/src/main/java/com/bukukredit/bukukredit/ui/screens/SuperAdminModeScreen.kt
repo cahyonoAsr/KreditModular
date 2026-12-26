@@ -352,6 +352,7 @@ fun SuperAdminModeScreen(
                     }
                 }
             ) {
+                val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (useRail) {
                         NavigationRail(
@@ -360,6 +361,7 @@ fun SuperAdminModeScreen(
                                 WindowInsetsSides.Start + WindowInsetsSides.Bottom
                             )
                         ) {
+                            Spacer(modifier = Modifier.height(floatingTopClearance))
                             tabs.forEach { tab ->
                                 val badgeCount = if (tab == SuperAdminTab.BILLING) pendingTotal else 0
                                 TactileNavItem(
@@ -531,7 +533,12 @@ private fun SuperAdminOverviewTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_overview_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {

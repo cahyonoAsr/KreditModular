@@ -2262,7 +2262,7 @@ fun BukuKreditWorkspace(
                             containerColor = barContainerColor,
                             windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(topCurvedClearance))
                             visibleTabs.forEach { tab ->
                                 val selected = currentTab == tab
                                 val tabLabel = tab.labelForMode(isHutangMode)

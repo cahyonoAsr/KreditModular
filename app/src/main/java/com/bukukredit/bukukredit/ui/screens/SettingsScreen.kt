@@ -98,6 +98,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bukukredit.bukukredit.data.firebase.AuthManager
@@ -369,20 +370,21 @@ fun SettingsScreen(
         topHeader = {
             Text(
                 text = "Pengaturan & Akun",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
     ) {
         val density = LocalDensity.current
+        val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
         val settingsAppearance = LocalAppAppearance.current
         var floatingAccountHeightPx by remember { mutableIntStateOf(0) }
         val listTopPadding = if (floatingAccountHeightPx > 0) {
             with(density) { floatingAccountHeightPx.toDp() } + 8.dp
         } else {
-            152.dp
+            floatingTopClearance + 152.dp
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -2608,21 +2610,21 @@ fun SettingsScreen(
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
-                        top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
+                        top = floatingTopClearance
                     )
             ) {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (hasAccountCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (hasAccountCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
                     border = floatingBorder,
-                    shadowElevation = if (hasAccountCrystalBlur) 0.dp else 4.dp,
+                    shadowElevation = if (hasAccountCrystalBlur) 0.dp else 5.dp,
                     tonalElevation = if (hasAccountCrystalBlur) 0.dp else 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
                             if (hasAccountCrystalBlur) {
                                 Modifier.crystalGlassBackdrop(
-                                    cornerRadiusDp = 18.dp,
+                                    cornerRadiusDp = 22.dp,
                                     drawCrystalRim = true
                                 )
                             } else {
