@@ -38,7 +38,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
+import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -251,8 +251,6 @@ fun ModuleStoreDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
-            cornerRadiusDp = 24.dp,
-            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 600.dp)

@@ -517,8 +517,10 @@ fun AnimatedAmbientBackdrop(
     modifier: Modifier = Modifier
 ) {
     val crystalBackdrop = LocalCrystalBackdropState.current
-    if (crystalBackdrop.sharpWallpaper != null && appearance.usesNovaStudioWallpaperBackdrop) {
-        // Tahap 5 & 6: Background wallpaper stays 100% razor-sharp (ZERO blur & ZERO overdraw behind it).
+    if (crystalBackdrop.sharpWallpaper != null &&
+        (appearance.hasCustomBackgroundImage || appearance.usesNovaStudioWallpaperBackdrop)
+    ) {
+        // Background wallpaper stays 100% razor-sharp (ZERO blur & ZERO overdraw behind it).
         StudioCrystalWallpaperBackdrop(
             backdropState = crystalBackdrop,
             modifier = modifier

@@ -626,8 +626,6 @@ private fun PublishAppUpdateDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
-            cornerRadiusDp = 24.dp,
-            shape = MaterialTheme.shapes.extraLarge,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp)

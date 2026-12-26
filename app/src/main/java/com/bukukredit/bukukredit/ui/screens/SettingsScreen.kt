@@ -198,6 +198,7 @@ fun SettingsScreen(
     onSaveAppearance: (AppAppearancePreferences) -> Unit,
     onResetAppearance: () -> Unit,
     onPickGalleryBackground: () -> Unit = {},
+    onClearGalleryBackground: () -> Unit = {},
     onSaveSoundPrefs: (AppSoundPreferences) -> Unit = {},
     onResetSoundPrefs: () -> Unit = {},
     onSaveReceiptPrefs: (ReceiptDisplayPreferences) -> Unit,
@@ -383,11 +384,12 @@ fun SettingsScreen(
     ) {
         val density = LocalDensity.current
         val settingsAppearance = LocalAppAppearance.current
+        val topHeaderClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance.current
         var floatingAccountHeightPx by remember { mutableIntStateOf(0) }
         val listTopPadding = if (floatingAccountHeightPx > 0) {
             with(density) { floatingAccountHeightPx.toDp() } + 8.dp
         } else {
-            152.dp
+            topHeaderClearance + 152.dp
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1220,10 +1222,9 @@ fun SettingsScreen(
             }
         }
 
-        // Tampilan Kaca Kristal, Latar Galeri (Tajam Tanpa Blur), Mode Malam & Tema Kaca/Standar (Bawaan + JSON)
+        // Tampilan Kaca Kristal, Mode Malam & Tema Kaca/Standar (Bawaan + JSON)
         if (isAppearanceThemeModuleEnabled) {
             val isDarkSelected = appearancePrefs.isDarkResolved(isSystemInDarkTheme())
-            val hasCustomBg = appearancePrefs.customBackgroundImagePath.isNotBlank()
             val availableAppearanceThemes = remember(
                 data.installedModules,
                 data.catalogModules,
@@ -1257,7 +1258,7 @@ fun SettingsScreen(
                 subtitle = buildString {
                     append(activeAppearanceOption?.label ?: appearancePrefs.themeMode.labelId)
                     append(" • ")
-                    append(if (hasCustomBg) "Foto galeri aktif" else "$glassThemeCount Kaca, $standardThemeCount Standar")
+                    append("$glassThemeCount Kaca, $standardThemeCount Standar")
                     if (jsonAppearanceCount > 0) {
                         append(" (+$jsonAppearanceCount JSON)")
                     }
@@ -1273,7 +1274,6 @@ fun SettingsScreen(
                 icon = Icons.Rounded.Palette,
                 badgeText = when {
                     activeAppearanceOption?.isCustomJson == true -> "JSON"
-                    hasCustomBg -> "Galeri"
                     activeAppearanceOption?.kind == AppearanceThemeKind.STANDARD -> "Standar"
                     else -> "Kaca"
                 },
@@ -1650,6 +1650,43 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
+                    OutlinedButton(
+                        onClick = onResetAppearance,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_reset_default_appearance_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Kembali ke Default Tampilan")
+                    }
+                }
+            }
+        }
+
+        // Latar Belakang Galeri berdiri sendiri (tidak terikat dan tidak mengubah modul tema)
+        run {
+            val hasCustomBg = appearancePrefs.hasCustomBackgroundImage
+            CollapsibleSettingsDropdownCard(
+                title = "Latar Belakang Galeri",
+                subtitle = if (hasCustomBg) {
+                    "Foto galeri aktif (khusus latar belakang)"
+                } else {
+                    "Menggunakan latar bawaan tema"
+                },
+                icon = Icons.Rounded.Image,
+                badgeText = if (hasCustomBg) "Galeri" else "Bawaan",
+                headerTestTag = "settings_dropdown_gallery_background"
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Hanya mengganti gambar latar belakang layar tanpa memengaruhi tema, warna, atau modul tema.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
                     Button(
                         onClick = onPickGalleryBackground,
                         shape = RoundedCornerShape(12.dp),
@@ -1663,17 +1700,19 @@ fun SettingsScreen(
                         Text("Ganti Latar Belakang dari Galeri")
                     }
 
-                    OutlinedButton(
-                        onClick = onResetAppearance,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_reset_default_appearance_button")
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kembali ke Default Tampilan")
+                    if (hasCustomBg) {
+                        OutlinedButton(
+                            onClick = onClearGalleryBackground,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_clear_gallery_bg_button")
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Hapus Latar Belakang Galeri")
+                        }
                     }
                 }
             }
@@ -2963,7 +3002,7 @@ fun SettingsScreen(
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
-                        top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
+                        top = topHeaderClearance + com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
                     )
             ) {
                 Surface(

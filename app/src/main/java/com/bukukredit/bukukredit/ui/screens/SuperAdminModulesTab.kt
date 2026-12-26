@@ -31,7 +31,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
+import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog as AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,6 +70,8 @@ import com.bukukredit.bukukredit.service.ModuleImpactReport
 import com.bukukredit.bukukredit.service.ModulePackageCodec
 import com.bukukredit.bukukredit.ui.LedgerWorkspaceData
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
+import com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance
+import com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 
 @Composable
@@ -203,7 +205,12 @@ fun SuperAdminModulesTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_modules_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+            bottom = 16.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {

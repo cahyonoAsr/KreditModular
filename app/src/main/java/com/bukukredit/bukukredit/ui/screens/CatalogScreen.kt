@@ -302,11 +302,12 @@ fun CatalogScreen(
             }
         ) {
             val density = LocalDensity.current
+            val topHeaderClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance.current
             var floatingControlsHeightPx by remember { mutableIntStateOf(0) }
             val listTopPadding = if (floatingControlsHeightPx > 0) {
                 with(density) { floatingControlsHeightPx.toDp() } + 8.dp
             } else {
-                72.dp
+                topHeaderClearance + 72.dp
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -438,7 +439,7 @@ fun CatalogScreen(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
+                            top = topHeaderClearance + com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
                         )
                 ) {
                     SlimFloatingSearchBar(

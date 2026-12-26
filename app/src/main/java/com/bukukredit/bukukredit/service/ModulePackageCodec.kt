@@ -21,6 +21,7 @@ import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
 import com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption
 import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
+import com.bukukredit.bukukredit.data.preferences.TopBoundaryShapePreset
 import com.bukukredit.bukukredit.util.InputSanitizer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -783,6 +784,9 @@ object ModulePackageCodec {
                                     val shapePreset = FloatingSurfaceShapePreset.entries.firstOrNull {
                                         it.name.equals(cObj.optString("floatingShape", "").trim(), ignoreCase = true)
                                     } ?: FloatingSurfaceShapePreset.STANDARD_ROUNDED
+                                    val topBoundaryPreset = TopBoundaryShapePreset.entries.firstOrNull {
+                                        it.name.equals(cObj.optString("topBoundaryShape", "").trim(), ignoreCase = true)
+                                    } ?: TopBoundaryShapePreset.CAPSULE_ISLAND
                                     val badge = InputSanitizer.sanitizeText(
                                         cObj.optString("badge", if (kind == AppearanceThemeKind.GLASS) "KACA JSON" else "STANDAR JSON"),
                                         maxLength = 16
@@ -806,6 +810,7 @@ object ModulePackageCodec {
                                             glassBorderAlpha = borderAlphaVal,
                                             cornerStyle = cornerPreset,
                                             floatingShape = shapePreset,
+                                            topBoundaryShape = topBoundaryPreset,
                                             badge = badge
                                         ).sanitized()
                                     )
@@ -1841,6 +1846,7 @@ object ModulePackageCodec {
                                     }
                                     put("cornerStyle", clean.cornerStyle.name)
                                     put("floatingShape", clean.floatingShape.name)
+                                    put("topBoundaryShape", clean.topBoundaryShape.name)
                                     put("badge", clean.badge)
                                 }
                             )

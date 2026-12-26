@@ -698,10 +698,11 @@ class MainActivity : FragmentActivity() {
                 }
                 LaunchedEffect(
                     effectiveAppearance.customBackgroundImagePath,
+                    effectiveAppearance.hasCustomBackgroundImage,
                     effectiveAppearance.usesNovaStudioWallpaperBackdrop,
                     isThemeDark
                 ) {
-                    if (!effectiveAppearance.usesNovaStudioWallpaperBackdrop) {
+                    if (!effectiveAppearance.hasCustomBackgroundImage && !effectiveAppearance.usesNovaStudioWallpaperBackdrop) {
                         crystalBackdropState = crystalBackdropState.copy(
                             sharpWallpaper = null,
                             blurredWallpaper = null,
@@ -1196,13 +1197,13 @@ fun BukuKreditWorkspace(
         }
     }
 
-    // Gallery wallpaper picker (Tahap 3 & 6: sharp unblurred background + automatic full-app theme harmonization)
+    // Gallery wallpaper picker: strictly changes ONLY the background image without altering active theme or theme module.
     val galleryBgPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
             coroutineScope.launch {
-                StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+                StudioWallpaperManager.saveGalleryBackgroundOnly(
                     context = context,
                     uri = uri,
                     currentAppearance = appearance
@@ -1213,7 +1214,7 @@ fun BukuKreditWorkspace(
                     if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
                         AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
                     }
-                    viewModel.postMessage("Latar belakang galeri diterapkan (tajam tanpa blur) & tampilan disesuaikan otomatis")
+                    viewModel.postMessage("Latar belakang galeri diperbarui")
                 }.onFailure { err ->
                     viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
                 }
@@ -1221,16 +1222,31 @@ fun BukuKreditWorkspace(
         }
     }
 
-    fun resetAppearanceToDefault() {
+    fun clearGalleryBackgroundOnly() {
         coroutineScope.launch {
             StudioWallpaperManager.clearCustomBackground(context)
-            customizationStore.resetAppearance()
+            customizationStore.saveAppearance(appearance.copy(customBackgroundImagePath = ""))
             val activeDataNow = (workspaceState as? UiState.Success)?.data
             val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
             if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
                 AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
             }
-            viewModel.postMessage("Tampilan dikembalikan ke default Nova Studio")
+            viewModel.postMessage("Latar belakang galeri dihapus")
+        }
+    }
+
+    fun resetAppearanceToDefault() {
+        coroutineScope.launch {
+            val preservedBg = appearance.customBackgroundImagePath
+            customizationStore.saveAppearance(
+                AppAppearancePreferences(customBackgroundImagePath = preservedBg)
+            )
+            val activeDataNow = (workspaceState as? UiState.Success)?.data
+            val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
+            if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
+                AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+            }
+            viewModel.postMessage("Tampilan tema dikembalikan ke default")
         }
     }
 
@@ -2185,7 +2201,13 @@ fun BukuKreditWorkspace(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (useGlassBackdrop) Color.Transparent else MaterialTheme.colorScheme.background)
+            .background(
+                if (useGlassBackdrop || appearance.hasCustomBackgroundImage) {
+                    Color.Transparent
+                } else {
+                    MaterialTheme.colorScheme.background
+                }
+            )
     ) {
         AmbientBlurBackdrop(appearance)
 
@@ -2766,6 +2788,9 @@ fun BukuKreditWorkspace(
                                             onPickGalleryBackground = {
                                                 galleryBgPickerLauncher.launch("image/*")
                                             },
+                                            onClearGalleryBackground = {
+                                                clearGalleryBackgroundOnly()
+                                            },
                                             onSaveSoundPrefs = { updated ->
                                                 coroutineScope.launch {
                                                     customizationStore.saveSoundPreferences(updated)
@@ -3028,8 +3053,12 @@ fun BukuKreditWorkspace(
                     onOpenSoundSettings = {
                         showSoundSettingsModal = true
                     },
+                    hasCustomBackground = appearance.hasCustomBackgroundImage,
                     onPickGalleryBackground = {
                         galleryBgPickerLauncher.launch("image/*")
+                    },
+                    onClearGalleryBackground = {
+                        clearGalleryBackgroundOnly()
                     },
                     onResetDefaultAppearance = {
                         resetAppearanceToDefault()

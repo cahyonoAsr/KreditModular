@@ -240,7 +240,6 @@ private fun buildColorScheme(
             else -> resolveBottomNavDockBaseColor(appearance, lerp(rawBg, basePrimary, bgTintMix), isDarkDock = true)
         }
         val isTranslucentInterior = appearance.glassMaterialStyle.isTrueTranslucentInterior
-        val hasCustomBg = appearance.customBackgroundImagePath.isNotBlank()
         val darkCardAlpha = when {
             appearance.activeCustomThemeId.isNotBlank() && isGlass -> appearance.glassSurfaceAlpha.coerceIn(0.48f, 0.86f)
             appearance.glassMaterialStyle == GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.46f, 0.60f)
@@ -260,8 +259,7 @@ private fun buildColorScheme(
                 surfHigh = lerp(baseCard, Color.White, 0.12f).copy(alpha = if (darkCardAlpha < 1f) (darkCardAlpha + 0.10f).coerceAtMost(0.94f) else 1f)
             }
             appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS && isGlass -> {
-                val darkGlassBase = if (hasCustomBg) lerp(Color(0xFF1E1915), basePrimary, 0.24f) else Color(0xFF2A211A)
-                val baseCard = lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.16f else 0.08f)
+                val baseCard = lerp(Color(0xFF2A211A), basePrimary, 0.08f)
                 surfLowest = lerp(baseCard, Color.Black, 0.20f).copy(alpha = darkCardAlpha)
                 surfLow = baseCard.copy(alpha = darkCardAlpha)
                 surfCont = lerp(baseCard, Color.White, 0.05f).copy(alpha = if (darkCardAlpha < 1f) (darkCardAlpha + 0.06f).coerceAtMost(0.92f) else 1f)
@@ -326,7 +324,6 @@ private fun buildColorScheme(
         val isHarmony = appearance.glassMaterialStyle == GlassMaterialStyle.HARMONY_OS_FROST ||
             appearance.blurPreset == BlurStylePreset.HARMONY_OS_BLUR
         val isLightGlass = appearance.themeMode == AppThemeMode.GLASS_LIGHT || isGlass
-        val hasCustomBg = appearance.customBackgroundImagePath.isNotBlank()
         // Distinct cool/warm tinted canvas background vs crisp solid bright-white/ivory inner frame cards
         val rawBg = when {
             appearance.glassMaterialStyle == GlassMaterialStyle.LIQUID_CRYSTAL_OPTIC -> Color(0xFFEAF5FF)
@@ -386,7 +383,7 @@ private fun buildColorScheme(
                 surfHigh = lerp(baseCard, basePrimary, 0.08f).copy(alpha = if (lightCardAlpha < 1f) (lightCardAlpha + 0.10f).coerceAtMost(0.94f) else 1f)
             }
             appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS && isGlass -> {
-                val baseCard = if (hasCustomBg) lerp(Color(0xFFFCF8F2), basePrimary, 0.14f) else Color(0xFFFDF5EA)
+                val baseCard = Color(0xFFFDF5EA)
                 surfLowest = lerp(baseCard, Color.White, 0.42f).copy(alpha = lightCardAlpha)
                 surfLow = baseCard.copy(alpha = lightCardAlpha)
                 surfCont = lerp(baseCard, basePrimary, 0.04f).copy(alpha = if (lightCardAlpha < 1f) (lightCardAlpha + 0.06f).coerceAtMost(0.92f) else 1f)

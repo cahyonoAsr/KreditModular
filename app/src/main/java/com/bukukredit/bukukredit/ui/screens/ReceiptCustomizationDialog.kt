@@ -119,8 +119,6 @@ fun ReceiptCustomizationDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
-            cornerRadiusDp = 24.dp,
-            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .widthIn(max = 580.dp)

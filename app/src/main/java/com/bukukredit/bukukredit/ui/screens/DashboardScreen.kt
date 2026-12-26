@@ -413,7 +413,8 @@ fun DashboardScreen(
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP,
+                    top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance.current +
+                        com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP,
                     bottom = bottomClearance + 12.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(appearance.layoutDensity.itemSpacingDp.dp)

@@ -73,6 +73,7 @@ data class CustomAppearanceThemeSpec(
     val glassBorderAlpha: Float = 0.34f,
     val cornerStyle: CornerStylePreset = CornerStylePreset.ROUNDED,
     val floatingShape: FloatingSurfaceShapePreset = FloatingSurfaceShapePreset.STANDARD_ROUNDED,
+    val topBoundaryShape: TopBoundaryShapePreset = TopBoundaryShapePreset.CAPSULE_ISLAND,
     val badge: String = "JSON"
 ) {
     fun sanitized(): CustomAppearanceThemeSpec {
@@ -883,7 +884,7 @@ data class AppAppearancePreferences(
     val popupBlurIntensity: Float = 0.65f,
     val popupGlassOpacity: Float = 0.90f,
     val popupMonetTintStrength: Float = 0.55f,
-    val topBoundaryShape: TopBoundaryShapePreset = TopBoundaryShapePreset.MINIMAL_FLAT,
+    val topBoundaryShape: TopBoundaryShapePreset = TopBoundaryShapePreset.CAPSULE_ISLAND,
     val topBoundaryEdgeStyle: TopBoundaryEdgeStylePreset = TopBoundaryEdgeStylePreset.FROSTED_GLASS_RIM,
     val topBoundaryHandleStyle: TopBoundaryHandleStylePreset = TopBoundaryHandleStylePreset.HIDDEN,
     val topBoundaryEffect: TopBoundaryEffectPreset = TopBoundaryEffectPreset.TAB_REACTIVE,
@@ -923,33 +924,37 @@ data class AppAppearancePreferences(
     }
 
     /**
-     * True only when the UI should render the Nova Studio sunlit/dusk architectural wallpaper or
-     * user-picked gallery photo and sample real bitmap slices via `.crystalGlassBackdrop(...)`.
-     * Custom JSON themes, Aurora Glass, and Standard themes use themed ambient bokeh or solid
-     * Material surfaces instead—never leaking the brown Nova Studio desk bitmap.
+     * True when the user selected a custom gallery wallpaper. Strictly independent from the
+     * Theme Module package: changing the background never mutates theme colors, glass mode, or presets.
+     */
+    val hasCustomBackgroundImage: Boolean
+        get() = customBackgroundImagePath.isNotBlank()
+
+    /**
+     * True only when the active theme itself is the built-in Nova Studio Crystal Glass theme
+     * (so foreground glass panels sample the synthesized/loaded crystal backdrop).
+     * Independent of whether a custom gallery background is set on other themes.
      */
     val usesNovaStudioWallpaperBackdrop: Boolean
-        get() = customBackgroundImagePath.isNotBlank() || (
-            activeCustomThemeId.isBlank() &&
-                themeMode.isGlassMode &&
-                themeMode != AppThemeMode.AURORA_GLASS &&
-                (glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS || !blurBackdropEnabled)
-            )
+        get() = activeCustomThemeId.isBlank() &&
+            themeMode.isGlassMode &&
+            themeMode != AppThemeMode.AURORA_GLASS &&
+            (glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS || !blurBackdropEnabled)
 
     fun toggledDarkMode(dark: Boolean): AppAppearancePreferences {
-        val stayGlass = themeMode.isGlassMode || customBackgroundImagePath.isNotBlank()
+        val stayGlass = themeMode.isGlassMode
         val cleared = clearCustomThemeOverrides()
         return if (stayGlass) {
             cleared.copy(
                 themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
-                glassMaterialStyle = if (customBackgroundImagePath.isNotBlank() || glassMaterialStyle == GlassMaterialStyle.STANDARD) {
+                glassMaterialStyle = if (glassMaterialStyle == GlassMaterialStyle.STANDARD) {
                     GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS
                 } else {
                     glassMaterialStyle
                 },
                 blurCardsEnabled = true,
                 blurNavBarEnabled = true,
-                blurBackdropEnabled = if (customBackgroundImagePath.isNotBlank()) false else blurBackdropEnabled,
+                blurBackdropEnabled = blurBackdropEnabled,
                 blurRadiusDp = if (blurRadiusDp <= 0f) 18f else blurRadiusDp,
                 glassSurfaceAlpha = if (glassSurfaceAlpha >= 0.98f) 0.68f else glassSurfaceAlpha
             )
@@ -983,7 +988,6 @@ data class AppAppearancePreferences(
             return if (custom.kind == AppearanceThemeKind.GLASS) {
                 copy(
                     themeMode = if (custom.isDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
-                    customBackgroundImagePath = "",
                     activeCustomThemeId = custom.id,
                     activeCustomThemeName = custom.label,
                     customPrimaryHex = custom.primaryHex,
@@ -1001,6 +1005,7 @@ data class AppAppearancePreferences(
                     glassBorderAlpha = custom.glassBorderAlpha,
                     cornerStyle = custom.cornerStyle,
                     floatingSurfaceShape = custom.floatingShape,
+                    topBoundaryShape = custom.topBoundaryShape,
                     blurCardsEnabled = true,
                     blurNavBarEnabled = true,
                     blurBackdropEnabled = true
@@ -1008,7 +1013,6 @@ data class AppAppearancePreferences(
             } else {
                 copy(
                     themeMode = if (custom.isDark) AppThemeMode.DARK else AppThemeMode.LIGHT,
-                    customBackgroundImagePath = "",
                     activeCustomThemeId = custom.id,
                     activeCustomThemeName = custom.label,
                     customPrimaryHex = custom.primaryHex,
@@ -1026,6 +1030,7 @@ data class AppAppearancePreferences(
                     glassBorderAlpha = 0.14f,
                     cornerStyle = custom.cornerStyle,
                     floatingSurfaceShape = custom.floatingShape,
+                    topBoundaryShape = custom.topBoundaryShape,
                     blurCardsEnabled = false,
                     blurNavBarEnabled = false,
                     blurBackdropEnabled = false
@@ -1033,7 +1038,7 @@ data class AppAppearancePreferences(
             }
         }
         val builtIn = option.builtInMode ?: AppThemeMode.SYSTEM
-        val cleared = clearCustomThemeOverrides().copy(customBackgroundImagePath = "")
+        val cleared = clearCustomThemeOverrides()
         return if (builtIn.isGlassMode) {
             cleared.copy(
                 themeMode = builtIn,
@@ -1046,6 +1051,7 @@ data class AppAppearancePreferences(
                 },
                 blurRadiusDp = if (builtIn == AppThemeMode.AURORA_GLASS) 28f else 18f,
                 glassSurfaceAlpha = if (builtIn == AppThemeMode.AURORA_GLASS) 0.58f else 0.68f,
+                topBoundaryShape = TopBoundaryShapePreset.CAPSULE_ISLAND,
                 blurCardsEnabled = true,
                 blurNavBarEnabled = true,
                 blurBackdropEnabled = builtIn == AppThemeMode.AURORA_GLASS
@@ -1058,6 +1064,7 @@ data class AppAppearancePreferences(
                 glassMaterialStyle = GlassMaterialStyle.STANDARD,
                 blurRadiusDp = 0f,
                 glassSurfaceAlpha = 1.0f,
+                topBoundaryShape = TopBoundaryShapePreset.CAPSULE_ISLAND,
                 blurCardsEnabled = false,
                 blurNavBarEnabled = false,
                 blurBackdropEnabled = false
@@ -1100,7 +1107,6 @@ data class AppAppearancePreferences(
                 blurCardsEnabled = false,
                 blurNavBarEnabled = false,
                 blurBackdropEnabled = false,
-                customBackgroundImagePath = "",
                 hiddenThemeIds = nextHidden
             )
         }
@@ -2179,7 +2185,7 @@ class AppCustomizationStore(context: Context) {
                 popupGlassOpacity = kv.getFloat(Keys.POPUP_GLASS_OPACITY, 0.90f).coerceIn(0.84f, 0.99f),
                 popupMonetTintStrength = kv.getFloat(Keys.POPUP_MONET_TINT, 0.55f).coerceIn(0.15f, 1f),
                 topBoundaryShape = runCatching { TopBoundaryShapePreset.valueOf(kv.getString(Keys.TOP_BOUNDARY_SHAPE)) }
-                    .getOrDefault(TopBoundaryShapePreset.MINIMAL_FLAT),
+                    .getOrDefault(TopBoundaryShapePreset.CAPSULE_ISLAND),
                 topBoundaryEdgeStyle = runCatching { TopBoundaryEdgeStylePreset.valueOf(kv.getString(Keys.TOP_BOUNDARY_EDGE)) }
                     .getOrDefault(TopBoundaryEdgeStylePreset.FROSTED_GLASS_RIM),
                 topBoundaryHandleStyle = runCatching { TopBoundaryHandleStylePreset.valueOf(kv.getString(Keys.TOP_BOUNDARY_HANDLE)) }

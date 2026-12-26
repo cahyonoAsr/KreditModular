@@ -96,6 +96,8 @@ import com.bukukredit.bukukredit.data.model.SuperUserRenewalRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRequestStatus
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
+import com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance
+import com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import com.bukukredit.bukukredit.util.MasterSecurityPreferences
 import java.util.Calendar
@@ -174,7 +176,12 @@ fun SuperAdminBillingAndRequestsTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_billing_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
@@ -613,7 +620,12 @@ fun SuperAdminBroadcastTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_broadcast_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
@@ -873,7 +885,12 @@ fun SuperAdminControlsTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_controls_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {

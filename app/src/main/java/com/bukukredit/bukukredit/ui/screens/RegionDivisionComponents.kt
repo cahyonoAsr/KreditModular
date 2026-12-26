@@ -204,8 +204,6 @@ fun ManageRegionsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
-            cornerRadiusDp = 22.dp,
-            shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 20.dp)
@@ -740,8 +738,6 @@ fun RegionDataAssignmentDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
-            cornerRadiusDp = 22.dp,
-            shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 20.dp)

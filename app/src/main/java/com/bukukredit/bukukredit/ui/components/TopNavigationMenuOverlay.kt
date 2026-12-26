@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Layers
@@ -133,6 +134,7 @@ fun TopNavigationMenuOverlay(
     canOpenCalculator: Boolean = true,
     canOpenDailyRemittance: Boolean = true,
     canCustomizeAppearance: Boolean = true,
+    hasCustomBackground: Boolean = false,
     onDismiss: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenOverdueCustomers: () -> Unit,
@@ -141,6 +143,7 @@ fun TopNavigationMenuOverlay(
     onOpenRegionDivision: () -> Unit,
     onOpenSoundSettings: () -> Unit,
     onPickGalleryBackground: () -> Unit,
+    onClearGalleryBackground: () -> Unit = {},
     onResetDefaultAppearance: () -> Unit,
     onOpenSuperAdmin: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -288,6 +291,7 @@ fun TopNavigationMenuOverlay(
         canOpenSuperAdmin,
         canOpenSoundSettings,
         canCustomizeAppearance,
+        hasCustomBackground,
         onSelectTab,
         onOpenOverdueCustomers,
         onOpenCalculator,
@@ -295,6 +299,7 @@ fun TopNavigationMenuOverlay(
         onOpenRegionDivision,
         onOpenSoundSettings,
         onPickGalleryBackground,
+        onClearGalleryBackground,
         onResetDefaultAppearance,
         onOpenSuperAdmin,
         onDismiss
@@ -372,19 +377,33 @@ fun TopNavigationMenuOverlay(
                     )
                 )
             }
-            if (canCustomizeAppearance) {
+            add(
+                TopNavMenuItemSpec(
+                    id = "WALLPAPER",
+                    section = "WORKSPACE",
+                    label = "Ganti Latar Belakang",
+                    icon = Icons.Rounded.Image,
+                    onClick = {
+                        onPickGalleryBackground()
+                        onDismiss()
+                    }
+                )
+            )
+            if (hasCustomBackground) {
                 add(
                     TopNavMenuItemSpec(
-                        id = "WALLPAPER",
+                        id = "CLEAR_WALLPAPER",
                         section = "WORKSPACE",
-                        label = "Ganti Latar Belakang",
-                        icon = Icons.Rounded.Image,
+                        label = "Hapus Latar Belakang",
+                        icon = Icons.Rounded.DeleteOutline,
                         onClick = {
-                            onPickGalleryBackground()
+                            onClearGalleryBackground()
                             onDismiss()
                         }
                     )
                 )
+            }
+            if (canCustomizeAppearance) {
                 add(
                     TopNavMenuItemSpec(
                         id = "RESET_APPEARANCE",

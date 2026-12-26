@@ -266,8 +266,8 @@ enum class BuiltInFeatureModule(
     ),
     APPEARANCE_THEME(
         docId = "builtin_appearance_theme",
-        title = "Tema Kaca Kristal, Mode Malam & Galeri",
-        description = "Ganti latar belakang galeri, Mode Malam & reset tampilan kaca kristal.",
+        title = "Tema Kaca Kristal & Mode Malam",
+        description = "Pilih tema kaca/standar, Mode Malam & reset tampilan kaca kristal.",
         defaultEnabled = true,
         group = BuiltInFeatureGroup.TAMPILAN
     ),

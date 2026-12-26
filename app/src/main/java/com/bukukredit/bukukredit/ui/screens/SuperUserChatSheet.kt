@@ -139,9 +139,7 @@ fun SuperUserChatSheet(
         return
     }
 
-    val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
-    val baseCorner = (appearance.cornerStyle.baseRadiusDp + 8).coerceIn(14, 30).dp
     val isMaster = data.isMasterGoogleOwner
     val cleanSelfEmail = currentGoogleEmail.trim().lowercase()
 
@@ -354,9 +352,7 @@ fun SuperUserChatSheet(
                 .widthIn(min = 280.dp, max = 560.dp)
                 .fillMaxHeight(0.86f)
                 .imePadding()
-                .testTag("super_user_chat_sheet"),
-            cornerRadiusDp = baseCorner,
-            shape = RoundedCornerShape(baseCorner)
+                .testTag("super_user_chat_sheet")
         ) {
             val scheme = MaterialTheme.colorScheme
             Column(

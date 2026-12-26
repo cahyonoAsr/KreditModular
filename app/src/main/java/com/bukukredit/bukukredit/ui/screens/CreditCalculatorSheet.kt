@@ -220,9 +220,7 @@ fun CreditCalculatorSheet(
     val playSound = LocalAppSoundPlayer.current
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
-    val baseCorner = (appearance.cornerStyle.baseRadiusDp + 8).coerceIn(14, 30).dp
     val scrollState = rememberScrollState()
     BindScrollPerformanceGate(scrollState)
 
@@ -359,9 +357,7 @@ fun CreditCalculatorSheet(
                         .pointerInput(Unit) {
                             detectTapGestures(onTap = {})
                         }
-                        .testTag("credit_calculator_floating_popup"),
-                    cornerRadiusDp = baseCorner,
-                    shape = RoundedCornerShape(baseCorner)
+                        .testTag("credit_calculator_floating_popup")
                 ) {
                     val scheme = MaterialTheme.colorScheme
                     Column(

@@ -37,14 +37,17 @@ import android.content.Context
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -58,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -72,11 +76,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.bukukredit.bukukredit.data.preferences.AnimationPreset
 import com.bukukredit.bukukredit.data.preferences.AnimationSmoothnessPreset
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
@@ -464,183 +470,227 @@ fun Android17UpwardDrawerLayout(
     val openBadDebtRegistry = LocalOpenBadDebtRegistry.current
     val badDebtCount = LocalBadDebtCount.current
     val crystalState = LocalCrystalBackdropState.current
+    val density = LocalDensity.current
     val isDarkSurface = appearance.isDarkResolved(androidx.compose.foundation.isSystemInDarkTheme()) || crystalState.isDark
     val isCrystalMode = crystalState.blurredWallpaper != null && appearance.usesNovaStudioWallpaperBackdrop
     val isThemedGlass = !isCrystalMode && appearance.themeMode.isGlassMode && appearance.blurCardsEnabled
     val topBarScheme = MaterialTheme.colorScheme
+    val capsuleRadius = 26.dp
+    val capsuleShape = RoundedCornerShape(capsuleRadius)
+    val floatingShadowElevation = if (isDarkSurface) 10.dp else 8.dp
+    val floatingSurfaceAlpha = when {
+        isCrystalMode -> 1f
+        isThemedGlass -> appearance.glassSurfaceAlpha.coerceIn(0.64f, 0.86f)
+        else -> 0.94f
+    }
     val topBarBorder = when {
         isCrystalMode -> null
-        isThemedGlass -> null
+        isThemedGlass -> androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = (if (isDarkSurface) Color.White else topBarScheme.outlineVariant)
+                .copy(alpha = (appearance.glassBorderAlpha + 0.14f).coerceIn(0.24f, 0.54f))
+        )
         else -> androidx.compose.foundation.BorderStroke(
             width = 1.dp,
             color = topBarScheme.outlineVariant.copy(alpha = 0.72f)
         )
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Floating Frosted Top Boundary Capsule (left title, right Macet (N) pill + far-right circular GridView nav trigger)
-        Row(
+    var floatingHeaderContainerHeightPx by remember { mutableIntStateOf(0) }
+    val floatingTopClearance = if (floatingHeaderContainerHeightPx > 0) {
+        with(density) { floatingHeaderContainerHeightPx.toDp() }
+    } else {
+        safeTopHeaderPadding + 64.dp
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Full-screen scrollable drawer body running underneath the floating top boundary pill
+        CompositionLocalProvider(LocalFloatingTopHeaderClearance provides floatingTopClearance) {
+            if (isCrystalMode) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("android17_upward_drawer_${activeTabKey.lowercase()}"),
+                    content = drawerContent
+                )
+            } else {
+                PrecisionTopBoundaryDrawerHost(
+                    activeTriggerKey = activeTabKey,
+                    appearance = appearance,
+                    forceAnimateInPreview = false,
+                    topClearanceDp = floatingTopClearance,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("android17_upward_drawer_${activeTabKey.lowercase()}"),
+                    drawerContent = drawerContent
+                )
+            }
+        }
+
+        // Truly Floating Top Boundary Capsule overlaid above scrollable content with soft elevation & glass sheen
+        Box(
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(2f)
                 .fillMaxWidth()
+                .onSizeChanged {
+                    if (it.height != floatingHeaderContainerHeightPx) {
+                        floatingHeaderContainerHeightPx = it.height
+                    }
+                }
                 .padding(
                     start = 12.dp,
                     end = 12.dp,
                     top = safeTopHeaderPadding,
                     bottom = 0.dp
                 )
-                .then(
-                    when {
-                        isCrystalMode -> Modifier.crystalGlassBackdrop(
-                            cornerRadiusDp = 24.dp,
-                            drawCrystalRim = true
-                        )
-                        isThemedGlass -> Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(topBarScheme.surfaceContainerLow)
-                            .glassAndFrameOverlay(
-                                appearance = appearance,
-                                colorScheme = topBarScheme,
-                                cornerRadiusDp = 24.dp,
-                                drawGlassRim = true
-                            )
-                        else -> Modifier
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(topBarScheme.surfaceContainerLow.copy(alpha = 1f))
-                            .then(
-                                if (topBarBorder != null) {
-                                    Modifier.border(topBarBorder, RoundedCornerShape(24.dp))
-                                } else {
-                                    Modifier
-                                }
-                            )
-                    }
-                )
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-                .testTag("floating_top_boundary_${activeTabKey.lowercase()}"),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 40.dp),
-                contentAlignment = Alignment.CenterStart
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = floatingShadowElevation,
+                        shape = capsuleShape,
+                        clip = false
+                    )
+                    .then(
+                        when {
+                            isCrystalMode -> Modifier.crystalGlassBackdrop(
+                                cornerRadiusDp = capsuleRadius,
+                                drawCrystalRim = true
+                            )
+                            isThemedGlass -> Modifier
+                                .clip(capsuleShape)
+                                .background(topBarScheme.surfaceContainerLow.copy(alpha = floatingSurfaceAlpha))
+                                .glassAndFrameOverlay(
+                                    appearance = appearance,
+                                    colorScheme = topBarScheme,
+                                    cornerRadiusDp = capsuleRadius,
+                                    drawGlassRim = true
+                                )
+                                .then(
+                                    if (topBarBorder != null) {
+                                        Modifier.border(topBarBorder, capsuleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            else -> Modifier
+                                .clip(capsuleShape)
+                                .background(topBarScheme.surfaceContainerLow.copy(alpha = floatingSurfaceAlpha))
+                                .then(
+                                    if (topBarBorder != null) {
+                                        Modifier.border(topBarBorder, capsuleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .testTag("floating_top_boundary_${activeTabKey.lowercase()}"),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                topHeader()
-            }
-
-            if (openBadDebtRegistry != null) {
-                Spacer(modifier = Modifier.width(8.dp))
-                val macetBg = if (isDarkSurface) {
-                    Color(0xFF5D2026).copy(alpha = 0.88f)
-                } else {
-                    Color(0xFFF6D5D8).copy(alpha = 0.92f)
-                }
-                val macetBorder = if (isDarkSurface) {
-                    Color(0xFFA84C54).copy(alpha = 0.62f)
-                } else {
-                    Color(0xFFE7B6BB).copy(alpha = 0.88f)
-                }
-                val macetContent = if (isDarkSurface) {
-                    Color(0xFFFFD8DB)
-                } else {
-                    Color(0xFF6B1419)
-                }
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { openBadDebtRegistry() }
-                        .padding(vertical = 5.dp)
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(macetBg)
-                        .border(width = 1.dp, color = macetBorder, shape = RoundedCornerShape(16.dp))
-                        .padding(horizontal = 11.dp)
-                        .testTag("floating_top_macet_button"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = "Daftar Pelanggan Macet",
-                        tint = macetContent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "Macet ($badDebtCount)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = macetContent,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (openTopNavigation != null) {
-                Spacer(modifier = Modifier.width(8.dp))
-                val navBtnBg = when {
-                    isCrystalMode && isDarkSurface -> Color(0xFF2B3137).copy(alpha = 0.88f)
-                    isCrystalMode -> Color(0xFFFAF6EE).copy(alpha = 0.92f)
-                    else -> topBarScheme.surfaceContainerHigh.copy(alpha = if (isThemedGlass) 0.88f else 1f)
-                }
-                val navBtnBorder = when {
-                    isCrystalMode && isDarkSurface -> Color.White.copy(alpha = 0.24f)
-                    isCrystalMode -> Color.White.copy(alpha = 0.78f)
-                    else -> topBarScheme.outlineVariant.copy(alpha = 0.82f)
-                }
-                val navBtnTint = when {
-                    isCrystalMode && isDarkSurface -> Color(0xFFF3F5F7)
-                    isCrystalMode -> Color(0xFF202224)
-                    else -> topBarScheme.onSurface
-                }
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clip(CircleShape)
-                        .clickable { openTopNavigation() }
-                        .testTag("floating_top_nav_trigger"),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 40.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Box(
+                    topHeader()
+                }
+
+                if (openBadDebtRegistry != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val macetBg = if (isDarkSurface) {
+                        Color(0xFF5D2026).copy(alpha = 0.88f)
+                    } else {
+                        Color(0xFFF6D5D8).copy(alpha = 0.92f)
+                    }
+                    val macetBorder = if (isDarkSurface) {
+                        Color(0xFFA84C54).copy(alpha = 0.62f)
+                    } else {
+                        Color(0xFFE7B6BB).copy(alpha = 0.88f)
+                    }
+                    val macetContent = if (isDarkSurface) {
+                        Color(0xFFFFD8DB)
+                    } else {
+                        Color(0xFF6B1419)
+                    }
+                    Row(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(navBtnBg)
-                            .border(width = 1.dp, color = navBtnBorder, shape = CircleShape),
-                        contentAlignment = Alignment.Center
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { openBadDebtRegistry() }
+                            .padding(vertical = 5.dp)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(macetBg)
+                            .border(width = 1.dp, color = macetBorder, shape = RoundedCornerShape(16.dp))
+                            .padding(horizontal = 11.dp)
+                            .testTag("floating_top_macet_button"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.GridView,
-                            contentDescription = "Buka Navigasi Atas",
-                            tint = navBtnTint,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = "Daftar Pelanggan Macet",
+                            tint = macetContent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Macet ($badDebtCount)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = macetContent,
+                            maxLines = 1
                         )
                     }
                 }
-            }
-        }
 
-        if (isCrystalMode) {
-            // Transparent host over razor-sharp wallpaper so every tab starts at exact 1 mm (6.dp) gap
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("android17_upward_drawer_${activeTabKey.lowercase()}"),
-                content = drawerContent
-            )
-        } else {
-            // Precision curved top boundary drawer host for Aurora/JSON Glass & crisp Standard themes
-            PrecisionTopBoundaryDrawerHost(
-                activeTriggerKey = activeTabKey,
-                appearance = appearance,
-                forceAnimateInPreview = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag("android17_upward_drawer_${activeTabKey.lowercase()}"),
-                drawerContent = drawerContent
-            )
+                if (openTopNavigation != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val navBtnBg = when {
+                        isCrystalMode && isDarkSurface -> Color(0xFF2B3137).copy(alpha = 0.88f)
+                        isCrystalMode -> Color(0xFFFAF6EE).copy(alpha = 0.92f)
+                        else -> topBarScheme.surfaceContainerHigh.copy(alpha = if (isThemedGlass) 0.88f else 1f)
+                    }
+                    val navBtnBorder = when {
+                        isCrystalMode && isDarkSurface -> Color.White.copy(alpha = 0.24f)
+                        isCrystalMode -> Color.White.copy(alpha = 0.78f)
+                        else -> topBarScheme.outlineVariant.copy(alpha = 0.82f)
+                    }
+                    val navBtnTint = when {
+                        isCrystalMode && isDarkSurface -> Color(0xFFF3F5F7)
+                        isCrystalMode -> Color(0xFF202224)
+                        else -> topBarScheme.onSurface
+                    }
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .clickable { openTopNavigation() }
+                            .testTag("floating_top_nav_trigger"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(navBtnBg)
+                                .border(width = 1.dp, color = navBtnBorder, shape = CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GridView,
+                                contentDescription = "Buka Navigasi Atas",
+                                tint = navBtnTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -681,6 +731,7 @@ private fun PrecisionTopBoundaryDrawerHost(
     activeTriggerKey: String,
     appearance: AppAppearancePreferences,
     forceAnimateInPreview: Boolean,
+    topClearanceDp: Dp = 0.dp,
     modifier: Modifier = Modifier,
     drawerContent: @Composable BoxScope.() -> Unit
 ) {
@@ -782,7 +833,7 @@ private fun PrecisionTopBoundaryDrawerHost(
         forceAnimateInPreview = forceAnimateInPreview
     )
 
-    val apexInsetDp = 7.dp
+    val apexInsetDp = if (topClearanceDp > 0.dp) (topClearanceDp * 0.42f).coerceAtLeast(7.dp) else 7.dp
     val shapePreset = appearance.topBoundaryShape
     val edgeStyle = appearance.topBoundaryEdgeStyle
     val handleStyle = appearance.topBoundaryHandleStyle
@@ -794,8 +845,18 @@ private fun PrecisionTopBoundaryDrawerHost(
     val baseLayerAlpha = if (isDark) layerPreset.sheetAlphaDark else layerPreset.sheetAlphaLight
     val baseTopAlpha = if (isDark) layerPreset.topCapAlphaDark else layerPreset.topCapAlphaLight
     val opacityBlend = appearance.floatingLayerOpacity.coerceIn(0.20f, 0.98f)
-    val drawerBodyAlpha = ((baseLayerAlpha * 0.58f) + (opacityBlend * 0.42f)).coerceIn(0.22f, 0.86f)
-    val drawerTopCapAlpha = ((baseTopAlpha * 0.58f) + (opacityBlend * 0.42f)).coerceIn(0.30f, 0.92f)
+    val rawDrawerBodyAlpha = ((baseLayerAlpha * 0.58f) + (opacityBlend * 0.42f)).coerceIn(0.22f, 0.86f)
+    val rawDrawerTopCapAlpha = ((baseTopAlpha * 0.58f) + (opacityBlend * 0.42f)).coerceIn(0.30f, 0.92f)
+    val drawerBodyAlpha = if (appearance.hasCustomBackgroundImage) {
+        minOf(rawDrawerBodyAlpha, if (isDark) 0.24f else 0.20f)
+    } else {
+        rawDrawerBodyAlpha
+    }
+    val drawerTopCapAlpha = if (appearance.hasCustomBackgroundImage) {
+        minOf(rawDrawerTopCapAlpha, if (isDark) 0.34f else 0.30f)
+    } else {
+        rawDrawerTopCapAlpha
+    }
 
     val tintedDrawerTop = animSurfaceTop
     val tintedDrawerBody = animSurface
@@ -840,10 +901,7 @@ private fun PrecisionTopBoundaryDrawerHost(
                     }
                 }
         ) {
-            // Scrollable screen content runs at full 100% native hardware speed over the stationary background
-            drawerContent()
-
-            // Layer 2: Precision curve rim + ambient halo + handle (zero opaque header mask!)
+            // Precision curve rim + ambient halo + handle placed behind scrollable content when floating header is overlaid
             androidx.compose.foundation.layout.Spacer(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1011,6 +1069,9 @@ private fun PrecisionTopBoundaryDrawerHost(
                         }
                     }
             )
+
+            // Scrollable screen content runs at full 100% native hardware speed above the ambient curve rim and beneath the floating top capsule
+            drawerContent()
         }
     }
 }

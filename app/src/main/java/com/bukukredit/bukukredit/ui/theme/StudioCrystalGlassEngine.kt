@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppColorPalette
@@ -198,12 +201,11 @@ object StudioWallpaperManager {
     }
 
     /**
-     * Copies a chosen gallery image into internal storage at crisp display resolution,
-     * extracts its harmonious color theme, and returns the updated [AppAppearancePreferences]
-     * so changing the wallpaper automatically transforms the entire app theme while keeping
-     * the background itself 100% razor-sharp (never blurred).
+     * Copies a chosen gallery image into internal storage at crisp display resolution and updates
+     * ONLY [AppAppearancePreferences.customBackgroundImagePath].
+     * Strictly independent from the Theme Module package: never alters active theme, colors, or glass/standard presets.
      */
-    suspend fun saveGalleryBackgroundAndBuildTheme(
+    suspend fun saveGalleryBackgroundOnly(
         context: Context,
         uri: Uri,
         currentAppearance: AppAppearancePreferences
@@ -242,15 +244,6 @@ object StudioWallpaperManager {
                 decoded
             }
 
-            // Sample pixels for automatic dynamic theme harmonization
-            val sampleW = 48.coerceAtMost(finalBitmap.width)
-            val sampleH = 48.coerceAtMost(finalBitmap.height)
-            val tiny = Bitmap.createScaledBitmap(finalBitmap, sampleW, sampleH, true)
-            val pixels = IntArray(sampleW * sampleH)
-            tiny.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH)
-            if (tiny !== finalBitmap) tiny.recycle()
-            val palette = extractPaletteFromArgbPixels(pixels)
-
             val bgDir = File(appCtx.filesDir, BG_DIR_NAME).apply { mkdirs() }
             bgDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
             val outFile = File(bgDir, "wallpaper_${System.currentTimeMillis()}.jpg")
@@ -262,21 +255,8 @@ object StudioWallpaperManager {
             cachedKey = ""
             cachedState = null
 
-            currentAppearance.clearCustomThemeOverrides().copy(
-                themeMode = if (palette.isMostlyDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
-                customBackgroundImagePath = outFile.absolutePath,
-                colorPalette = AppColorPalette.CUSTOM,
-                customHue = palette.primaryHue,
-                customSaturation = palette.saturation,
-                customLightness = palette.lightness,
-                customSecondaryHue = palette.secondaryHue,
-                colorHarmony = ColorHarmonyMode.CUSTOM_DUAL,
-                glassMaterialStyle = GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
-                blurCardsEnabled = true,
-                blurNavBarEnabled = true,
-                blurBackdropEnabled = false,
-                glassSurfaceAlpha = 0.68f,
-                glassReflectionStrength = 0.72f
+            currentAppearance.copy(
+                customBackgroundImagePath = outFile.absolutePath
             )
         }
     }
@@ -550,7 +530,8 @@ fun Modifier.crystalGlassBackdrop(
     tintColor: Color = Color.Unspecified,
     tintAlpha: Float = Float.NaN,
     drawCrystalRim: Boolean = true,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    clipShape: Shape? = null
 ): Modifier {
     if (!enabled) return this
     return this.then(
@@ -558,7 +539,8 @@ fun Modifier.crystalGlassBackdrop(
             cornerRadiusDp = cornerRadiusDp,
             tintColor = tintColor,
             tintAlpha = tintAlpha,
-            drawCrystalRim = drawCrystalRim
+            drawCrystalRim = drawCrystalRim,
+            clipShape = clipShape
         )
     )
 }
@@ -567,13 +549,15 @@ private data class CrystalGlassBackdropElement(
     val cornerRadiusDp: Dp,
     val tintColor: Color,
     val tintAlpha: Float,
-    val drawCrystalRim: Boolean
+    val drawCrystalRim: Boolean,
+    val clipShape: Shape? = null
 ) : ModifierNodeElement<CrystalGlassBlurNode>() {
     override fun create(): CrystalGlassBlurNode = CrystalGlassBlurNode(
         cornerRadiusDp = cornerRadiusDp,
         tintColor = tintColor,
         tintAlpha = tintAlpha,
-        drawCrystalRim = drawCrystalRim
+        drawCrystalRim = drawCrystalRim,
+        clipShape = clipShape
     )
 
     override fun update(node: CrystalGlassBlurNode) {
@@ -581,6 +565,7 @@ private data class CrystalGlassBackdropElement(
         node.tintColor = tintColor
         node.tintAlpha = tintAlpha
         node.drawCrystalRim = drawCrystalRim
+        node.clipShape = clipShape
         node.invalidateDraw()
     }
 
@@ -594,7 +579,8 @@ private class CrystalGlassBlurNode(
     var cornerRadiusDp: Dp,
     var tintColor: Color,
     var tintAlpha: Float,
-    var drawCrystalRim: Boolean
+    var drawCrystalRim: Boolean,
+    var clipShape: Shape? = null
 ) : Modifier.Node(),
     LayoutAwareModifierNode,
     DrawModifierNode,
@@ -606,6 +592,8 @@ private class CrystalGlassBlurNode(
     private var lastClipW: Float = -1f
     private var lastClipH: Float = -1f
     private var lastClipR: Float = -1f
+    private var lastClipShape: Shape? = null
+    private var lastClipLayoutDir: LayoutDirection? = null
     private var cachedGlazeBrush: Brush? = null
     private var cachedRimBrush: Brush? = null
     private var lastBrushW: Float = -1f
@@ -636,18 +624,33 @@ private class CrystalGlassBlurNode(
         val blurred = state.blurredWallpaper
         val isDark = state.isDark
         val rPx = cornerRadiusDp.toPx().coerceAtMost(min(w, h) * 0.5f)
+        val activeShape = clipShape
 
-        if (lastClipW != w || lastClipH != h || lastClipR != rPx) {
+        if (
+            lastClipW != w ||
+            lastClipH != h ||
+            lastClipR != rPx ||
+            lastClipShape != activeShape ||
+            lastClipLayoutDir != layoutDirection
+        ) {
             clipPathCache.reset()
-            clipPathCache.addRoundRect(
-                RoundRect(
-                    rect = Rect(0f, 0f, w, h),
-                    cornerRadius = CornerRadius(rPx, rPx)
+            if (activeShape != null) {
+                clipPathCache.addOutline(
+                    activeShape.createOutline(Size(w, h), layoutDirection, this)
                 )
-            )
+            } else {
+                clipPathCache.addRoundRect(
+                    RoundRect(
+                        rect = Rect(0f, 0f, w, h),
+                        cornerRadius = CornerRadius(rPx, rPx)
+                    )
+                )
+            }
             lastClipW = w
             lastClipH = h
             lastClipR = rPx
+            lastClipShape = activeShape
+            lastClipLayoutDir = layoutDirection
         }
 
         val resolvedTint = when {

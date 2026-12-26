@@ -1,5 +1,10 @@
 package com.bukukredit.bukukredit
 
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppModuleCategory
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
@@ -8,8 +13,14 @@ import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.AppearanceThemeKind
+import com.bukukredit.bukukredit.data.preferences.FloatingSurfaceShapePreset
 import com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption
+import com.bukukredit.bukukredit.data.preferences.TopBoundaryShapePreset
 import com.bukukredit.bukukredit.service.ModulePackageCodec
+import com.bukukredit.bukukredit.ui.theme.buildReadableMonetPopupColorScheme
+import com.bukukredit.bukukredit.ui.theme.resolveMonetPopupTones
+import com.bukukredit.bukukredit.ui.theme.resolveThemePopupCornerDp
+import com.bukukredit.bukukredit.ui.theme.resolveThemePopupShape
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -283,9 +294,13 @@ class AppearanceThemeJsonModuleTest {
         val standardJson = options.first { it.id == "standar_gading_klasik" }
 
         val basePrefs = AppAppearancePreferences()
+        assertEquals(TopBoundaryShapePreset.CAPSULE_ISLAND, basePrefs.topBoundaryShape)
+        assertEquals(TopBoundaryShapePreset.CAPSULE_ISLAND, glassJson.customSpec?.topBoundaryShape)
+
         val appliedGlass = basePrefs.applyAppearanceThemeOption(glassJson)
         assertEquals("kaca_giok_imperial", appliedGlass.activeCustomThemeId)
         assertEquals(AppThemeMode.GLASS_DARK, appliedGlass.themeMode)
+        assertEquals(TopBoundaryShapePreset.CAPSULE_ISLAND, appliedGlass.topBoundaryShape)
         assertTrue(appliedGlass.blurCardsEnabled)
         assertTrue(glassJson.matchesSelection(appliedGlass))
         assertFalse(standardJson.matchesSelection(appliedGlass))
@@ -293,6 +308,7 @@ class AppearanceThemeJsonModuleTest {
         val appliedStandard = appliedGlass.applyAppearanceThemeOption(standardJson)
         assertEquals("standar_gading_klasik", appliedStandard.activeCustomThemeId)
         assertEquals(AppThemeMode.LIGHT, appliedStandard.themeMode)
+        assertEquals(TopBoundaryShapePreset.CAPSULE_ISLAND, appliedStandard.topBoundaryShape)
         assertFalse(appliedStandard.blurCardsEnabled)
         assertEquals(0f, appliedStandard.blurRadiusDp, 0.01f)
         assertTrue(standardJson.matchesSelection(appliedStandard))
@@ -322,6 +338,7 @@ class AppearanceThemeJsonModuleTest {
         // 1. Default SYSTEM appearance does NOT use Nova Studio wallpaper; built-in GLASS_LIGHT does; Aurora & JSON themes do NOT
         val defaultSystem = AppAppearancePreferences()
         assertFalse(defaultSystem.usesNovaStudioWallpaperBackdrop)
+        assertFalse(defaultSystem.hasCustomBackgroundImage)
         assertFalse(defaultSystem.isDarkResolved(systemDark = false))
         assertTrue(defaultSystem.isDarkResolved(systemDark = true))
 
@@ -336,22 +353,28 @@ class AppearanceThemeJsonModuleTest {
         assertFalse(auroraPrefs.usesNovaStudioWallpaperBackdrop)
         assertTrue(auroraPrefs.isDarkResolved(systemDark = false))
 
+        // Gallery background path is independent of Theme Module: switching themes keeps customBackgroundImagePath intact
+        // and customBackgroundImagePath never forces usesNovaStudioWallpaperBackdrop on JSON/Standard themes.
         val jsonGlass = options.first { it.id == "kaca_giok_imperial" }
         val jsonGlassPrefs = defaultGlass.copy(customBackgroundImagePath = "/tmp/old_photo.jpg")
             .applyAppearanceThemeOption(jsonGlass)
-        assertEquals("", jsonGlassPrefs.customBackgroundImagePath)
+        assertEquals("/tmp/old_photo.jpg", jsonGlassPrefs.customBackgroundImagePath)
+        assertTrue(jsonGlassPrefs.hasCustomBackgroundImage)
         assertFalse(jsonGlassPrefs.usesNovaStudioWallpaperBackdrop)
         assertTrue(jsonGlassPrefs.isDarkResolved(systemDark = false))
 
         val jsonStandard = options.first { it.id == "standar_gading_klasik" }
         val jsonStandardPrefs = jsonGlassPrefs.applyAppearanceThemeOption(jsonStandard)
+        assertEquals("/tmp/old_photo.jpg", jsonStandardPrefs.customBackgroundImagePath)
+        assertTrue(jsonStandardPrefs.hasCustomBackgroundImage)
         assertFalse(jsonStandardPrefs.usesNovaStudioWallpaperBackdrop)
         assertFalse(jsonStandardPrefs.isDarkResolved(systemDark = true))
 
-        // 2. toggledDarkMode keeps Standard as Standard and preserves gallery wallpaper path
+        // 2. toggledDarkMode keeps Standard as Standard even when gallery background is set, and keeps Glass as Glass
         val toggledToDarkStandard = jsonStandardPrefs.toggledDarkMode(true)
         assertEquals(AppThemeMode.DARK, toggledToDarkStandard.themeMode)
         assertEquals("", toggledToDarkStandard.activeCustomThemeId)
+        assertEquals("/tmp/old_photo.jpg", toggledToDarkStandard.customBackgroundImagePath)
         assertFalse(toggledToDarkStandard.usesNovaStudioWallpaperBackdrop)
 
         val galleryPrefs = defaultGlass.copy(
@@ -361,6 +384,7 @@ class AppearanceThemeJsonModuleTest {
         val galleryDark = galleryPrefs.toggledDarkMode(true)
         assertEquals(AppThemeMode.GLASS_DARK, galleryDark.themeMode)
         assertEquals("/tmp/custom_wall.jpg", galleryDark.customBackgroundImagePath)
+        assertTrue(galleryDark.hasCustomBackgroundImage)
         assertTrue(galleryDark.usesNovaStudioWallpaperBackdrop)
 
         // 3. Opaque hex color normalization & inferred dark mode when isDark is omitted in JSON
@@ -475,5 +499,53 @@ class AppearanceThemeJsonModuleTest {
         // 5. Restoring brings back all themes
         prefs = prefs.restoreHiddenAppearanceThemes()
         assertEquals(allOptions.size, prefs.filterVisibleAppearanceThemes(allOptions).size)
+    }
+
+    @Test
+    fun popupThemeIntegration_honorsThemeShapesColorsAndGlassVsStandardPolarity() {
+        val parsed = ModulePackageCodec.parsePackageJson(updatedAppearanceJson).getOrThrow()
+        val installed = InstalledWorkspaceModule(
+            id = "builtin_appearance_theme",
+            moduleKey = "builtin_appearance_theme",
+            name = parsed.name,
+            description = parsed.description,
+            version = parsed.version,
+            category = AppModuleCategory.FEATURE_TOGGLE.name,
+            packageJson = parsed.normalizedJson,
+            enabled = true
+        )
+        val options = ModulePackageCodec.resolveActiveAppearanceThemeOptions(
+            forRole = WorkspaceRole.SUPER_USER,
+            forIdentifiers = setOf("owner@toko.id"),
+            installedModules = listOf(installed),
+            catalogModules = emptyList()
+        )
+
+        val chamferTheme = options.first { it.id == "kaca_obsidian_tembaga" }
+        val glassPrefs = AppAppearancePreferences().applyAppearanceThemeOption(chamferTheme)
+        assertEquals(FloatingSurfaceShapePreset.CUT_CHAMFER, glassPrefs.floatingSurfaceShape)
+        assertEquals(18.dp, resolveThemePopupCornerDp(glassPrefs))
+        assertTrue(resolveThemePopupShape(glassPrefs) is CutCornerShape)
+
+        val glassTones = resolveMonetPopupTones(glassPrefs, darkColorScheme())
+        assertTrue(glassTones.isGlassOrBlur)
+        val glassPopupScheme = buildReadableMonetPopupColorScheme(darkColorScheme(), glassPrefs)
+        assertTrue(glassPopupScheme.surface.alpha < 0.99f)
+
+        val standardTheme = options.first { it.id == "standar_batik_sogan" }
+        val standardPrefs = glassPrefs.applyAppearanceThemeOption(standardTheme)
+        assertEquals(FloatingSurfaceShapePreset.FLOATING_TICKET, standardPrefs.floatingSurfaceShape)
+        assertTrue(resolveThemePopupShape(standardPrefs) is RoundedCornerShape)
+
+        // Standard theme must stay opaque & non-glass even when popupBlurIntensity is at default 0.65f
+        val standardTones = resolveMonetPopupTones(standardPrefs, darkColorScheme())
+        assertFalse(standardTones.isGlassOrBlur)
+        val standardPopupScheme = buildReadableMonetPopupColorScheme(darkColorScheme(), standardPrefs)
+        assertEquals(1f, standardPopupScheme.surface.alpha, 0.001f)
+
+        val lightStandard = options.first { it.id == "standar_gading_klasik" }
+        val lightPrefs = standardPrefs.applyAppearanceThemeOption(lightStandard)
+        assertFalse(resolveMonetPopupTones(lightPrefs, lightColorScheme()).isGlassOrBlur)
+        assertEquals(1f, buildReadableMonetPopupColorScheme(lightColorScheme(), lightPrefs).surface.alpha, 0.001f)
     }
 }

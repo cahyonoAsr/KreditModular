@@ -113,9 +113,11 @@ import com.bukukredit.bukukredit.ui.theme.Android17UpwardDrawerLayout
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.JetBrainsMonoFontFamily
 import com.bukukredit.bukukredit.ui.theme.LocalAppAppearance
+import com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance
 import com.bukukredit.bukukredit.ui.theme.SmoothKeepAliveTabHost
 import com.bukukredit.bukukredit.ui.theme.StyledBottomNavBar
 import com.bukukredit.bukukredit.ui.theme.StyledNavTabSpec
+import com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
 import com.bukukredit.bukukredit.ui.theme.TactileNavItem
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 
@@ -313,7 +315,7 @@ fun RegionDivisionModeScreen(
                                 WindowInsetsSides.Start + WindowInsetsSides.Bottom
                             )
                         ) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP))
                             tabs.forEach { tab ->
                                 TactileNavItem(
                                     selected = activeTab == tab,
@@ -464,7 +466,12 @@ private fun RegionOverviewTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
@@ -923,7 +930,12 @@ private fun RegionTransferTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 12.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+                bottom = 12.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Step 1: Target Region Picker
@@ -1304,7 +1316,12 @@ private fun RegionStaffControlTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+            bottom = 8.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
@@ -1615,7 +1632,12 @@ private fun RegionPolicyControlsTab(
                 state = rulesScrollState,
                 flingBehavior = rememberSmoothVerticalFlingBehavior()
             )
-            .padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
+                bottom = 8.dp
+            ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
