@@ -66,9 +66,21 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
       matchingFallbacks += listOf("release", "debug")
       // Trim emulator x86/x86_64 native libs for phone-targeted R8 APK (release AAB retains all ABIs)
-      ndk {
-        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      val enableArm64Split = (project.findProperty("enableArm64ApkSplit")?.toString()?.toBooleanStrictOrNull()) == true
+      if (!enableArm64Split) {
+        ndk {
+          abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
       }
+    }
+  }
+  val enableArm64ApkSplit = (project.findProperty("enableArm64ApkSplit")?.toString()?.toBooleanStrictOrNull()) == true
+  splits {
+    abi {
+      isEnable = enableArm64ApkSplit
+      reset()
+      include("arm64-v8a")
+      isUniversalApk = false
     }
   }
   androidResources {

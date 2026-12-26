@@ -1,8 +1,8 @@
 # Panduan Build R8 Tingkat Lanjut & GitHub Actions — BukuKredit
 
-Dokumen ini merangkum konfigurasi **Build R8 Tingkat Lanjut** (`v2.41.0`, Build `57`) serta alur **GitHub Actions CI/CD** untuk repositori `cahyonoAsr/BukuKredit`.
+Dokumen ini merangkum konfigurasi **Build R8 Tingkat Lanjut & Standalone Release APK (arm64-v8a)** (`v2.42.0`, Build `58`) serta alur **GitHub Actions CI/CD** untuk repositori `cahyonoAsr/BukuKredit`.
 
-## 1. Optimasi R8 Tingkat Lanjut & Proteksi Resource
+## 1. Optimasi R8 Tingkat Lanjut, ABI Split arm64-v8a & Proteksi Resource
 - **`app/proguard-rules.pro`**:
   - `-optimizationpasses 5`, `-allowaccessmodification`, `-mergeinterfacesaggressively`
   - `-repackageclasses 'o'` & `-renamesourcefileattribute SourceFile` (menyembunyikan struktur paket/nama file `.kt` asli)
@@ -14,7 +14,7 @@ Dokumen ini merangkum konfigurasi **Build R8 Tingkat Lanjut** (`v2.41.0`, Build 
 - **`app/build.gradle.kts`**:
   - `isDebuggable = false`, `isJniDebuggable = false`, `isPseudoLocalesEnabled = false`
   - `isMinifyEnabled = true`, `isShrinkResources = true`, `isCrunchPngs = true` (AGP 9.1.1 menjalankan R8 Full Mode secara default)
-  - `ndk.abiFilters` untuk varian `r8` disetel ke `arm64-v8a` & `armeabi-v7a` agar lib emulator `x86`/`x86_64` tidak ikut terkemas (varian `release` AAB tetap membawa seluruh ABI untuk split Google Play)
+  - **Standalone `arm64-v8a` ABI Split (`-PenableArm64ApkSplit=true`)**: mengaktifkan `splits.abi` khusus `arm64-v8a` (`isUniversalApk = false`) pada build `release` dengan tanda tangan resmi (`my-upload-key.jks`) tanpa mengganggu build `debug` maupun `bundleRelease` (`.aab`) Play Store.
   - `vcsInfo { include = false }` (tidak menyematkan metadata git ke dalam APK)
   - Pembersihan `packaging.resources.excludes` untuk lisensi/metadata/proto redundan (tetap mempertahankan `META-INF/services/**` dan `assets/dexopt/baseline.prof*`)
 
@@ -24,40 +24,38 @@ Tambahkan melalui **GitHub Repository → Settings → Secrets and variables →
 | Secret | Wajib? | Keterangan |
 | :--- | :---: | :--- |
 | `GOOGLE_SERVICES_JSON_BASE64` / `GOOGLE_SERVICES_JSON` | **Wajib** | Base64 atau isi JSON mentah dari `app/google-services.json`. Workflow menerima salah satu nama secret tersebut dan otomatis memvalidasi JSON & `package_name` `com.bukukredit.bukukredit`. |
-| `DEBUG_KEYSTORE_BASE64` | **Disarankan (R8 APK)** | Base64 dari `debug.keystore` (SHA-1 `51:A1:8F:AD:CB:0C:4F:39:88:1E:AE:76:3A:6C:C6:65:CD:36:17:2E`). Jika belum diisi, workflow otomatis memakai `debug.keystore.base64` dari repositori (jika ada). |
-| `RELEASE_KEYSTORE_BASE64` | Opsional (Play Store) | Base64 dari `my-upload-key.jks` untuk build `:app:bundleRelease` (`.aab`) & `:app:assembleRelease` (`.apk`). |
-| `STORE_PASSWORD` | Opsional (Play Store) | Password keystore rilis Play Store. |
-| `KEY_PASSWORD` | Opsional (Play Store) | Password key alias rilis Play Store. |
-| `KEY_ALIAS` | Opsional (Play Store) | Alias key rilis (default: `upload`). |
+| `RELEASE_KEYSTORE_BASE64` | **Wajib (Release arm64-v8a & Play Store)** | Base64 dari `my-upload-key.jks` untuk menandatangani Standalone Release APK `arm64-v8a` & Play Store `.aab`. |
+| `STORE_PASSWORD` | **Wajib (Release)** | Password keystore rilis resmi. |
+| `KEY_PASSWORD` | **Wajib (Release)** | Password key alias rilis resmi. |
+| `KEY_ALIAS` | Opsional (default: `upload`) | Alias key rilis resmi di dalam keystore. |
+| `DEBUG_KEYSTORE_BASE64` | Opsional (R8 Debug-Signed APK) | Base64 dari `debug.keystore` untuk workflow `build-r8-release.yml` target `r8_apk`. |
 | `FIREBASE_VAPID_KEY` | Opsional | VAPID Key Web Push / FCM (beserta secret `FIREBASE_*` lain di `.env.example` jika ingin menimpa konfigurasi `.env`). |
 | `FIREBASE_APPCHECK_DEBUG_TOKEN` | Opsional | Token debug Firebase App Check jika ingin dimasukkan ke `.env` saat build CI. |
 
 > Jangan pernah meng-commit `app/google-services.json`, `debug.keystore`, `.env`, atau `my-upload-key.jks` (`*.jks` / `*.keystore` / `*.p12`) ke repositori GitHub.
 
 ## 3. Verifikasi Otomatis di GitHub Actions
-Setiap build R8 di `.github/workflows/build-r8-release.yml` otomatis menjalankan:
-1. Setup JDK 21 + persetujuan lisensi Android SDK via `sdkmanager` bawaan runner (mendukung `compileSdk 36.1` tanpa error paket `tools` lama).
-2. Validasi `app/google-services.json` & verifikasi tanda tangan keystore (`keytool -list`) sebelum Gradle berjalan.
+Setiap build Standalone Release `arm64-v8a` di `.github/workflows/build-standalone-arm64-release.yml` otomatis menjalankan:
+1. Setup JDK 21 + persetujuan lisensi Android SDK via `sdkmanager`.
+2. Validasi `app/google-services.json` & verifikasi tanda tangan resmi `my-upload-key.jks` (`keytool -list` + pencocokan SHA-1 OAuth).
 3. Static security & Play policy guard (zero hardcoded API keys, zero DCL, zero persistent Foreground Service).
-4. Unit tests (`:app:testDebugUnitTest`) + unggah laporan HTML + Android Lint opsional.
-5. Verifikasi hasil R8 APK: `apksigner verify`, `zipalign` (16 KB / 4-byte), `aapt2 dump badging` (pastikan non-debuggable), anti-bocor ABI `x86`/`x86_64`, arsip `mapping.zip`, dan checksum `.sha256`.
-6. Verifikasi hasil Play Store Release (jika keystore tersedia): `jarsigner -verify` untuk `.aab`, `apksigner` + `zipalign` untuk `.apk`, serta arsip `BukuKredit-v<versi>-release-mapping.zip` untuk Play Console.
-7. Pembersihan file kredensial sementara (`debug.keystore`, `my-upload-key.jks`, `app/google-services.json`, `.env`) di akhir job.
+4. Unit tests (`:app:testDebugUnitTest`).
+5. Build `./gradlew :app:assembleRelease -PenableArm64ApkSplit=true` + verifikasi `apksigner verify`, `zipalign` (16 KB / 4-byte), `aapt2 dump badging` (non-debuggable), **anti-bocor ABI non-arm64-v8a**, arsip `mapping.zip`, dan checksum `.sha256`.
+6. Pembersihan file kredensial sementara (`my-upload-key.jks`, `app/google-services.json`, `.env`) di akhir job.
 
-## 4. Cara Menjalankan Build R8 di GitHub Actions
+## 4. Cara Menjalankan Build Standalone Release APK (arm64-v8a) di GitHub Actions
 1. **Manual (`workflow_dispatch`)**:
-   - Buka tab **Actions → Build Advanced R8 & GitHub Release → Run workflow**.
-   - Pilih `build_target`: `r8_apk`, `release_aab`, atau `all`.
-   - Opsi tambahan: `create_github_release`, `prerelease`, `run_lint`, `allow_ephemeral_keystore` (uji build non-release), dan `release_notes`.
+   - Buka tab **Actions → Build Standalone Release APK (arm64-v8a + R8) → Run workflow**.
+   - Centang `create_github_release` jika ingin langsung diterbitkan ke halaman **GitHub Releases**.
 2. **Otomatis lewat Git Tag**:
    ```bash
-   git tag v2.41.0
-   git push origin v2.41.0
+   git tag v2.42.0-arm64
+   git push origin v2.42.0-arm64
    ```
-   Workflow otomatis membangun R8 APK (dan Release AAB/APK jika keystore Play Store telah diset), memverifikasi tanda tangan & alignment, membuat `.sha256` + arsip `mapping.zip`, lalu menerbitkan GitHub Release lengkap dengan catatan rilis dan checksum.
+   Workflow otomatis membangun `BukuKredit-v2.42.0-arm64-v8a-release.apk`, memverifikasi tanda tangan resmi, ABI split `arm64-v8a`, alignment, dan R8 `mapping.zip`, lalu menerbitkannya ke GitHub Releases beserta checksum `.sha256`.
 3. **Lokal**:
    ```bash
-   ./scripts/build-r8-advanced.sh
+   KEYSTORE_PATH=./my-upload-key.jks STORE_PASSWORD=... KEY_PASSWORD=... KEY_ALIAS=upload ./scripts/build-standalone-arm64-release.sh
    ```
 
 ## 5. Dekode Stack Trace R8 dengan `mapping.txt`

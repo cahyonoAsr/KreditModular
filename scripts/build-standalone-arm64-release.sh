@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+VERSION_NAME="$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+VERSION_CODE="$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
+
+if [[ -z "$VERSION_NAME" || -z "$VERSION_CODE" ]]; then
+  echo "ERROR: Gagal membaca versionName/versionCode dari app/build.gradle.kts" >&2
+  exit 1
+fi
+
+KEYSTORE_FILE="${KEYSTORE_PATH:-${ROOT_DIR}/my-upload-key.jks}"
+if [[ ! -f "$KEYSTORE_FILE" ]]; then
+  echo "ERROR: Keystore rilis resmi tidak ditemukan di: $KEYSTORE_FILE" >&2
+  echo "Setel environment KEYSTORE_PATH atau pastikan my-upload-key.jks tersedia." >&2
+  exit 1
+fi
+if [[ -z "${STORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
+  echo "ERROR: STORE_PASSWORD dan KEY_PASSWORD wajib diset untuk menandatangani Release APK resmi." >&2
+  exit 1
+fi
+
+echo "==> BukuKredit Standalone Release APK (arm64-v8a ABI Split + R8 Shrinking + Official Key): v${VERSION_NAME} (Build ${VERSION_CODE})"
+
+./gradlew :app:assembleRelease -PenableArm64ApkSplit=true --console=plain --stacktrace
+
+OUT_DIR="app/build/outputs/apk/release"
+SRC_APK="${OUT_DIR}/app-arm64-v8a-release.apk"
+if [[ ! -f "$SRC_APK" ]]; then
+  SRC_APK="$(find "$OUT_DIR" -maxdepth 1 -type f -name '*arm64-v8a*release*.apk' | head -n1 || true)"
+fi
+if [[ -z "$SRC_APK" || ! -f "$SRC_APK" ]]; then
+  echo "ERROR: APK Release arm64-v8a hasil build tidak ditemukan di $OUT_DIR" >&2
+  ls -la "$OUT_DIR" || true
+  exit 1
+fi
+
+OUT_APK="${OUT_DIR}/BukuKredit-v${VERSION_NAME}-arm64-v8a-release.apk"
+SHA_FILE="${OUT_APK}.sha256"
+MAPPING_DIR="app/build/outputs/mapping/release"
+MAPPING_TXT="${MAPPING_DIR}/mapping.txt"
+MAPPING_ZIP="${OUT_DIR}/BukuKredit-v${VERSION_NAME}-arm64-v8a-release-mapping.zip"
+MERGED_MANIFEST="app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
+
+cp -f "$SRC_APK" "$OUT_APK"
+
+# Detect latest Android build-tools in ANDROID_HOME / ANDROID_SDK_ROOT
+SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+BT_DIR=""
+if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT/build-tools" ]]; then
+  LATEST_BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n1)"
+  if [[ -n "$LATEST_BT" && -d "$SDK_ROOT/build-tools/${LATEST_BT}" ]]; then
+    BT_DIR="$SDK_ROOT/build-tools/${LATEST_BT}"
+  fi
+fi
+
+# 1. Verify Official Release APK signature
+if [[ -n "$BT_DIR" && -x "$BT_DIR/apksigner" ]]; then
+  echo "==> Verifikasi tanda tangan Release APK ($BT_DIR/apksigner)"
+  "$BT_DIR/apksigner" verify --print-certs "$OUT_APK"
+else
+  echo "WARNING: apksigner tidak ditemukan di ANDROID_HOME/build-tools, melewati verifikasi tanda tangan." >&2
+fi
+
+# 2. Verify APK zipalign (16 KB page alignment for Android 15+/16, fallback to 4-byte)
+if [[ -n "$BT_DIR" && -x "$BT_DIR/zipalign" ]]; then
+  echo "==> Verifikasi zipalign APK ($BT_DIR/zipalign)"
+  if "$BT_DIR/zipalign" -c -P 16 4 "$OUT_APK" >/dev/null 2>&1; then
+    echo "==> zipalign 16 KB page alignment: OK"
+  elif "$BT_DIR/zipalign" -c -p 4 "$OUT_APK" >/dev/null 2>&1; then
+    echo "==> zipalign 4-byte page alignment: OK"
+  else
+    echo "ERROR: Verifikasi zipalign gagal untuk $OUT_APK!" >&2
+    exit 1
+  fi
+fi
+
+# 3. Verify APK badging (package name & non-debuggable)
+if [[ -n "$BT_DIR" && -x "$BT_DIR/aapt2" ]]; then
+  echo "==> Verifikasi metadata APK ($BT_DIR/aapt2)"
+  BADGING="$("$BT_DIR/aapt2" dump badging "$OUT_APK")"
+  echo "$BADGING" | head -n 3
+  if echo "$BADGING" | grep -q "application-debuggable"; then
+    echo "ERROR: APK Release masih memiliki flag application-debuggable!" >&2
+    exit 1
+  fi
+  echo "==> APK Release terkonfirmasi non-debuggable."
+fi
+
+# 4. Verify merged manifest stays clean (non-debuggable, no prohibited foreground service)
+if [[ -f "$MERGED_MANIFEST" ]]; then
+  if grep -nE "SuperUserRealtimeAlertService|FOREGROUND_SERVICE" "$MERGED_MANIFEST"; then
+    echo "ERROR: Ditemukan referensi Foreground Service yang dilarang pada merged manifest Release!" >&2
+    exit 1
+  fi
+  if grep -nE 'android:debuggable="true"' "$MERGED_MANIFEST"; then
+    echo "ERROR: Ditemukan android:debuggable=\"true\" pada merged manifest Release!" >&2
+    exit 1
+  fi
+  echo "==> Merged manifest Release bersih (non-debuggable, tanpa FOREGROUND_SERVICE)."
+fi
+
+# 5. Strictly verify ABI Split purity: ONLY arm64-v8a native libs allowed!
+if unzip -l "$OUT_APK" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64|mips)/" >/dev/null; then
+  echo "ERROR: Ditemukan native library non-arm64-v8a di dalam Standalone arm64-v8a APK!" >&2
+  unzip -l "$OUT_APK" | grep -E "lib/.*\.so$" || true
+  exit 1
+fi
+echo "==> Verifikasi ABI Split arm64-v8a: OK (bebas armeabi-v7a, x86, x86_64)."
+
+# 6. Verify R8 shrinking mapping.txt was generated and archive mapping files
+if [[ ! -s "$MAPPING_TXT" ]]; then
+  echo "ERROR: R8 mapping.txt tidak ditemukan atau kosong di $MAPPING_TXT!" >&2
+  exit 1
+fi
+
+rm -f "$MAPPING_ZIP"
+FILES_TO_ZIP=()
+for f in mapping.txt seeds.txt usage.txt configuration.txt resources.txt; do
+  if [[ -f "${MAPPING_DIR}/${f}" ]; then
+    FILES_TO_ZIP+=("$f")
+  fi
+done
+if [[ ${#FILES_TO_ZIP[@]} -gt 0 ]]; then
+  (cd "$MAPPING_DIR" && zip -q -9 "${ROOT_DIR}/${MAPPING_ZIP}" "${FILES_TO_ZIP[@]}")
+  echo "==> Arsip mapping R8 Release tersimpan: $MAPPING_ZIP ($(du -h "$MAPPING_ZIP" | cut -f1))"
+fi
+
+# 7. Generate SHA-256 checksum
+sha256sum "$OUT_APK" | tee "$SHA_FILE"
+
+echo "==> Ringkasan Isi & Ukuran Standalone Release APK (arm64-v8a)"
+APK_BYTES="$(wc -c < "$OUT_APK" | tr -d ' ')"
+DEX_COUNT="$(unzip -l "$OUT_APK" | grep -cE 'classes[0-9]*\.dex$' || true)"
+echo "APK: $OUT_APK (${APK_BYTES} bytes / $(du -h "$OUT_APK" | cut -f1), DEX files: ${DEX_COUNT})"
+unzip -l "$OUT_APK" | grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof" || true
+echo "==> Selesai: BukuKredit v${VERSION_NAME} (Build ${VERSION_CODE}) — Standalone arm64-v8a Release"
