@@ -98,8 +98,6 @@ import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
-import com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance
-import com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import com.bukukredit.bukukredit.util.InputSanitizer
 import kotlinx.coroutines.delay
@@ -225,12 +223,7 @@ fun SuperAdminUsersTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_users_list"),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
-            bottom = 8.dp
-        ),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {

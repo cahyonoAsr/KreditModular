@@ -109,11 +109,9 @@ import com.bukukredit.bukukredit.ui.theme.Android17UpwardDrawerLayout
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.bukukredit.bukukredit.ui.theme.LocalAppAppearance
-import com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance
 import com.bukukredit.bukukredit.ui.theme.SmoothKeepAliveTabHost
 import com.bukukredit.bukukredit.ui.theme.StyledBottomNavBar
 import com.bukukredit.bukukredit.ui.theme.StyledNavTabSpec
-import com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
 import com.bukukredit.bukukredit.ui.theme.TactileNavItem
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import com.bukukredit.bukukredit.util.MasterSecurityPreferences
@@ -362,7 +360,6 @@ fun SuperAdminModeScreen(
                                 WindowInsetsSides.Start + WindowInsetsSides.Bottom
                             )
                         ) {
-                            Spacer(modifier = Modifier.height(LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP))
                             tabs.forEach { tab ->
                                 val badgeCount = if (tab == SuperAdminTab.BILLING) pendingTotal else 0
                                 TactileNavItem(
@@ -534,12 +531,7 @@ private fun SuperAdminOverviewTab(
         modifier = Modifier
             .fillMaxSize()
             .testTag("super_admin_overview_list"),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = LocalFloatingTopHeaderClearance.current + TOP_CONTENT_GAP_1MM_DP,
-            bottom = 8.dp
-        ),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {

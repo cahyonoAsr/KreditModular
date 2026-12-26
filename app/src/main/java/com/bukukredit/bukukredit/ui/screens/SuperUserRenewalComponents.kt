@@ -828,7 +828,9 @@ fun SuperUserRenewalSheet(
     onDismiss: () -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
+    val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
+    val baseCorner = (appearance.cornerStyle.baseRadiusDp + 8).coerceIn(14, 30).dp
     val sheetScrollState = rememberScrollState()
     BindScrollPerformanceGate(sheetScrollState)
 
@@ -868,7 +870,9 @@ fun SuperUserRenewalSheet(
                 .fillMaxWidth()
                 .widthIn(min = 280.dp, max = 560.dp)
                 .imePadding()
-                .testTag("super_user_renewal_sheet")
+                .testTag("super_user_renewal_sheet"),
+            cornerRadiusDp = baseCorner,
+            shape = RoundedCornerShape(baseCorner)
         ) {
             val scheme = MaterialTheme.colorScheme
             Column(
@@ -1582,6 +1586,8 @@ private fun FullScreenPhotoPreviewDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
+            cornerRadiusDp = 16.dp,
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .heightIn(max = 620.dp)

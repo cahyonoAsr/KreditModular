@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -115,10 +113,8 @@ import com.bukukredit.bukukredit.data.model.WorkspaceInvite
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
-import com.bukukredit.bukukredit.data.preferences.AppearanceThemeKind
 import com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences
 import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
-import com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption
 import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
@@ -152,7 +148,6 @@ import com.bukukredit.bukukredit.ui.theme.LocalBottomNavOverlayClearance
 import com.bukukredit.bukukredit.ui.theme.PackButtonIcon
 import com.bukukredit.bukukredit.ui.theme.cardBorderForAppearance
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
-import com.bukukredit.bukukredit.ui.theme.glassAndFrameOverlay
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -198,7 +193,6 @@ fun SettingsScreen(
     onSaveAppearance: (AppAppearancePreferences) -> Unit,
     onResetAppearance: () -> Unit,
     onPickGalleryBackground: () -> Unit = {},
-    onClearGalleryBackground: () -> Unit = {},
     onSaveSoundPrefs: (AppSoundPreferences) -> Unit = {},
     onResetSoundPrefs: () -> Unit = {},
     onSaveReceiptPrefs: (ReceiptDisplayPreferences) -> Unit,
@@ -384,12 +378,11 @@ fun SettingsScreen(
     ) {
         val density = LocalDensity.current
         val settingsAppearance = LocalAppAppearance.current
-        val topHeaderClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance.current
         var floatingAccountHeightPx by remember { mutableIntStateOf(0) }
         val listTopPadding = if (floatingAccountHeightPx > 0) {
             with(density) { floatingAccountHeightPx.toDp() } + 8.dp
         } else {
-            topHeaderClearance + 152.dp
+            152.dp
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1222,46 +1215,20 @@ fun SettingsScreen(
             }
         }
 
-        // Tampilan Kaca Kristal, Mode Malam & Tema Kaca/Standar (Bawaan + JSON)
+        // Tampilan Kaca Kristal, Latar Galeri (Tajam Tanpa Blur), Mode Malam & Sembunyikan Navigasi Bawah
         if (isAppearanceThemeModuleEnabled) {
-            val isDarkSelected = appearancePrefs.isDarkResolved(isSystemInDarkTheme())
-            val availableAppearanceThemes = remember(
-                data.installedModules,
-                data.catalogModules,
-                data.currentRole,
-                data.actorGoogleEmail
-            ) {
-                data.activeAppearanceThemeOptions()
-            }
-            val visibleAppearanceThemes = remember(
-                availableAppearanceThemes,
-                appearancePrefs.hiddenThemeIds
-            ) {
-                appearancePrefs.filterVisibleAppearanceThemes(availableAppearanceThemes)
-            }
-            val hiddenAppearanceCount = (availableAppearanceThemes.size - visibleAppearanceThemes.size)
-                .coerceAtLeast(0)
-            val appearanceMetaOverride = remember(data.installedModules, data.catalogModules) {
-                data.featureMetadataOverride(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.APPEARANCE_THEME)
-            }
-            val activeAppearanceOption = visibleAppearanceThemes.firstOrNull {
-                it.matchesSelection(appearancePrefs)
-            }
-            val glassThemeCount = visibleAppearanceThemes.count { it.kind == AppearanceThemeKind.GLASS }
-            val standardThemeCount = visibleAppearanceThemes.count { it.kind == AppearanceThemeKind.STANDARD }
-            val jsonAppearanceCount = visibleAppearanceThemes.count { it.isCustomJson }
-            var selectedAppearanceFilter by remember { mutableStateOf("ALL") }
-            var pendingDeleteAppearanceTheme by remember { mutableStateOf<ResolvedAppearanceThemeOption?>(null) }
-
+            val isDarkSelected = appearancePrefs.themeMode == AppThemeMode.DARK ||
+                appearancePrefs.themeMode == AppThemeMode.GLASS_DARK ||
+                appearancePrefs.themeMode == AppThemeMode.AMOLED ||
+                appearancePrefs.themeMode == AppThemeMode.MIDNIGHT ||
+                appearancePrefs.themeMode == AppThemeMode.FOREST ||
+                appearancePrefs.themeMode == AppThemeMode.NEON_CYBER ||
+                appearancePrefs.themeMode == AppThemeMode.AURORA_GLASS
+            val hasCustomBg = appearancePrefs.customBackgroundImagePath.isNotBlank()
             CollapsibleSettingsDropdownCard(
-                title = appearanceMetaOverride?.name?.takeIf { it.isNotBlank() } ?: "Tampilan Kaca Kristal & Tema",
+                title = "Tampilan Kaca Kristal & Latar Galeri",
                 subtitle = buildString {
-                    append(activeAppearanceOption?.label ?: appearancePrefs.themeMode.labelId)
-                    append(" • ")
-                    append("$glassThemeCount Kaca, $standardThemeCount Standar")
-                    if (jsonAppearanceCount > 0) {
-                        append(" (+$jsonAppearanceCount JSON)")
-                    }
+                    append(if (hasCustomBg) "Foto galeri aktif (latar tajam)" else "Latar Nova Studio default")
                     append(" • ")
                     append(
                         when {
@@ -1272,11 +1239,7 @@ fun SettingsScreen(
                     )
                 },
                 icon = Icons.Rounded.Palette,
-                badgeText = when {
-                    activeAppearanceOption?.isCustomJson == true -> "JSON"
-                    activeAppearanceOption?.kind == AppearanceThemeKind.STANDARD -> "Standar"
-                    else -> "Kaca"
-                },
+                badgeText = if (hasCustomBg) "Galeri" else "Kaca",
                 headerTestTag = "settings_dropdown_crystal_appearance"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1301,7 +1264,11 @@ fun SettingsScreen(
                         Switch(
                             checked = isDarkSelected,
                             onCheckedChange = { dark ->
-                                onSaveAppearance(appearancePrefs.toggledDarkMode(dark))
+                                onSaveAppearance(
+                                    appearancePrefs.copy(
+                                        themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
+                                    )
+                                )
                             },
                             modifier = Modifier.testTag("settings_dark_mode_switch")
                         )
@@ -1336,363 +1303,12 @@ fun SettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = buildString {
-                                append("Pilih Tema Kaca & Standar (${visibleAppearanceThemes.size} Tema")
-                                if (jsonAppearanceCount > 0) append(" • $jsonAppearanceCount JSON")
-                                append(")")
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val filters = buildList {
-                                add("ALL" to "Semua (${visibleAppearanceThemes.size})")
-                                add("GLASS" to "Kaca ($glassThemeCount)")
-                                add("STANDARD" to "Standar ($standardThemeCount)")
-                            }
-                            filters.forEach { (key, label) ->
-                                FilterChip(
-                                    selected = selectedAppearanceFilter == key,
-                                    onClick = { selectedAppearanceFilter = key },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("settings_appearance_filter_${key.lowercase()}")
-                                )
-                            }
-                        }
-
-                        val filteredThemes = remember(visibleAppearanceThemes, selectedAppearanceFilter) {
-                            val base = when (selectedAppearanceFilter) {
-                                "GLASS" -> visibleAppearanceThemes.filter { it.kind == AppearanceThemeKind.GLASS }
-                                "STANDARD" -> visibleAppearanceThemes.filter { it.kind == AppearanceThemeKind.STANDARD }
-                                else -> visibleAppearanceThemes
-                            }
-                            // Show JSON-added themes first so imported updates are immediately visible!
-                            base.sortedByDescending { it.isCustomJson }
-                        }
-
-                        if (filteredThemes.isEmpty()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (visibleAppearanceThemes.isEmpty()) {
-                                            "Semua tema telah dihapus dari daftar tema."
-                                        } else {
-                                            "Tidak ada tema pada kategori ini."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (hiddenAppearanceCount > 0) {
-                                        OutlinedButton(
-                                            onClick = {
-                                                onSaveAppearance(appearancePrefs.restoreHiddenAppearanceThemes())
-                                                onMessage("$hiddenAppearanceCount tema dipulihkan")
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("settings_restore_hidden_appearance_themes")
-                                        ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Pulihkan $hiddenAppearanceCount Tema Terhapus")
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            filteredThemes.forEach { option ->
-                                val isSelected = option.matchesSelection(appearancePrefs)
-                                val kindTag = if (option.kind == AppearanceThemeKind.GLASS) "Kaca" else "Standar"
-                                Surface(
-                                    onClick = {
-                                        onSaveAppearance(appearancePrefs.applyAppearanceThemeOption(option))
-                                        onMessage("Tema \"${option.label}\" ($kindTag) diterapkan")
-                                    },
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    border = BorderStroke(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else if (option.isCustomJson) {
-                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                        }
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("settings_appearance_theme_${option.id.lowercase()}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        // Three-tone palette + glass/solid badge swatch
-                                        Surface(
-                                            color = Color(option.backgroundHex),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (option.isDark) Color.White.copy(alpha = 0.25f)
-                                                else Color.Black.copy(alpha = 0.14f)
-                                            ),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.size(44.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(11.dp)
-                                                                .clip(CircleShape)
-                                                                .background(Color(option.primaryHex))
-                                                        )
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(11.dp)
-                                                                .clip(CircleShape)
-                                                                .background(Color(option.secondaryHex))
-                                                        )
-                                                    }
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .width(24.dp)
-                                                            .height(6.dp)
-                                                            .clip(RoundedCornerShape(3.dp))
-                                                            .background(
-                                                                if (option.kind == AppearanceThemeKind.GLASS) {
-                                                                    Color(option.surfaceHex).copy(alpha = 0.72f)
-                                                                } else {
-                                                                    Color(option.tertiaryHex)
-                                                                }
-                                                            )
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = option.label,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Surface(
-                                                    color = if (option.kind == AppearanceThemeKind.GLASS) {
-                                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                                    },
-                                                    shape = RoundedCornerShape(999.dp)
-                                                ) {
-                                                    Text(
-                                                        text = kindTag,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (option.kind == AppearanceThemeKind.GLASS) {
-                                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                                        } else {
-                                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                                        },
-                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                    )
-                                                }
-                                                if (option.isCustomJson) {
-                                                    Surface(
-                                                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
-                                                        shape = RoundedCornerShape(999.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "JSON",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.tertiary,
-                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Text(
-                                                text = option.subtitle,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = "Tema aktif",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = { pendingDeleteAppearanceTheme = option },
-                                            modifier = Modifier.testTag("settings_delete_appearance_theme_${option.id.lowercase()}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteOutline,
-                                                contentDescription = "Hapus tema ${option.label}",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (hiddenAppearanceCount > 0) {
-                                TextButton(
-                                    onClick = {
-                                        onSaveAppearance(appearancePrefs.restoreHiddenAppearanceThemes())
-                                        onMessage("$hiddenAppearanceCount tema dipulihkan")
-                                    },
-                                    modifier = Modifier.testTag("settings_restore_hidden_appearance_themes")
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Pulihkan $hiddenAppearanceCount Tema Terhapus")
-                                }
-                            }
-                        }
-
-                        val deleteTarget = pendingDeleteAppearanceTheme
-                        if (deleteTarget != null) {
-                            AlertDialog(
-                                onDismissRequest = { pendingDeleteAppearanceTheme = null },
-                                title = { Text("Hapus Tema?") },
-                                text = {
-                                    val activeNote = if (deleteTarget.matchesSelection(appearancePrefs)) {
-                                        " Tema aktif akan otomatis dialihkan."
-                                    } else {
-                                        ""
-                                    }
-                                    Text("Tema \"${deleteTarget.label}\" akan dihapus dari daftar tema.$activeNote")
-                                },
-                                confirmButton = {
-                                    Button(
-                                        onClick = {
-                                            onSaveAppearance(
-                                                appearancePrefs.deleteAppearanceTheme(
-                                                    option = deleteTarget,
-                                                    allOptions = availableAppearanceThemes
-                                                )
-                                            )
-                                            onMessage("Tema \"${deleteTarget.label}\" dihapus")
-                                            pendingDeleteAppearanceTheme = null
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.error,
-                                            contentColor = MaterialTheme.colorScheme.onError
-                                        ),
-                                        modifier = Modifier.testTag("settings_confirm_delete_appearance_theme")
-                                    ) {
-                                        Text("Hapus")
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { pendingDeleteAppearanceTheme = null }) {
-                                        Text("Batal")
-                                    }
-                                }
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-                    OutlinedButton(
-                        onClick = onResetAppearance,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_reset_default_appearance_button")
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kembali ke Default Tampilan")
-                    }
-                }
-            }
-        }
-
-        // Latar Belakang Galeri berdiri sendiri (tidak terikat dan tidak mengubah modul tema)
-        run {
-            val hasCustomBg = appearancePrefs.hasCustomBackgroundImage
-            CollapsibleSettingsDropdownCard(
-                title = "Latar Belakang Galeri",
-                subtitle = if (hasCustomBg) {
-                    "Foto galeri aktif (khusus latar belakang)"
-                } else {
-                    "Menggunakan latar bawaan tema"
-                },
-                icon = Icons.Rounded.Image,
-                badgeText = if (hasCustomBg) "Galeri" else "Bawaan",
-                headerTestTag = "settings_dropdown_gallery_background"
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Hanya mengganti gambar latar belakang layar tanpa memengaruhi tema, warna, atau modul tema.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
                     Button(
                         onClick = onPickGalleryBackground,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(46.dp)
                             .testTag("settings_pick_gallery_bg_button")
                     ) {
                         Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1700,19 +1316,17 @@ fun SettingsScreen(
                         Text("Ganti Latar Belakang dari Galeri")
                     }
 
-                    if (hasCustomBg) {
-                        OutlinedButton(
-                            onClick = onClearGalleryBackground,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("settings_clear_gallery_bg_button")
-                        ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Hapus Latar Belakang Galeri")
-                        }
+                    OutlinedButton(
+                        onClick = onResetAppearance,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("settings_reset_default_appearance_button")
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Kembali ke Default Tampilan")
                     }
                 }
             }
@@ -2075,16 +1689,13 @@ fun SettingsScreen(
             ) {
                 data.activeCoverThemeOptions()
             }
-            val visibleCoverOptions = remember(availableCoverOptions, screenCoverPrefs.hiddenThemeIds) {
-                screenCoverPrefs.filterVisibleCoverThemes(availableCoverOptions)
-            }
             val coverMetaOverride = remember(data.installedModules, data.catalogModules) {
                 data.featureMetadataOverride(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.FULLSCREEN_COVER)
             }
-            val animatedCoverCount = visibleCoverOptions.count { !it.isPureBlackClock }
-            val hasBlackClockTheme = visibleCoverOptions.any { it.isPureBlackClock }
-            val jsonCustomCount = visibleCoverOptions.count { it.isCustomJson }
-            val activeCoverLabel = visibleCoverOptions
+            val animatedCoverCount = availableCoverOptions.count { !it.isPureBlackClock }
+            val hasBlackClockTheme = availableCoverOptions.any { it.isPureBlackClock }
+            val jsonCustomCount = availableCoverOptions.count { it.isCustomJson }
+            val activeCoverLabel = availableCoverOptions
                 .firstOrNull { it.matchesSelection(screenCoverPrefs) }
                 ?.label ?: screenCoverPrefs.theme.labelId
             CollapsibleSettingsDropdownCard(
@@ -2096,10 +1707,10 @@ fun SettingsScreen(
                 } else if (hasBlackClockTheme && animatedCoverCount > 0) {
                     "$animatedCoverCount tema animasi unik + 1 tema jam digital hitam AMOLED full layar"
                 } else {
-                    "${visibleCoverOptions.size} tema penutup layar penuh"
+                    "${availableCoverOptions.size} tema penutup layar penuh"
                 },
                 icon = Icons.Rounded.NightsStay,
-                badgeText = if (screenCoverPrefs.enabled) "Aktif" else "${visibleCoverOptions.size} Tema",
+                badgeText = if (screenCoverPrefs.enabled) "Aktif" else "${availableCoverOptions.size} Tema",
                 headerTestTag = "settings_dropdown_screen_cover"
             ) {
                 ScreenCoverSettingsContent(
@@ -2109,8 +1720,7 @@ fun SettingsScreen(
                     availableOptions = availableCoverOptions,
                     onUpdatePrefs = onSaveScreenCover,
                     onLaunchNow = onLaunchScreenCoverNow,
-                    onLaunchOptionPreview = onPreviewScreenCoverOption,
-                    onMessage = onMessage
+                    onLaunchOptionPreview = onPreviewScreenCoverOption
                 )
             }
         }
@@ -2980,13 +2590,9 @@ fun SettingsScreen(
             }
 
             // Floating & pinned Active Account Info Card (Keterangan Akun)
-            val hasAccountCrystalBlur = settingsAppearance.usesNovaStudioWallpaperBackdrop &&
-                settingsAppearance.blurCardsEnabled &&
-                com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null
-            val isAccountThemedGlass = !hasAccountCrystalBlur &&
-                settingsAppearance.themeMode.isGlassMode &&
+            val hasAccountCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null &&
                 settingsAppearance.blurCardsEnabled
-            val floatingBorder = if (hasAccountCrystalBlur || isAccountThemedGlass) {
+            val floatingBorder = if (hasAccountCrystalBlur) {
                 null
             } else {
                 cardBorderForAppearance(settingsAppearance) ?: BorderStroke(
@@ -3002,34 +2608,25 @@ fun SettingsScreen(
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
-                        top = topHeaderClearance + com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
+                        top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
                     )
             ) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = when {
-                        hasAccountCrystalBlur -> Color.Transparent
-                        isAccountThemedGlass -> MaterialTheme.colorScheme.surfaceContainerLow
-                        else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 1f)
-                    },
+                    color = if (hasAccountCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest,
                     border = floatingBorder,
-                    shadowElevation = if (hasAccountCrystalBlur || isAccountThemedGlass) 0.dp else 4.dp,
-                    tonalElevation = if (hasAccountCrystalBlur || isAccountThemedGlass) 0.dp else 2.dp,
+                    shadowElevation = if (hasAccountCrystalBlur) 0.dp else 4.dp,
+                    tonalElevation = if (hasAccountCrystalBlur) 0.dp else 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            when {
-                                hasAccountCrystalBlur -> Modifier.crystalGlassBackdrop(
+                            if (hasAccountCrystalBlur) {
+                                Modifier.crystalGlassBackdrop(
                                     cornerRadiusDp = 18.dp,
                                     drawCrystalRim = true
                                 )
-                                isAccountThemedGlass -> Modifier.glassAndFrameOverlay(
-                                    appearance = settingsAppearance,
-                                    colorScheme = MaterialTheme.colorScheme,
-                                    cornerRadiusDp = 18.dp,
-                                    drawGlassRim = true
-                                )
-                                else -> Modifier
+                            } else {
+                                Modifier
                             }
                         )
                 ) {

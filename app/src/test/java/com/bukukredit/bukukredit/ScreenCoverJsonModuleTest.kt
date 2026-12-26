@@ -272,41 +272,4 @@ class ScreenCoverJsonModuleTest {
         assertEquals("Versi Baru Impor JSON", merged.first().name)
         assertEquals("1.2.0", merged.first().version)
     }
-
-    @Test
-    fun deleteCoverThemes_deletesBuiltInAndJsonWithFallbackAndRestore() {
-        val options = listOf(
-            com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption.fromBuiltIn(ScreenCoverTheme.WINDOWS_BUBBLES),
-            com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption.fromBuiltIn(ScreenCoverTheme.DIGITAL_CLOCK_BLACK),
-            com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption.fromCustom(
-                com.bukukredit.bukukredit.data.preferences.CustomCoverThemeSpec(
-                    id = "kembang_api_lebaran",
-                    label = "Kembang Api Emas"
-                )
-            )
-        )
-
-        var prefs = com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences(
-            enabled = true,
-            theme = ScreenCoverTheme.AURORA_SILK,
-            customThemeId = "kembang_api_lebaran"
-        )
-
-        // Delete active JSON cover theme -> switches to first remaining option
-        prefs = prefs.deleteCoverTheme(options[2], options)
-        assertEquals(2, prefs.filterVisibleCoverThemes(options).size)
-        assertEquals("", prefs.customThemeId)
-        assertEquals(ScreenCoverTheme.WINDOWS_BUBBLES, prefs.theme)
-        assertTrue(prefs.enabled)
-
-        // Delete remaining built-in themes until empty -> disables auto-cover safely
-        prefs = prefs.deleteCoverTheme(options[0], options)
-        prefs = prefs.deleteCoverTheme(options[1], options)
-        assertTrue(prefs.filterVisibleCoverThemes(options).isEmpty())
-        assertTrue(!prefs.enabled)
-
-        // Restore all deleted themes
-        prefs = prefs.restoreHiddenCoverThemes()
-        assertEquals(3, prefs.filterVisibleCoverThemes(options).size)
-    }
 }

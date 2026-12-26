@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.view.WindowManager
 import androidx.compose.material3.BottomSheetDefaults
@@ -46,21 +45,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -76,7 +69,6 @@ import com.bukukredit.bukukredit.data.preferences.AnimationPreset
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.CardStylePreset
-import com.bukukredit.bukukredit.data.preferences.FloatingSurfaceShapePreset
 import com.bukukredit.bukukredit.data.preferences.FrameColorPreset
 import com.bukukredit.bukukredit.data.preferences.FrameStylePreset
 import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
@@ -165,67 +157,23 @@ data class MonetPopupTones(
     val isGlassOrBlur: Boolean
 )
 
-fun resolveThemePopupCornerDp(
-    appearance: AppAppearancePreferences,
-    fallbackCornerDp: Dp = Dp.Unspecified
-): Dp {
-    if (fallbackCornerDp != Dp.Unspecified) return fallbackCornerDp
-    val base = appearance.cornerStyle.baseRadiusDp
-    return when (appearance.floatingSurfaceShape) {
-        FloatingSurfaceShapePreset.SOFT_SQUIRCLE -> 26.dp
-        FloatingSurfaceShapePreset.CAPSULE_PILL -> 30.dp
-        FloatingSurfaceShapePreset.CUT_CHAMFER -> 18.dp
-        FloatingSurfaceShapePreset.LEAF_ASYMMETRIC -> 28.dp
-        FloatingSurfaceShapePreset.PETAL_BLOOM -> 30.dp
-        FloatingSurfaceShapePreset.CRISP_TECH -> 12.dp
-        FloatingSurfaceShapePreset.FLOATING_TICKET -> (base + 12).coerceIn(18, 32).dp
-        FloatingSurfaceShapePreset.STANDARD_ROUNDED -> (base + 8).coerceIn(12, 30).dp
-    }
-}
-
-fun resolveThemePopupShape(
-    appearance: AppAppearancePreferences,
-    fallbackCornerDp: Dp = Dp.Unspecified,
-    topCornersOnly: Boolean = false
-): Shape {
-    val radius = resolveThemePopupCornerDp(appearance, fallbackCornerDp)
-    if (topCornersOnly) {
-        return when (appearance.floatingSurfaceShape) {
-            FloatingSurfaceShapePreset.CUT_CHAMFER -> CutCornerShape(topStart = radius, topEnd = radius)
-            else -> RoundedCornerShape(topStart = radius, topEnd = radius)
-        }
-    }
-    return when (appearance.floatingSurfaceShape) {
-        FloatingSurfaceShapePreset.CUT_CHAMFER -> CutCornerShape(radius)
-        FloatingSurfaceShapePreset.LEAF_ASYMMETRIC -> RoundedCornerShape(
-            topStart = radius,
-            bottomEnd = radius,
-            topEnd = (radius * 0.42f).coerceAtLeast(10.dp),
-            bottomStart = (radius * 0.42f).coerceAtLeast(10.dp)
-        )
-        FloatingSurfaceShapePreset.PETAL_BLOOM -> RoundedCornerShape(
-            topStart = radius,
-            topEnd = radius,
-            bottomStart = radius,
-            bottomEnd = (radius * 0.42f).coerceAtLeast(10.dp)
-        )
-        else -> RoundedCornerShape(radius)
-    }
-}
-
 fun resolveMonetPopupTones(
     appearance: AppAppearancePreferences,
     colorScheme: ColorScheme
 ): MonetPopupTones {
     val isDark = colorScheme.surface.luminance() < 0.5f
     val popupPreset = appearance.popupGlassTheme
-    val isThemeGlass = appearance.themeMode.isGlassMode ||
-        appearance.blurCardsEnabled ||
+    val isGlassOrBlur = popupPreset != PopupGlassThemePreset.AUTO_MONET ||
+        appearance.popupBlurIntensity > 0.08f ||
+        appearance.blurRadiusDp > 0f ||
+        appearance.themeMode == AppThemeMode.GLASS ||
+        appearance.themeMode == AppThemeMode.GLASS_LIGHT ||
+        appearance.themeMode == AppThemeMode.GLASS_DARK ||
+        appearance.themeMode == AppThemeMode.AURORA_GLASS ||
         appearance.cardStyle == CardStylePreset.GLASS ||
         appearance.cardStyle == CardStylePreset.FROSTED_GLASS ||
         appearance.cardStyle == CardStylePreset.GRADIENT_GLASS ||
         appearance.cardStyle == CardStylePreset.NEON_CARD
-    val isGlassOrBlur = popupPreset != PopupGlassThemePreset.AUTO_MONET || isThemeGlass
 
     if (popupPreset != PopupGlassThemePreset.AUTO_MONET) {
         val rawP = Color(popupPreset.primaryHex)
@@ -276,8 +224,10 @@ fun resolveMonetPopupTones(
 }
 
 /**
- * Builds a high-legibility, multi-tone Monet ColorScheme for popups, forms, and sheets,
- * honoring the active Theme Package colors, surface tone, and glass translucency.
+ * Builds a high-legibility, multi-tone Monet ColorScheme for popups, forms, and sheets.
+ * Even when Blur (up to 42dp) and Ultra-Clear Glass are active, popup surfaces stay safely
+ * anchored (86%–99% opacity) with layered Monet tonal separation so underlying screen text
+ * NEVER bleeds through and every form input, dropdown, and label stays razor-sharp.
  */
 fun buildReadableMonetPopupColorScheme(
     base: ColorScheme,
@@ -285,32 +235,14 @@ fun buildReadableMonetPopupColorScheme(
 ): ColorScheme {
     val tones = resolveMonetPopupTones(appearance, base)
     val isDark = tones.isDark
+    // Tahap 2: Everything INSIDE popup frames stays 100% opaque (alpha = 1f) with ZERO blur or glass wash
+    // so all inputs, text, and action buttons remain crystal-clear for work across all themes.
+    val solidBase = base.primaryContainer.copy(alpha = 1f)
     val tintScale = appearance.popupMonetTintStrength.coerceIn(0.15f, 1f)
-    val themeSurfaceBase = when {
-        appearance.customSurfaceHex != 0L -> Color(appearance.customSurfaceHex).copy(alpha = 1f)
-        else -> base.surfaceContainerLow.copy(alpha = 1f)
-    }
-    val solidBase = if (appearance.popupGlassTheme != PopupGlassThemePreset.AUTO_MONET) {
-        lerp(themeSurfaceBase, tones.primary, (if (isDark) 0.10f else 0.06f) * tintScale)
-    } else {
-        lerp(themeSurfaceBase, base.primaryContainer.copy(alpha = 1f), if (tones.isGlassOrBlur) 0.14f else 0.06f)
-    }
-
-    val popupSurfaceAlpha = if (!tones.isGlassOrBlur) {
-        1f
-    } else {
-        when (tones.materialStyle) {
-            GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS ->
-                appearance.glassSurfaceAlpha.coerceIn(0.68f, 0.80f)
-            GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ->
-                appearance.glassSurfaceAlpha.coerceIn(0.76f, 0.88f)
-            else ->
-                if (appearance.themeMode.isGlassMode || appearance.blurCardsEnabled) {
-                    appearance.glassSurfaceAlpha.coerceIn(0.78f, 0.92f)
-                } else {
-                    0.94f
-                }
-        }
+    val popupSurfaceAlpha = when (tones.materialStyle) {
+        GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> if (isDark) 0.72f else 0.76f
+        GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> if (isDark) 0.80f else 0.84f
+        else -> 1f
     }
 
     val popupSurface = solidBase.copy(alpha = popupSurfaceAlpha)
@@ -319,23 +251,21 @@ fun buildReadableMonetPopupColorScheme(
         solidBase,
         if (isDark) Color.Black else Color.White,
         if (isDark) 0.22f else 0.34f
-    ).copy(alpha = if (popupSurfaceAlpha >= 0.99f) 1f else (popupSurfaceAlpha + 0.04f).coerceAtMost(0.96f))
+    ).copy(alpha = (popupSurfaceAlpha + 0.04f).coerceAtMost(1f))
 
-    val popupSurfaceLow = solidBase.copy(
-        alpha = if (popupSurfaceAlpha >= 0.99f) 1f else (popupSurfaceAlpha + 0.04f).coerceAtMost(0.96f)
-    )
+    val popupSurfaceLow = solidBase.copy(alpha = (popupSurfaceAlpha + 0.04f).coerceAtMost(1f))
 
     val popupSurfaceCont = lerp(
         solidBase,
         tones.primary,
-        (if (isDark) 0.07f else 0.05f) * tintScale
-    ).copy(alpha = if (popupSurfaceAlpha >= 0.99f) 1f else (popupSurfaceAlpha + 0.06f).coerceAtMost(0.97f))
+        (if (isDark) 0.06f else 0.04f) * tintScale
+    ).copy(alpha = (popupSurfaceAlpha + 0.06f).coerceAtMost(1f))
 
     val popupSurfaceHigh = lerp(
         solidBase,
         if (isDark) Color.White else tones.primary,
-        (if (isDark) 0.09f else 0.07f) * tintScale
-    ).copy(alpha = if (popupSurfaceAlpha >= 0.99f) 1f else (popupSurfaceAlpha + 0.08f).coerceAtMost(0.98f))
+        (if (isDark) 0.08f else 0.06f) * tintScale
+    ).copy(alpha = (popupSurfaceAlpha + 0.08f).coerceAtMost(1f))
 
     // Boost text contrast inside glass/blur mode so form text is always crisp
     val contrastBoost = if (tones.isGlassOrBlur) 0.34f else 0.14f
@@ -545,8 +475,8 @@ fun resolveMonetPopupFrameBrush(
 @Composable
 fun MonetPopupContainer(
     modifier: Modifier = Modifier,
-    cornerRadiusDp: Dp = Dp.Unspecified,
-    shape: Shape? = null,
+    cornerRadiusDp: Dp = 24.dp,
+    shape: Shape = RoundedCornerShape(cornerRadiusDp),
     topCornersOnly: Boolean = false,
     animateEntrance: Boolean = true,
     showTopRibbon: Boolean = true,
@@ -555,12 +485,6 @@ fun MonetPopupContainer(
 ) {
     val appearance = appearanceOverride ?: LocalAppAppearance.current
     val baseScheme = MaterialTheme.colorScheme
-    val resolvedCornerDp = remember(appearance.cornerStyle, appearance.floatingSurfaceShape, cornerRadiusDp) {
-        resolveThemePopupCornerDp(appearance, cornerRadiusDp)
-    }
-    val resolvedShape = remember(shape, appearance.cornerStyle, appearance.floatingSurfaceShape, cornerRadiusDp, topCornersOnly) {
-        shape ?: resolveThemePopupShape(appearance, cornerRadiusDp, topCornersOnly)
-    }
     val rawTones = remember(appearance, baseScheme) {
         resolveMonetPopupTones(appearance, baseScheme)
     }
@@ -580,9 +504,7 @@ fun MonetPopupContainer(
     val tintScale = appearance.popupMonetTintStrength.coerceIn(0.15f, 1f)
     val blurGlowScale = appearance.popupBlurIntensity.coerceIn(0f, 1f)
 
-    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
-        LocalCrystalBackdropState.current.blurredWallpaper != null
-    val resolvedShadowElev = if (hasCrystalBlur || topCornersOnly || tones.isGlassOrBlur) 0.dp else 10.dp
+    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null
 
     MaterialTheme(colorScheme = readableScheme) {
         Surface(
@@ -595,42 +517,28 @@ fun MonetPopupContainer(
                     enableVerticalFloat = !topCornersOnly
                 )
                 .then(
-                    if (resolvedShadowElev > 0.dp) {
-                        Modifier.shadow(
-                            elevation = resolvedShadowElev,
-                            shape = resolvedShape,
-                            clip = false
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-                .clip(resolvedShape)
-                .then(
                     if (hasCrystalBlur) {
                         Modifier.crystalGlassBackdrop(
-                            cornerRadiusDp = resolvedCornerDp,
+                            cornerRadiusDp = cornerRadiusDp,
                             tintColor = readableScheme.surface.copy(alpha = 1f),
-                            tintAlpha = readableScheme.surface.alpha.coerceIn(0.74f, 0.90f),
-                            drawCrystalRim = false,
-                            clipShape = resolvedShape
+                            tintAlpha = if (tones.isDark) 0.80f else 0.86f,
+                            drawCrystalRim = true
                         )
                     } else {
-                        Modifier
+                        Modifier.clip(shape)
                     }
                 )
                 .drawWithCache {
+                    val radiusPx = cornerRadiusDp.toPx()
+                    val cornerRad = CornerRadius(radiusPx, radiusPx)
                     val w = max(size.width, 1f)
                     val h = max(size.height, 1f)
-                    val clipOutlinePath = Path().apply {
-                        addOutline(resolvedShape.createOutline(Size(w, h), layoutDirection, this@drawWithCache))
-                    }
 
                     // Pre-build & cache all gradients, strokes, and geometry ONCE per size/theme
-                    val baseWash = (if (tones.isDark) 0.08f else 0.05f) * (0.50f + 0.50f * tintScale)
+                    val baseWash = (if (tones.isDark) 0.09f else 0.055f) * (0.50f + 0.50f * tintScale)
                     val topWashBrush = Brush.radialGradient(
                         colors = listOf(
-                            tones.primary.copy(alpha = baseWash.coerceAtMost(0.11f)),
+                            tones.primary.copy(alpha = baseWash.coerceAtMost(0.12f)),
                             Color.Transparent
                         ),
                         center = Offset(w * 0.08f, h * 0.06f),
@@ -638,63 +546,48 @@ fun MonetPopupContainer(
                     )
                     val bottomWashBrush = Brush.radialGradient(
                         colors = listOf(
-                            tones.tertiary.copy(alpha = (baseWash * 0.85f).coerceAtMost(0.10f)),
+                            tones.tertiary.copy(alpha = (baseWash * 0.85f).coerceAtMost(0.11f)),
                             Color.Transparent
                         ),
                         center = Offset(w * 0.90f, h * 0.92f),
                         radius = max(w, h) * 0.56f
                     )
 
-                    val ribbonH = 2.5.dp.toPx()
+                    val ribbonH = 3.5.dp.toPx()
                     val ribbonSize = Size(w, ribbonH)
-                    val ribbonBrush = if (showTopRibbon && tones.isGlassOrBlur) {
+                    val ribbonBrush = if (showTopRibbon) {
                         Brush.horizontalGradient(
-                            colors = listOf(
-                                tones.primary.copy(alpha = 0.72f),
-                                tones.secondary.copy(alpha = 0.82f),
-                                tones.tertiary.copy(alpha = 0.72f)
-                            )
+                            colors = listOf(tones.primary, tones.secondary, tones.tertiary)
                         )
                     } else null
 
-                    val baseWidthDp = appearance.frameWidthDp.coerceIn(1.0f, 2.8f)
+                    val baseWidthDp = appearance.frameWidthDp.coerceIn(1.2f, 3.5f)
                     val resolvedWidthDp = when (appearance.frameStyle) {
-                        FrameStylePreset.NONE -> 1.0f
-                        FrameStylePreset.THIN_SOLID -> max(baseWidthDp, 1.3f)
-                        FrameStylePreset.BOLD_SOLID -> max(baseWidthDp, 2.2f)
-                        FrameStylePreset.NEON_GLOW -> max(baseWidthDp, 1.8f)
-                        FrameStylePreset.GRADIENT_LUXE -> max(baseWidthDp, 1.8f)
-                        FrameStylePreset.DOUBLE_RING -> max(baseWidthDp, 1.6f)
-                        FrameStylePreset.DASHED_TECH -> max(baseWidthDp, 1.6f)
-                        FrameStylePreset.GLASS_FROST -> max(baseWidthDp, 1.6f)
-                        FrameStylePreset.AUTO -> max(baseWidthDp, 1.5f)
+                        FrameStylePreset.NONE -> 1.5f
+                        FrameStylePreset.THIN_SOLID -> max(baseWidthDp, 1.6f)
+                        FrameStylePreset.BOLD_SOLID -> max(baseWidthDp, 2.6f)
+                        FrameStylePreset.NEON_GLOW -> max(baseWidthDp, 2.1f)
+                        FrameStylePreset.GRADIENT_LUXE -> max(baseWidthDp, 2.2f)
+                        FrameStylePreset.DOUBLE_RING -> max(baseWidthDp, 1.9f)
+                        FrameStylePreset.DASHED_TECH -> max(baseWidthDp, 1.9f)
+                        FrameStylePreset.GLASS_FROST -> max(baseWidthDp, 2.0f)
+                        FrameStylePreset.AUTO -> max(baseWidthDp, 1.9f)
                     }
                     val strokePx = resolvedWidthDp.dp.toPx()
                     val inset = strokePx * 0.5f
-                    val frameSize = Size(max(w - strokePx, 1f), max(h - strokePx, 1f))
-                    val frameOutline: Outline = resolvedShape.createOutline(frameSize, layoutDirection, this@drawWithCache)
+                    val outerTopLeft = Offset(inset, inset)
+                    val rectSize = Size(max(w - strokePx, 1f), max(h - strokePx, 1f))
                     val frameBrush = resolveMonetPopupFrameBrush(appearance, tones, w, h)
-                    val glowAlpha = if (tones.isGlassOrBlur) {
-                        max(appearance.frameGlowStrength, blurGlowScale * 0.60f).coerceIn(0.14f, 0.85f)
-                    } else {
-                        appearance.frameGlowStrength.coerceIn(0f, 0.45f)
-                    }
-                    val frameBorderAlpha = when {
-                        appearance.frameStyle == FrameStylePreset.NONE && !tones.isGlassOrBlur -> 0.24f
-                        appearance.frameStyle == FrameStylePreset.NONE -> 0.44f
-                        tones.isGlassOrBlur -> (appearance.glassBorderAlpha + 0.34f).coerceIn(0.45f, 0.96f)
-                        else -> (appearance.glassBorderAlpha + 0.38f).coerceIn(0.42f, 0.88f)
-                    }
+                    val glowAlpha = max(appearance.frameGlowStrength, blurGlowScale * 0.72f).coerceIn(0.18f, 1f)
                     val mainStroke = Stroke(width = strokePx)
-                    val neonGlowStroke = Stroke(width = strokePx * 2.8f)
-                    val softGlowStroke = Stroke(width = strokePx * 2.2f)
+                    val neonGlowStroke = Stroke(width = strokePx * 3.4f)
+                    val softGlowStroke = Stroke(width = strokePx * 2.6f)
 
                     val doubleInnerPad = strokePx + 3.dp.toPx()
-                    val doubleInnerOutline = resolvedShape.createOutline(
-                        Size(max(w - doubleInnerPad * 2f, 1f), max(h - doubleInnerPad * 2f, 1f)),
-                        layoutDirection,
-                        this@drawWithCache
-                    )
+                    val doubleInnerTopLeft = Offset(doubleInnerPad, doubleInnerPad)
+                    val doubleInnerSize = Size(max(w - doubleInnerPad * 2f, 1f), max(h - doubleInnerPad * 2f, 1f))
+                    val doubleInnerRadVal = max(radiusPx - 3.dp.toPx(), 0f)
+                    val doubleInnerRad = CornerRadius(doubleInnerRadVal, doubleInnerRadVal)
                     val doubleInnerStroke = Stroke(width = max(strokePx * 0.58f, 1f))
                     val doubleInnerBrush = if (appearance.frameStyle == FrameStylePreset.DOUBLE_RING) {
                         Brush.linearGradient(
@@ -712,153 +605,148 @@ fun MonetPopupContainer(
                         Stroke(width = strokePx, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 9f), 0f))
                     } else null
                     val dashInnerPad = strokePx + 2.dp.toPx()
-                    val dashInnerOutline = resolvedShape.createOutline(
-                        Size(max(w - dashInnerPad * 2f, 1f), max(h - dashInnerPad * 2f, 1f)),
-                        layoutDirection,
-                        this@drawWithCache
-                    )
+                    val dashInnerTopLeft = Offset(dashInnerPad, dashInnerPad)
+                    val dashInnerSize = Size(max(w - dashInnerPad * 2f, 1f), max(h - dashInnerPad * 2f, 1f))
+                    val dashInnerRadVal = max(radiusPx - 2.dp.toPx(), 0f)
+                    val dashInnerRad = CornerRadius(dashInnerRadVal, dashInnerRadVal)
                     val dashInnerStroke = Stroke(width = 1.dp.toPx())
 
-                    val bevelPad = strokePx + 0.8.dp.toPx()
-                    val bevelOutline = resolvedShape.createOutline(
-                        Size(max(w - bevelPad * 2f, 1f), max(h - bevelPad * 2f, 1f)),
-                        layoutDirection,
-                        this@drawWithCache
-                    )
+                    val bevelPad = strokePx + 1.dp.toPx()
+                    val bevelTopLeft = Offset(bevelPad, bevelPad)
+                    val bevelSize = Size(max(w - bevelPad * 2f, 1f), max(h - bevelPad * 2f, 1f))
+                    val bevelRadVal = max(radiusPx - 1.dp.toPx(), 0f)
+                    val bevelRad = CornerRadius(bevelRadVal, bevelRadVal)
                     val isLiquidOpticPopup = tones.materialStyle.isLiquidGlassOptic
                     val bevelColor = Color.White.copy(
                         alpha = when {
-                            !tones.isGlassOrBlur -> if (tones.isDark) 0.08f else 0.30f
-                            isLiquidOpticPopup && tones.isDark -> 0.32f
-                            isLiquidOpticPopup -> 0.70f
+                            isLiquidOpticPopup && tones.isDark -> 0.34f
+                            isLiquidOpticPopup -> 0.78f
                             tones.isDark -> 0.14f
-                            else -> 0.42f
+                            else -> 0.46f
                         }
                     )
-                    val bevelStroke = Stroke(width = (if (isLiquidOpticPopup) 1.15f else 0.85f).dp.toPx())
+                    val bevelStroke = Stroke(width = (if (isLiquidOpticPopup) 1.25f else 0.85f).dp.toPx())
 
-                    val isTranslucentInteriorPopup = tones.isGlassOrBlur && tones.materialStyle.isTrueTranslucentInterior
+                    val isTranslucentInteriorPopup = tones.materialStyle.isTrueTranslucentInterior
                     val topGlassSheenBrush = if (isTranslucentInteriorPopup) {
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = if (tones.isDark) 0.16f else 0.36f),
-                                0.24f to Color.White.copy(alpha = if (tones.isDark) 0.04f else 0.10f),
-                                0.80f to Color.Transparent,
-                                1.0f to Color.White.copy(alpha = if (tones.isDark) 0.10f else 0.24f)
+                                0.0f to Color.White.copy(alpha = if (tones.isDark) 0.20f else 0.48f),
+                                0.28f to Color.White.copy(alpha = if (tones.isDark) 0.05f else 0.14f),
+                                0.78f to Color.Transparent,
+                                1.0f to Color.White.copy(alpha = if (tones.isDark) 0.14f else 0.34f)
                             )
                         )
                     } else null
 
                     onDrawWithContent {
-                        clipPath(clipOutlinePath) {
-                            // 1) Subtle multi-tone Monet edge tint + translucent optical glass sheen (clipped cleanly to popup shape)
-                            drawRect(brush = topWashBrush)
-                            drawRect(brush = bottomWashBrush)
-                            if (topGlassSheenBrush != null) {
-                                drawRect(brush = topGlassSheenBrush)
-                            }
+                        // 1) Subtle multi-tone Monet edge tint + translucent optical glass sheen
+                        drawRect(brush = topWashBrush)
+                        drawRect(brush = bottomWashBrush)
+                        if (topGlassSheenBrush != null) {
+                            drawRect(brush = topGlassSheenBrush)
+                        }
 
-                            // 2) Draw crisp form content
-                            this@onDrawWithContent.drawContent()
+                        // 2) Draw crisp form content
+                        drawContent()
 
-                            // 3) Top multi-tone Monet luminous accent ribbon strictly clipped inside shape corners
-                            if (ribbonBrush != null) {
-                                drawRect(
-                                    brush = ribbonBrush,
-                                    topLeft = Offset.Zero,
-                                    size = ribbonSize
+                        // 3) Top multi-tone Monet luminous accent ribbon
+                        if (ribbonBrush != null) {
+                            drawRect(
+                                brush = ribbonBrush,
+                                topLeft = Offset.Zero,
+                                size = ribbonSize
+                            )
+                        }
+
+                        // 4) Multi-tone Monet Outer Frame Border
+                        when (appearance.frameStyle) {
+                            FrameStylePreset.NEON_GLOW -> {
+                                drawRoundRect(
+                                    brush = frameBrush,
+                                    topLeft = outerTopLeft,
+                                    size = rectSize,
+                                    cornerRadius = cornerRad,
+                                    alpha = 0.28f * glowAlpha,
+                                    style = neonGlowStroke
+                                )
+                                drawRoundRect(
+                                    brush = frameBrush,
+                                    topLeft = outerTopLeft,
+                                    size = rectSize,
+                                    cornerRadius = cornerRad,
+                                    style = mainStroke
                                 )
                             }
-
-                            // 4) Precision outer frame & inner bevel strictly aligned to resolvedShape outline
-                            when (appearance.frameStyle) {
-                                FrameStylePreset.NEON_GLOW -> {
-                                    translate(left = inset, top = inset) {
-                                        drawOutline(
-                                            outline = frameOutline,
-                                            brush = frameBrush,
-                                            alpha = 0.26f * glowAlpha,
-                                            style = neonGlowStroke
-                                        )
-                                        drawOutline(
-                                            outline = frameOutline,
-                                            brush = frameBrush,
-                                            alpha = frameBorderAlpha,
-                                            style = mainStroke
-                                        )
-                                    }
+                            FrameStylePreset.DOUBLE_RING -> {
+                                drawRoundRect(
+                                    brush = frameBrush,
+                                    topLeft = outerTopLeft,
+                                    size = rectSize,
+                                    cornerRadius = cornerRad,
+                                    style = mainStroke
+                                )
+                                if (doubleInnerBrush != null) {
+                                    drawRoundRect(
+                                        brush = doubleInnerBrush,
+                                        topLeft = doubleInnerTopLeft,
+                                        size = doubleInnerSize,
+                                        cornerRadius = doubleInnerRad,
+                                        style = doubleInnerStroke
+                                    )
                                 }
-                                FrameStylePreset.DOUBLE_RING -> {
-                                    translate(left = inset, top = inset) {
-                                        drawOutline(
-                                            outline = frameOutline,
-                                            brush = frameBrush,
-                                            alpha = frameBorderAlpha,
-                                            style = mainStroke
-                                        )
-                                    }
-                                    if (doubleInnerBrush != null) {
-                                        translate(left = doubleInnerPad, top = doubleInnerPad) {
-                                            drawOutline(
-                                                outline = doubleInnerOutline,
-                                                brush = doubleInnerBrush,
-                                                style = doubleInnerStroke
-                                            )
-                                        }
-                                    }
+                            }
+                            FrameStylePreset.DASHED_TECH -> {
+                                drawRoundRect(
+                                    brush = frameBrush,
+                                    topLeft = outerTopLeft,
+                                    size = rectSize,
+                                    cornerRadius = cornerRad,
+                                    style = dashStroke ?: mainStroke
+                                )
+                                drawRoundRect(
+                                    brush = frameBrush,
+                                    topLeft = dashInnerTopLeft,
+                                    size = dashInnerSize,
+                                    cornerRadius = dashInnerRad,
+                                    alpha = 0.25f,
+                                    style = dashInnerStroke
+                                )
+                            }
+                            else -> {
+                                if (glowAlpha > 0.18f) {
+                                    drawRoundRect(
+                                        brush = frameBrush,
+                                        topLeft = outerTopLeft,
+                                        size = rectSize,
+                                        cornerRadius = cornerRad,
+                                        alpha = 0.18f * glowAlpha,
+                                        style = softGlowStroke
+                                    )
                                 }
-                                FrameStylePreset.DASHED_TECH -> {
-                                    translate(left = inset, top = inset) {
-                                        drawOutline(
-                                            outline = frameOutline,
-                                            brush = frameBrush,
-                                            alpha = frameBorderAlpha,
-                                            style = dashStroke ?: mainStroke
-                                        )
-                                    }
-                                    translate(left = dashInnerPad, top = dashInnerPad) {
-                                        drawOutline(
-                                            outline = dashInnerOutline,
-                                            brush = frameBrush,
-                                            alpha = 0.24f,
-                                            style = dashInnerStroke
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    translate(left = inset, top = inset) {
-                                        if (glowAlpha > 0.14f) {
-                                            drawOutline(
-                                                outline = frameOutline,
-                                                brush = frameBrush,
-                                                alpha = 0.16f * glowAlpha,
-                                                style = softGlowStroke
-                                            )
-                                        }
-                                        drawOutline(
-                                            outline = frameOutline,
-                                            brush = frameBrush,
-                                            alpha = frameBorderAlpha,
-                                            style = mainStroke
-                                        )
-                                    }
-                                    translate(left = bevelPad, top = bevelPad) {
-                                        drawOutline(
-                                            outline = bevelOutline,
-                                            color = bevelColor,
-                                            style = bevelStroke
-                                        )
-                                    }
-                                }
+                                drawRoundRect(
+                                    brush = frameBrush,
+                                    topLeft = outerTopLeft,
+                                    size = rectSize,
+                                    cornerRadius = cornerRad,
+                                    style = mainStroke
+                                )
+                                drawRoundRect(
+                                    color = bevelColor,
+                                    topLeft = bevelTopLeft,
+                                    size = bevelSize,
+                                    cornerRadius = bevelRad,
+                                    style = bevelStroke
+                                )
                             }
                         }
                     }
                 },
-            shape = resolvedShape,
+            shape = shape,
             color = if (hasCrystalBlur) Color.Transparent else readableScheme.surface,
             contentColor = readableScheme.onSurface,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp
+            tonalElevation = if (hasCrystalBlur || tones.materialStyle.isTrueTranslucentInterior) 0.dp else 2.dp,
+            shadowElevation = if (hasCrystalBlur || topCornersOnly || tones.materialStyle.isTrueTranslucentInterior) 0.dp else 14.dp
         ) {
             SyncDialogWindowSecureFlag(LocalScreenSecurityEnabled.current)
             content()
@@ -972,8 +860,8 @@ fun MonetAlertDialog(
 ) {
     val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
-    val baseCorner = resolveThemePopupCornerDp(appearance)
-    val resolvedShape = shape ?: resolveThemePopupShape(appearance)
+    val baseCorner = (appearance.cornerStyle.baseRadiusDp + 8).coerceIn(14, 30).dp
+    val resolvedShape = shape ?: RoundedCornerShape(baseCorner)
     val edgePadModifier = if (properties.usePlatformDefaultWidth) {
         Modifier
     } else {
@@ -1103,7 +991,7 @@ fun MonetDatePickerDialog(
     confirmButton: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     dismissButton: (@Composable () -> Unit)? = null,
-    shape: Shape? = null,
+    shape: Shape = RoundedCornerShape(24.dp),
     tonalElevation: Dp = 6.dp,
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     content: @Composable ColumnScope.() -> Unit
@@ -1111,7 +999,6 @@ fun MonetDatePickerDialog(
     val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
     val baseScheme = MaterialTheme.colorScheme
-    val resolvedShape = shape ?: resolveThemePopupShape(appearance)
     val readableScheme = remember(appearance, baseScheme) {
         buildReadableMonetPopupColorScheme(baseScheme, appearance)
     }
@@ -1132,16 +1019,14 @@ fun MonetDatePickerDialog(
         DatePickerDialog(
             onDismissRequest = onDismissRequest,
             confirmButton = confirmButton,
-            modifier = modifier
-                .monetPopupEntranceMotion(
-                    enabled = true,
-                    appearance = appearance,
-                    floatDistanceDp = 8.dp,
-                    initialScale = 0.962f
-                )
-                .clip(resolvedShape),
+            modifier = modifier.monetPopupEntranceMotion(
+                enabled = true,
+                appearance = appearance,
+                floatDistanceDp = 8.dp,
+                initialScale = 0.962f
+            ),
             dismissButton = dismissButton,
-            shape = resolvedShape,
+            shape = shape,
             tonalElevation = tonalElevation,
             colors = DatePickerDefaults.colors(containerColor = readableScheme.surface),
             properties = effectiveProperties

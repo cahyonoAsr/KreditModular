@@ -89,8 +89,9 @@ import com.bukukredit.bukukredit.data.model.Customer
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.SharedBadDebtCustomer
 import com.bukukredit.bukukredit.ui.theme.JetBrainsMonoFontFamily
+import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog
-import com.bukukredit.bukukredit.ui.theme.MonetPopupContainer
+import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import com.bukukredit.bukukredit.util.rememberDecodedImageBitmap
@@ -178,22 +179,30 @@ fun BadDebtCustomersModal(
         }
     }
 
+    val crystalState = LocalCrystalBackdropState.current
+    val isDark = crystalState.isDark ||
+        MaterialTheme.colorScheme.background.red * 0.299f +
+            MaterialTheme.colorScheme.background.green * 0.587f +
+            MaterialTheme.colorScheme.background.blue * 0.114f < 0.45f
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        MonetPopupContainer(
+        Box(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.90f)
+                .crystalGlassBackdrop(
+                    cornerRadiusDp = 28.dp,
+                    tintColor = if (isDark) Color(0xFF1A1F24) else Color(0xFFFDFBF7),
+                    tintAlpha = if (isDark) 0.88f else 0.90f,
+                    drawCrystalRim = true
+                )
+                .padding(16.dp)
                 .testTag("bad_debt_registry_modal")
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
-                Column(
+            Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -432,7 +441,6 @@ fun BadDebtCustomersModal(
                         }
                     }
                 }
-            }
             }
         }
     }

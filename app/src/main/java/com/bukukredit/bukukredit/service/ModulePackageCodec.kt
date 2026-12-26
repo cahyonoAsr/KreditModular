@@ -9,19 +9,11 @@ import com.bukukredit.bukukredit.data.model.ModuleTargetScope
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
-import com.bukukredit.bukukredit.data.preferences.AppearanceThemeKind
-import com.bukukredit.bukukredit.data.preferences.BackdropStylePreset
-import com.bukukredit.bukukredit.data.preferences.CornerStylePreset
 import com.bukukredit.bukukredit.data.preferences.CoverAnimationRenderer
 import com.bukukredit.bukukredit.data.preferences.CreditMarginBasis
-import com.bukukredit.bukukredit.data.preferences.CustomAppearanceThemeSpec
 import com.bukukredit.bukukredit.data.preferences.CustomCoverThemeSpec
-import com.bukukredit.bukukredit.data.preferences.FloatingSurfaceShapePreset
-import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
-import com.bukukredit.bukukredit.data.preferences.ResolvedAppearanceThemeOption
 import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
-import com.bukukredit.bukukredit.data.preferences.TopBoundaryShapePreset
 import com.bukukredit.bukukredit.util.InputSanitizer
 import org.json.JSONArray
 import org.json.JSONObject
@@ -238,9 +230,7 @@ object ModulePackageCodec {
             val uninstalled: Boolean = false,
             val coverThemes: List<String> = emptyList(),
             val customCoverThemes: List<CustomCoverThemeSpec> = emptyList(),
-            val defaultCoverThemeId: String = "",
-            val customAppearanceThemes: List<CustomAppearanceThemeSpec> = emptyList(),
-            val defaultAppearanceThemeId: String = ""
+            val defaultCoverThemeId: String = ""
         ) : ModulePayload
 
         data class BehaviorHotfix(
@@ -695,146 +685,13 @@ object ModulePackageCodec {
                     } else {
                         ""
                     }
-                    val customAppearanceThemes = buildList {
-                        if (feature == BuiltInFeatureModule.APPEARANCE_THEME) {
-                            val arr = payloadObj.optJSONArray("customThemes")
-                                ?: payloadObj.optJSONArray("appearanceThemes")
-                                ?: payloadObj.optJSONArray("customAppearanceThemes")
-                            if (arr != null) {
-                                val builtInIds = ResolvedAppearanceThemeOption.builtInDefaults()
-                                    .map { it.id.lowercase() }.toSet()
-                                val builtInLabels = ResolvedAppearanceThemeOption.builtInDefaults()
-                                    .map { it.label.trim().lowercase() }.toSet()
-                                val seenIds = mutableSetOf<String>()
-                                val seenLabels = mutableSetOf<String>()
-                                for (i in 0 until arr.length().coerceAtMost(100)) {
-                                    val cObj = arr.optJSONObject(i) ?: continue
-                                    val cLabel = InputSanitizer.sanitizeText(
-                                        cObj.optString("label", cObj.optString("name", "")),
-                                        maxLength = 48
-                                    )
-                                    if (cLabel.length < 2) continue
-                                    val normLabel = cLabel.trim().lowercase()
-                                    val cId = slugifyKey(cObj.optString("id", "").ifBlank { cLabel }).take(48)
-                                    if (cId in builtInIds || normLabel in builtInLabels) continue
-                                    if (!seenIds.add(cId) || !seenLabels.add(normLabel)) continue
-                                    val kind = AppearanceThemeKind.fromRaw(
-                                        cObj.optString("kind", cObj.optString("styleType", cObj.optString("type", "GLASS")))
-                                    )
-                                    val rawBgCandidate = CustomAppearanceThemeSpec.parseHexColor(
-                                        cObj.optString("backgroundHex", cObj.optString("bgColor", "")),
-                                        0L
-                                    )
-                                    val inferredDark = if (rawBgCandidate != 0L) {
-                                        val r = ((rawBgCandidate shr 16) and 0xFF) / 255.0
-                                        val g = ((rawBgCandidate shr 8) and 0xFF) / 255.0
-                                        val b = (rawBgCandidate and 0xFF) / 255.0
-                                        (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.45
-                                    } else {
-                                        false
-                                    }
-                                    val isDark = when {
-                                        cObj.has("isDark") -> cObj.optBoolean("isDark", inferredDark)
-                                        cObj.has("darkMode") -> cObj.optBoolean("darkMode", inferredDark)
-                                        else -> inferredDark
-                                    }
-                                    val defaultPrimary = if (isDark) 0xFF34D399 else 0xFF0D9488
-                                    val defaultSecondary = if (isDark) 0xFF38BDF8 else 0xFF0284C7
-                                    val defaultTertiary = if (isDark) 0xFFC084FC else 0xFF6366F1
-                                    val defaultBg = if (isDark) 0xFF0B131E else 0xFFF2F6FA
-                                    val defaultSurf = if (isDark) 0xFF152233 else 0xFFFFFFFF
-                                    val primaryHex = CustomAppearanceThemeSpec.parseHexColor(
-                                        cObj.optString("primaryHex", cObj.optString("primaryColor", "")),
-                                        defaultPrimary
-                                    )
-                                    val secondaryHex = CustomAppearanceThemeSpec.parseHexColor(
-                                        cObj.optString("secondaryHex", cObj.optString("secondaryColor", "")),
-                                        defaultSecondary
-                                    )
-                                    val tertiaryHex = CustomAppearanceThemeSpec.parseHexColor(
-                                        cObj.optString("tertiaryHex", cObj.optString("accentColor", "")),
-                                        defaultTertiary
-                                    )
-                                    val backgroundHex = CustomAppearanceThemeSpec.parseHexColor(
-                                        cObj.optString("backgroundHex", cObj.optString("bgColor", "")),
-                                        defaultBg
-                                    )
-                                    val surfaceHex = CustomAppearanceThemeSpec.parseHexColor(
-                                        cObj.optString("surfaceHex", cObj.optString("cardColor", "")),
-                                        defaultSurf
-                                    )
-                                    val cSubtitle = InputSanitizer.sanitizeText(
-                                        cObj.optString("subtitle", cObj.optString("description", "")),
-                                        maxLength = 120
-                                    )
-                                    val rawMat = cObj.optString("glassMaterialStyle", cObj.optString("materialStyle", ""))
-                                    val glassMat = GlassMaterialStyle.entries.firstOrNull {
-                                        it.name.equals(rawMat.trim(), ignoreCase = true)
-                                    } ?: if (kind == AppearanceThemeKind.GLASS) GlassMaterialStyle.ICE_CRYSTAL else GlassMaterialStyle.STANDARD
-                                    val rawBackdrop = cObj.optString("backdropStyle", "")
-                                    val backdropPreset = BackdropStylePreset.entries.firstOrNull {
-                                        it.name.equals(rawBackdrop.trim(), ignoreCase = true)
-                                    } ?: if (kind == AppearanceThemeKind.GLASS) BackdropStylePreset.CRYSTAL_GLASS_CLEAR else BackdropStylePreset.SYSTEM_CLEAN
-                                    val blurVal = cObj.optDouble("blurRadiusDp", if (kind == AppearanceThemeKind.GLASS) 24.0 else 0.0).toFloat()
-                                    val alphaVal = cObj.optDouble("glassSurfaceAlpha", if (kind == AppearanceThemeKind.GLASS) 0.62 else 1.0).toFloat()
-                                    val borderAlphaVal = cObj.optDouble("glassBorderAlpha", if (kind == AppearanceThemeKind.GLASS) 0.34 else 0.14).toFloat()
-                                    val cornerPreset = CornerStylePreset.entries.firstOrNull {
-                                        it.name.equals(cObj.optString("cornerStyle", "").trim(), ignoreCase = true)
-                                    } ?: CornerStylePreset.ROUNDED
-                                    val shapePreset = FloatingSurfaceShapePreset.entries.firstOrNull {
-                                        it.name.equals(cObj.optString("floatingShape", "").trim(), ignoreCase = true)
-                                    } ?: FloatingSurfaceShapePreset.STANDARD_ROUNDED
-                                    val topBoundaryPreset = TopBoundaryShapePreset.entries.firstOrNull {
-                                        it.name.equals(cObj.optString("topBoundaryShape", "").trim(), ignoreCase = true)
-                                    } ?: TopBoundaryShapePreset.CAPSULE_ISLAND
-                                    val badge = InputSanitizer.sanitizeText(
-                                        cObj.optString("badge", if (kind == AppearanceThemeKind.GLASS) "KACA JSON" else "STANDAR JSON"),
-                                        maxLength = 16
-                                    )
-                                    add(
-                                        CustomAppearanceThemeSpec(
-                                            id = cId,
-                                            label = cLabel,
-                                            subtitle = cSubtitle,
-                                            kind = kind,
-                                            isDark = isDark,
-                                            primaryHex = primaryHex,
-                                            secondaryHex = secondaryHex,
-                                            tertiaryHex = tertiaryHex,
-                                            backgroundHex = backgroundHex,
-                                            surfaceHex = surfaceHex,
-                                            glassMaterialStyle = glassMat,
-                                            backdropStyle = backdropPreset,
-                                            blurRadiusDp = blurVal,
-                                            glassSurfaceAlpha = alphaVal,
-                                            glassBorderAlpha = borderAlphaVal,
-                                            cornerStyle = cornerPreset,
-                                            floatingShape = shapePreset,
-                                            topBoundaryShape = topBoundaryPreset,
-                                            badge = badge
-                                        ).sanitized()
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    val defaultAppearanceThemeId = if (feature == BuiltInFeatureModule.APPEARANCE_THEME) {
-                        InputSanitizer.sanitizeText(
-                            payloadObj.optString("defaultThemeId", payloadObj.optString("defaultAppearanceThemeId", "")),
-                            maxLength = 64
-                        )
-                    } else {
-                        ""
-                    }
                     ModulePayload.FeatureToggle(
                         feature = feature,
                         defaultEnabled = defaultEnabled,
                         uninstalled = uninstalled,
                         coverThemes = coverThemes,
                         customCoverThemes = customCoverThemes,
-                        defaultCoverThemeId = defaultCoverThemeId,
-                        customAppearanceThemes = customAppearanceThemes,
-                        defaultAppearanceThemeId = defaultAppearanceThemeId
+                        defaultCoverThemeId = defaultCoverThemeId
                     )
                 }
 
@@ -1160,9 +1017,7 @@ object ModulePackageCodec {
             emptyList()
         },
         customCoverThemes: List<CustomCoverThemeSpec> = emptyList(),
-        defaultCoverThemeId: String = "",
-        customAppearanceThemes: List<CustomAppearanceThemeSpec> = emptyList(),
-        defaultAppearanceThemeId: String = ""
+        defaultCoverThemeId: String = ""
     ): String {
         val normTarget = target.normalized()
         val normalizedCoverThemes = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) {
@@ -1177,16 +1032,7 @@ object ModulePackageCodec {
         } else {
             emptyList()
         }
-        val cleanAppearanceThemes = if (feature == BuiltInFeatureModule.APPEARANCE_THEME) {
-            customAppearanceThemes.map { it.sanitized() }.distinctBy { it.id.lowercase() }
-        } else {
-            emptyList()
-        }
-        val version = when (feature) {
-            BuiltInFeatureModule.FULLSCREEN_COVER -> "1.1.0"
-            BuiltInFeatureModule.APPEARANCE_THEME -> if (cleanAppearanceThemes.isNotEmpty()) "1.1.0" else "1.0.0"
-            else -> "1.0.0"
-        }
+        val version = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) "1.1.0" else "1.0.0"
         return buildCanonicalJson(
             moduleKey = buildFeatureRuleModuleKey(feature, normTarget),
             name = feature.title,
@@ -1201,9 +1047,7 @@ object ModulePackageCodec {
                 uninstalled = uninstalled,
                 coverThemes = normalizedCoverThemes,
                 customCoverThemes = cleanCustomThemes,
-                defaultCoverThemeId = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) defaultCoverThemeId.trim() else "",
-                customAppearanceThemes = cleanAppearanceThemes,
-                defaultAppearanceThemeId = if (feature == BuiltInFeatureModule.APPEARANCE_THEME) defaultAppearanceThemeId.trim() else ""
+                defaultCoverThemeId = if (feature == BuiltInFeatureModule.FULLSCREEN_COVER) defaultCoverThemeId.trim() else ""
             )
         )
     }
@@ -1266,16 +1110,6 @@ object ModulePackageCodec {
             }
         }
 
-        val overriddenInstalledCoverKeys = installedModules.mapNotNull { mod ->
-            if (mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@mapNotNull null
-            val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
-                as? ModulePayload.FeatureToggle ?: return@mapNotNull null
-            if (parsedToggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER) return@mapNotNull null
-            val spec = mod.targetSpec()
-            if (!spec.matchesActor(forRole, forIdentifiers)) return@mapNotNull null
-            mod.moduleKey.trim().lowercase().takeIf { it.isNotEmpty() }
-        }.toSet()
-
         installedModules.forEach { mod ->
             if (!mod.enabled || mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
             val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
@@ -1289,7 +1123,6 @@ object ModulePackageCodec {
 
         catalogModules.forEach { cat ->
             if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
-            if (cat.moduleKey.trim().lowercase() in overriddenInstalledCoverKeys) return@forEach
             val parsedToggle = parsePackageJson(cat.packageJson).getOrNull()?.payload
                 as? ModulePayload.FeatureToggle ?: return@forEach
             if (parsedToggle.feature != BuiltInFeatureModule.FULLSCREEN_COVER || parsedToggle.uninstalled) return@forEach
@@ -1330,75 +1163,6 @@ object ModulePackageCodec {
         return result.ifEmpty { ScreenCoverTheme.entries.map { ResolvedCoverThemeOption.fromBuiltIn(it) } }
     }
 
-    fun resolveActiveAppearanceThemeOptions(
-        forRole: WorkspaceRole,
-        forIdentifiers: Set<String>,
-        installedModules: List<InstalledWorkspaceModule>,
-        catalogModules: List<AppCatalogModule>
-    ): List<ResolvedAppearanceThemeOption> {
-        val builtIns = ResolvedAppearanceThemeOption.builtInDefaults()
-        val builtInIds = builtIns.map { it.id.lowercase() }.toSet()
-        val builtInLabels = builtIns.map { it.label.trim().lowercase() }.toSet()
-        val mergedCustomById = linkedMapOf<String, Pair<Pair<Int, Long>, CustomAppearanceThemeSpec>>()
-
-        fun considerSpecs(rank: Int, updatedAtMillis: Long, specs: List<CustomAppearanceThemeSpec>) {
-            specs.forEach { raw ->
-                val clean = raw.sanitized()
-                val lowId = clean.id.lowercase()
-                val lowLabel = clean.label.trim().lowercase()
-                if (lowId in builtInIds || lowLabel in builtInLabels) return@forEach
-                val existing = mergedCustomById[lowId]
-                if (existing == null ||
-                    rank > existing.first.first ||
-                    (rank == existing.first.first && updatedAtMillis >= existing.first.second)
-                ) {
-                    mergedCustomById[lowId] = (rank to updatedAtMillis) to clean
-                }
-            }
-        }
-
-        val overriddenInstalledAppearanceKeys = installedModules.mapNotNull { mod ->
-            if (mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@mapNotNull null
-            val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
-                as? ModulePayload.FeatureToggle ?: return@mapNotNull null
-            if (parsedToggle.feature != BuiltInFeatureModule.APPEARANCE_THEME) return@mapNotNull null
-            val spec = mod.targetSpec()
-            if (!spec.matchesActor(forRole, forIdentifiers)) return@mapNotNull null
-            mod.moduleKey.trim().lowercase().takeIf { it.isNotEmpty() }
-        }.toSet()
-
-        installedModules.forEach { mod ->
-            if (!mod.enabled || mod.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
-            val parsedToggle = parsePackageJson(mod.packageJson).getOrNull()?.payload
-                as? ModulePayload.FeatureToggle ?: return@forEach
-            if (parsedToggle.feature != BuiltInFeatureModule.APPEARANCE_THEME || parsedToggle.uninstalled) return@forEach
-            val spec = mod.targetSpec()
-            if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
-            val updatedMillis = mod.updatedAt?.toDate()?.time ?: mod.createdAt?.toDate()?.time ?: 0L
-            considerSpecs(spec.specificityRank(), updatedMillis, parsedToggle.customAppearanceThemes)
-        }
-
-        catalogModules.forEach { cat ->
-            if (!cat.active || cat.categoryEnum() != AppModuleCategory.FEATURE_TOGGLE) return@forEach
-            if (cat.moduleKey.trim().lowercase() in overriddenInstalledAppearanceKeys) return@forEach
-            val parsedToggle = parsePackageJson(cat.packageJson).getOrNull()?.payload
-                as? ModulePayload.FeatureToggle ?: return@forEach
-            if (parsedToggle.feature != BuiltInFeatureModule.APPEARANCE_THEME || parsedToggle.uninstalled) return@forEach
-            val spec = cat.targetSpec()
-            if (!spec.matchesActor(forRole, forIdentifiers)) return@forEach
-            val updatedMillis = cat.updatedAt?.toDate()?.time ?: cat.createdAt?.toDate()?.time ?: 0L
-            considerSpecs(spec.specificityRank(), updatedMillis, parsedToggle.customAppearanceThemes)
-        }
-
-        val seenLabels = builtInLabels.toMutableSet()
-        val extraCustom = mergedCustomById.values
-            .map { it.second }
-            .filter { spec -> seenLabels.add(spec.label.trim().lowercase()) }
-            .map { ResolvedAppearanceThemeOption.fromCustom(it) }
-
-        return builtIns + extraCustom
-    }
-
     fun resolveFeatureMetadataOverride(
         feature: BuiltInFeatureModule,
         forRole: WorkspaceRole,
@@ -1433,7 +1197,7 @@ object ModulePackageCodec {
                     name = parsed.name,
                     description = parsed.description,
                     version = parsed.version,
-                    customThemesCount = toggle.customCoverThemes.size + toggle.customAppearanceThemes.size
+                    customThemesCount = toggle.customCoverThemes.size
                 )
             )
         }
@@ -1453,7 +1217,7 @@ object ModulePackageCodec {
                     name = parsed.name,
                     description = parsed.description,
                     version = parsed.version,
-                    customThemesCount = toggle.customCoverThemes.size + toggle.customAppearanceThemes.size
+                    customThemesCount = toggle.customCoverThemes.size
                 )
             )
         }
@@ -1820,41 +1584,6 @@ object ModulePackageCodec {
                 }
                 if (payload.feature == BuiltInFeatureModule.FULLSCREEN_COVER && payload.defaultCoverThemeId.isNotBlank()) {
                     payloadObj.put("defaultThemeId", payload.defaultCoverThemeId)
-                }
-                if (payload.feature == BuiltInFeatureModule.APPEARANCE_THEME && payload.customAppearanceThemes.isNotEmpty()) {
-                    payloadObj.put("customThemes", JSONArray().apply {
-                        payload.customAppearanceThemes.forEach { spec ->
-                            val clean = spec.sanitized()
-                            put(
-                                JSONObject().apply {
-                                    put("id", clean.id)
-                                    put("label", clean.label)
-                                    put("subtitle", clean.subtitle)
-                                    put("kind", clean.kind.name)
-                                    put("isDark", clean.isDark)
-                                    put("primaryHex", CustomAppearanceThemeSpec.formatHexColor(clean.primaryHex))
-                                    put("secondaryHex", CustomAppearanceThemeSpec.formatHexColor(clean.secondaryHex))
-                                    put("tertiaryHex", CustomAppearanceThemeSpec.formatHexColor(clean.tertiaryHex))
-                                    put("backgroundHex", CustomAppearanceThemeSpec.formatHexColor(clean.backgroundHex))
-                                    put("surfaceHex", CustomAppearanceThemeSpec.formatHexColor(clean.surfaceHex))
-                                    if (clean.kind == AppearanceThemeKind.GLASS) {
-                                        put("glassMaterialStyle", clean.glassMaterialStyle.name)
-                                        put("backdropStyle", clean.backdropStyle.name)
-                                        put("blurRadiusDp", clean.blurRadiusDp.toDouble())
-                                        put("glassSurfaceAlpha", clean.glassSurfaceAlpha.toDouble())
-                                        put("glassBorderAlpha", clean.glassBorderAlpha.toDouble())
-                                    }
-                                    put("cornerStyle", clean.cornerStyle.name)
-                                    put("floatingShape", clean.floatingShape.name)
-                                    put("topBoundaryShape", clean.topBoundaryShape.name)
-                                    put("badge", clean.badge)
-                                }
-                            )
-                        }
-                    })
-                }
-                if (payload.feature == BuiltInFeatureModule.APPEARANCE_THEME && payload.defaultAppearanceThemeId.isNotBlank()) {
-                    payloadObj.put("defaultThemeId", payload.defaultAppearanceThemeId)
                 }
             }
 

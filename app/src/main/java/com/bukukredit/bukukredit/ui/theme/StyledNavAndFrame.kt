@@ -931,7 +931,6 @@ fun StyledBottomNavBar(
 
         val isLiquidOptic = appearance.glassMaterialStyle.isLiquidGlassOptic
         val useCrystalNavBlur = appearance.blurNavBarEnabled &&
-            appearance.usesNovaStudioWallpaperBackdrop &&
             LocalCrystalBackdropState.current.blurredWallpaper != null
         Box(
             modifier = modifier
@@ -987,7 +986,6 @@ fun StyledBottomNavBar(
         val rowHorizPad = if (appearance.navBarStyle == NavBarStylePreset.COMPACT_ICONS) 2.dp else 4.dp
         val suppressFlatGlassLine = isGlassNav || navAlpha < 0.92f
         val useCrystalNavBlur = appearance.blurNavBarEnabled &&
-            appearance.usesNovaStudioWallpaperBackdrop &&
             LocalCrystalBackdropState.current.blurredWallpaper != null
         val dockedBorder = if (useCrystalNavBlur || (!topCurvedOnly && suppressFlatGlassLine)) null else resolveBarBorder(0.45f)
 
@@ -1652,8 +1650,7 @@ fun StyledFloatingActionButton(
 ) {
     val appearance = LocalAppAppearance.current
     val colorScheme = MaterialTheme.colorScheme
-    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
-        LocalCrystalBackdropState.current.blurredWallpaper != null
+    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null
     val isLiquidOptic = appearance.glassMaterialStyle.isLiquidGlassOptic
     if (hasCrystalBlur) {
         val isDark = colorScheme.surface.luminance() < 0.5f

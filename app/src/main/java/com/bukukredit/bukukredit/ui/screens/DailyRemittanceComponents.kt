@@ -348,6 +348,8 @@ fun DailyRemittanceDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         MonetPopupContainer(
+            cornerRadiusDp = 22.dp,
+            shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 18.dp)

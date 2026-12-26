@@ -68,7 +68,6 @@ import com.bukukredit.bukukredit.ui.theme.MonetPopupExitEasing
 import com.bukukredit.bukukredit.ui.theme.MonetPopupSilkyEasing
 import com.bukukredit.bukukredit.ui.theme.cardBorderForAppearance
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
-import com.bukukredit.bukukredit.ui.theme.glassAndFrameOverlay
 
 const val DEFAULT_DATA_PAGE_SIZE = 10
 
@@ -108,11 +107,8 @@ fun SlimFloatingSearchBar(
         DATA_PAGE_SIZE_OPTIONS.firstOrNull { it.first == pageSize }?.second ?: pageSize.toString()
     }
     val shape = RoundedCornerShape(16.dp)
-    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
-        appearance.blurCardsEnabled &&
-        LocalCrystalBackdropState.current.blurredWallpaper != null
-    val isThemedGlass = !hasCrystalBlur && appearance.themeMode.isGlassMode && appearance.blurCardsEnabled
-    val frameBorder = if (hasCrystalBlur || isThemedGlass) {
+    val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null
+    val frameBorder = if (hasCrystalBlur) {
         null
     } else {
         cardBorderForAppearance(appearance) ?: BorderStroke(
@@ -123,30 +119,21 @@ fun SlimFloatingSearchBar(
 
     Surface(
         shape = shape,
-        color = when {
-            hasCrystalBlur -> Color.Transparent
-            isThemedGlass -> MaterialTheme.colorScheme.surfaceContainerLow
-            else -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 1f)
-        },
+        color = if (hasCrystalBlur) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest,
         border = frameBorder,
-        shadowElevation = if (hasCrystalBlur || isThemedGlass) 0.dp else 1.dp,
-        tonalElevation = if (hasCrystalBlur || isThemedGlass) 0.dp else 1.dp,
+        shadowElevation = if (hasCrystalBlur) 0.dp else 1.dp,
+        tonalElevation = if (hasCrystalBlur) 0.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(44.dp)
             .then(
-                when {
-                    hasCrystalBlur -> Modifier.crystalGlassBackdrop(
+                if (hasCrystalBlur) {
+                    Modifier.crystalGlassBackdrop(
                         cornerRadiusDp = 16.dp,
                         drawCrystalRim = true
                     )
-                    isThemedGlass -> Modifier.glassAndFrameOverlay(
-                        appearance = appearance,
-                        colorScheme = MaterialTheme.colorScheme,
-                        cornerRadiusDp = 16.dp,
-                        drawGlassRim = true
-                    )
-                    else -> Modifier
+                } else {
+                    Modifier
                 }
             )
     ) {
@@ -327,11 +314,8 @@ fun CollapsibleSettingsDropdownCard(
         animationSpec = tween(durationMillis = 145, easing = CrispAccordionEasing),
         label = "settingsChevron"
     )
-    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
-        appearance.blurCardsEnabled &&
-        LocalCrystalBackdropState.current.blurredWallpaper != null
-    val isThemedGlass = !hasCrystalBlur && appearance.themeMode.isGlassMode && appearance.blurCardsEnabled
-    val resolvedBorder = if (hasCrystalBlur || isThemedGlass) {
+    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null && appearance.blurCardsEnabled
+    val resolvedBorder = if (hasCrystalBlur) {
         null
     } else {
         borderColor?.let { BorderStroke(1.dp, it) }
@@ -349,18 +333,13 @@ fun CollapsibleSettingsDropdownCard(
         modifier = modifier
             .fillMaxWidth()
             .then(
-                when {
-                    hasCrystalBlur -> Modifier.crystalGlassBackdrop(
+                if (hasCrystalBlur) {
+                    Modifier.crystalGlassBackdrop(
                         cornerRadiusDp = 18.dp,
                         drawCrystalRim = true
                     )
-                    isThemedGlass -> Modifier.glassAndFrameOverlay(
-                        appearance = appearance,
-                        colorScheme = MaterialTheme.colorScheme,
-                        cornerRadiusDp = 18.dp,
-                        drawGlassRim = true
-                    )
-                    else -> Modifier
+                } else {
+                    Modifier
                 }
             )
     ) {

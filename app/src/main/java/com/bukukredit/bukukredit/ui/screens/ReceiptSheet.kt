@@ -132,7 +132,9 @@ fun ReceiptBottomSheet(
     }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
+    val baseCorner = (appearance.cornerStyle.baseRadiusDp + 8).coerceIn(14, 30).dp
     val scrollState = rememberScrollState()
     BindScrollPerformanceGate(scrollState)
 
@@ -237,7 +239,9 @@ fun ReceiptBottomSheet(
                 .padding(horizontal = 16.dp, vertical = 20.dp)
                 .fillMaxWidth()
                 .widthIn(min = 280.dp, max = 560.dp)
-                .testTag("digital_receipt_floating_popup")
+                .testTag("digital_receipt_floating_popup"),
+            cornerRadiusDp = baseCorner,
+            shape = RoundedCornerShape(baseCorner)
         ) {
             val scheme = MaterialTheme.colorScheme
             Column(

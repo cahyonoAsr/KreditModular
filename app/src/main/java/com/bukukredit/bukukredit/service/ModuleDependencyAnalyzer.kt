@@ -619,10 +619,10 @@ object ModuleDependencyAnalyzer {
             }
 
             BuiltInFeatureModule.APPEARANCE_THEME -> {
-                connected.add("Modul ${BuiltInFeatureModule.TOP_NAVIGATION.title} (Mode Malam & Reset Tampilan)")
+                connected.add("Modul ${BuiltInFeatureModule.TOP_NAVIGATION.title} (Mode Malam & Latar Galeri)")
                 if (includeUnavailableEffects) {
-                    unavailable.add("Kartu Tampilan Kaca Kristal & Pilihan Tema di Pengaturan")
-                    unavailable.add("Saklar Mode Malam & Reset Tampilan di Menu Atas")
+                    unavailable.add("Kartu Tampilan Kaca Kristal & Latar Galeri di Pengaturan")
+                    unavailable.add("Saklar Mode Malam, Ganti Latar Galeri & Reset Tampilan di Menu Atas")
                 }
             }
 

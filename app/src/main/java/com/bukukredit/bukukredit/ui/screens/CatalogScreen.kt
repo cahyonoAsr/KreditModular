@@ -302,12 +302,11 @@ fun CatalogScreen(
             }
         ) {
             val density = LocalDensity.current
-            val topHeaderClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopHeaderClearance.current
             var floatingControlsHeightPx by remember { mutableIntStateOf(0) }
             val listTopPadding = if (floatingControlsHeightPx > 0) {
                 with(density) { floatingControlsHeightPx.toDp() } + 8.dp
             } else {
-                topHeaderClearance + 72.dp
+                72.dp
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -439,7 +438,7 @@ fun CatalogScreen(
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = topHeaderClearance + com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
+                            top = com.bukukredit.bukukredit.ui.theme.TOP_CONTENT_GAP_1MM_DP
                         )
                 ) {
                     SlimFloatingSearchBar(
@@ -677,9 +676,7 @@ private fun CustomerCard(
         customer.phone.isNotBlank() ||
         customer.address.isNotBlank()
 
-    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
-        appearance.blurCardsEnabled &&
-        LocalCrystalBackdropState.current.blurredWallpaper != null
+    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null && appearance.blurCardsEnabled
     Card(
         onClick = onOpenDetail,
         colors = CardDefaults.cardColors(
@@ -923,9 +920,7 @@ private fun ProductCard(
         line1 to line2
     }
 
-    val hasCrystalBlur = appearance.usesNovaStudioWallpaperBackdrop &&
-        appearance.blurCardsEnabled &&
-        LocalCrystalBackdropState.current.blurredWallpaper != null
+    val hasCrystalBlur = LocalCrystalBackdropState.current.blurredWallpaper != null && appearance.blurCardsEnabled
     Card(
         onClick = onOpenDetail,
         colors = CardDefaults.cardColors(

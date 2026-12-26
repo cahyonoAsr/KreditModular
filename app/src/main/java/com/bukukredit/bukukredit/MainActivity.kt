@@ -15,11 +15,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -674,9 +672,7 @@ class MainActivity : FragmentActivity() {
                 appearance = effectiveAppearance,
                 activeAppMode = activeModePref
             ) {
-                val systemDark = isSystemInDarkTheme()
-                val isThemeDark = effectiveAppearance.isDarkResolved(systemDark)
-                val isLightSystemBars = !isThemeDark
+                val isLightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
                 LaunchedEffect(authUser?.uid) {
                     val signedInUid = authUser?.uid
                     if (!signedInUid.isNullOrBlank()) {
@@ -694,34 +690,21 @@ class MainActivity : FragmentActivity() {
                         controller.isAppearanceLightNavigationBars = isLightSystemBars
                     }
                 }
+                val isThemeDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                 var crystalBackdropState by remember {
                     mutableStateOf(CrystalBackdropState(isDark = isThemeDark))
                 }
-                LaunchedEffect(
-                    effectiveAppearance.customBackgroundImagePath,
-                    effectiveAppearance.hasCustomBackgroundImage,
-                    effectiveAppearance.usesNovaStudioWallpaperBackdrop,
-                    isThemeDark
-                ) {
-                    if (!effectiveAppearance.hasCustomBackgroundImage && !effectiveAppearance.usesNovaStudioWallpaperBackdrop) {
-                        crystalBackdropState = crystalBackdropState.copy(
-                            sharpWallpaper = null,
-                            blurredWallpaper = null,
-                            isDark = isThemeDark,
-                            isCustomPhoto = false
-                        )
-                    } else {
-                        val loaded = StudioWallpaperManager.loadBackdropState(
-                            customImagePath = effectiveAppearance.customBackgroundImagePath,
-                            isDark = isThemeDark
-                        )
-                        crystalBackdropState = crystalBackdropState.copy(
-                            sharpWallpaper = loaded.sharpWallpaper,
-                            blurredWallpaper = loaded.blurredWallpaper,
-                            isDark = loaded.isDark,
-                            isCustomPhoto = loaded.isCustomPhoto
-                        )
-                    }
+                LaunchedEffect(effectiveAppearance.customBackgroundImagePath, isThemeDark) {
+                    val loaded = StudioWallpaperManager.loadBackdropState(
+                        customImagePath = effectiveAppearance.customBackgroundImagePath,
+                        isDark = isThemeDark
+                    )
+                    crystalBackdropState = crystalBackdropState.copy(
+                        sharpWallpaper = loaded.sharpWallpaper,
+                        blurredWallpaper = loaded.blurredWallpaper,
+                        isDark = loaded.isDark,
+                        isCustomPhoto = loaded.isCustomPhoto
+                    )
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val rootW = constraints.maxWidth.coerceAtLeast(1)
@@ -1198,84 +1181,41 @@ fun BukuKreditWorkspace(
         }
     }
 
-    // Gallery wallpaper picker: uses zero-permission Android Photo Picker (PickVisualMedia)
-    // with OpenDocument fallback, and strictly changes ONLY the background image without altering active theme or theme module.
-    val latestAppearanceForBg by rememberUpdatedState(appearance)
-    fun handlePickedGalleryBackgroundUri(uri: Uri) {
-        coroutineScope.launch {
-            StudioWallpaperManager.saveGalleryBackgroundOnly(
-                context = context,
-                uri = uri,
-                currentAppearance = latestAppearanceForBg
-            ).onSuccess { updatedAppearance ->
-                customizationStore.saveAppearance(updatedAppearance)
-                val activeDataNow = (workspaceState as? UiState.Success)?.data
-                val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
-                if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
-                    AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
-                }
-                viewModel.postMessage("Latar belakang galeri diperbarui")
-            }.onFailure { err ->
-                viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
-            }
-        }
-    }
-
+    // Gallery wallpaper picker (Tahap 3 & 6: sharp unblurred background + automatic full-app theme harmonization)
     val galleryBgPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            handlePickedGalleryBackgroundUri(uri)
-        }
-    }
-
-    val galleryBgDocumentFallbackLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            handlePickedGalleryBackgroundUri(uri)
-        }
-    }
-
-    fun launchGalleryBackgroundPicker() {
-        runCatching {
-            galleryBgPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-        }.onFailure {
-            runCatching {
-                galleryBgDocumentFallbackLauncher.launch(arrayOf("image/*"))
-            }.onFailure {
-                viewModel.postMessage("Tidak dapat membuka galeri pada perangkat ini")
+            coroutineScope.launch {
+                StudioWallpaperManager.saveGalleryBackgroundAndBuildTheme(
+                    context = context,
+                    uri = uri,
+                    currentAppearance = appearance
+                ).onSuccess { updatedAppearance ->
+                    customizationStore.saveAppearance(updatedAppearance)
+                    val activeDataNow = (workspaceState as? UiState.Success)?.data
+                    val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
+                    if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
+                        AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
+                    }
+                    viewModel.postMessage("Latar belakang galeri diterapkan (tajam tanpa blur) & tampilan disesuaikan otomatis")
+                }.onFailure { err ->
+                    viewModel.postMessage(err.localizedMessage ?: "Gagal memuat gambar dari galeri")
+                }
             }
-        }
-    }
-
-    fun clearGalleryBackgroundOnly() {
-        coroutineScope.launch {
-            StudioWallpaperManager.clearCustomBackground(context)
-            customizationStore.saveAppearance(latestAppearanceForBg.copy(customBackgroundImagePath = ""))
-            val activeDataNow = (workspaceState as? UiState.Success)?.data
-            val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
-            if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
-                AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
-            }
-            viewModel.postMessage("Latar belakang galeri dihapus")
         }
     }
 
     fun resetAppearanceToDefault() {
         coroutineScope.launch {
-            val preservedBg = latestAppearanceForBg.customBackgroundImagePath
-            customizationStore.saveAppearance(
-                AppAppearancePreferences(customBackgroundImagePath = preservedBg)
-            )
+            StudioWallpaperManager.clearCustomBackground(context)
+            customizationStore.resetAppearance()
             val activeDataNow = (workspaceState as? UiState.Success)?.data
             val modeNow = activeDataNow?.appMode ?: AppOperatingMode.KREDIT
             if (activeDataNow?.isFeatureEnabled(BuiltInFeatureModule.SOUND_SETTINGS) != false) {
                 AppSoundEngine.play(SoundEvent.RECORD_SAVED, soundPrefs, modeNow)
             }
-            viewModel.postMessage("Tampilan tema dikembalikan ke default")
+            viewModel.postMessage("Tampilan dikembalikan ke default Nova Studio")
         }
     }
 
@@ -1362,11 +1302,6 @@ fun BukuKreditWorkspace(
     }
     LaunchedEffect(isRegionDivisionModuleEnabled) {
         if (!isRegionDivisionModuleEnabled) isRegionDivisionModeActive = false
-    }
-    LaunchedEffect(isAppearanceThemeModuleEnabled, appearance.activeCustomThemeId) {
-        if (!isAppearanceThemeModuleEnabled && appearance.activeCustomThemeId.isNotBlank()) {
-            customizationStore.saveAppearance(appearance.clearCustomThemeOverrides())
-        }
     }
 
     val latestSoundModuleEnabled by rememberUpdatedState(isSoundModuleEnabled)
@@ -2230,13 +2165,7 @@ fun BukuKreditWorkspace(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                if (useGlassBackdrop || appearance.hasCustomBackgroundImage) {
-                    Color.Transparent
-                } else {
-                    MaterialTheme.colorScheme.background
-                }
-            )
+            .background(if (useGlassBackdrop) Color.Transparent else MaterialTheme.colorScheme.background)
     ) {
         AmbientBlurBackdrop(appearance)
 
@@ -2815,10 +2744,7 @@ fun BukuKreditWorkspace(
                                                 resetAppearanceToDefault()
                                             },
                                             onPickGalleryBackground = {
-                                                launchGalleryBackgroundPicker()
-                                            },
-                                            onClearGalleryBackground = {
-                                                clearGalleryBackgroundOnly()
+                                                galleryBgPickerLauncher.launch("image/*")
                                             },
                                             onSaveSoundPrefs = { updated ->
                                                 coroutineScope.launch {
@@ -3020,7 +2946,13 @@ fun BukuKreditWorkspace(
                     topNavData?.credits?.count { it.statusEnum() == CreditStatus.ACTIVE } ?: 0
                 }
                 val overdueCustomersCountForMenu = topNavData?.totalBadDebtBadgeCount ?: 0
-                val isDarkModeSelected = appearance.isDarkResolved(isSystemInDarkTheme())
+                val isDarkModeSelected = appearance.themeMode == AppThemeMode.DARK ||
+                    appearance.themeMode == AppThemeMode.GLASS_DARK ||
+                    appearance.themeMode == AppThemeMode.AMOLED ||
+                    appearance.themeMode == AppThemeMode.MIDNIGHT ||
+                    appearance.themeMode == AppThemeMode.FOREST ||
+                    appearance.themeMode == AppThemeMode.NEON_CYBER ||
+                    appearance.themeMode == AppThemeMode.AURORA_GLASS
                 BackHandler(enabled = showTopNavMenu) {
                     showTopNavMenu = false
                 }
@@ -3082,12 +3014,8 @@ fun BukuKreditWorkspace(
                     onOpenSoundSettings = {
                         showSoundSettingsModal = true
                     },
-                    hasCustomBackground = appearance.hasCustomBackgroundImage,
                     onPickGalleryBackground = {
-                        launchGalleryBackgroundPicker()
-                    },
-                    onClearGalleryBackground = {
-                        clearGalleryBackgroundOnly()
+                        galleryBgPickerLauncher.launch("image/*")
                     },
                     onResetDefaultAppearance = {
                         resetAppearanceToDefault()
@@ -3098,7 +3026,11 @@ fun BukuKreditWorkspace(
                     },
                     onToggleDarkMode = { dark ->
                         coroutineScope.launch {
-                            customizationStore.saveAppearance(appearance.toggledDarkMode(dark))
+                            customizationStore.saveAppearance(
+                                appearance.copy(
+                                    themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
+                                )
+                            )
                             playAppSound(SoundEvent.NAVIGATION)
                         }
                     },

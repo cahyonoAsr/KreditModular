@@ -517,10 +517,15 @@ fun AnimatedAmbientBackdrop(
     modifier: Modifier = Modifier
 ) {
     val crystalBackdrop = LocalCrystalBackdropState.current
-    if (crystalBackdrop.sharpWallpaper != null &&
-        (appearance.hasCustomBackgroundImage || appearance.usesNovaStudioWallpaperBackdrop)
+    if (
+        crystalBackdrop.sharpWallpaper != null &&
+        (
+            crystalBackdrop.isCustomPhoto ||
+                appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ||
+                !appearance.blurBackdropEnabled
+            )
     ) {
-        // Background wallpaper stays 100% razor-sharp (ZERO blur & ZERO overdraw behind it).
+        // Tahap 5 & 6: Background wallpaper stays 100% razor-sharp (ZERO blur & ZERO overdraw behind it).
         StudioCrystalWallpaperBackdrop(
             backdropState = crystalBackdrop,
             modifier = modifier
@@ -886,10 +891,9 @@ fun AnimatedAmbientBackdrop(
                         )
 
                         // Tahap 5: Cached multi-tone stationary glass/blur backdrop shaders for BackdropStylePreset
-                        val useCustomPaletteOrbs = appearance.activeCustomThemeId.isNotBlank()
-                        val presetAccent1 = if (useCustomPaletteOrbs) primary else Color(backdropPreset.accentHex1)
-                        val presetAccent2 = if (useCustomPaletteOrbs) secondary else Color(backdropPreset.accentHex2)
-                        val presetAccent3 = if (useCustomPaletteOrbs) tertiary else Color(backdropPreset.accentHex3)
+                        val presetAccent1 = Color(backdropPreset.accentHex1)
+                        val presetAccent2 = Color(backdropPreset.accentHex2)
+                        val presetAccent3 = Color(backdropPreset.accentHex3)
                         val presetVeilColor = Color(
                             if (isDarkBg) backdropPreset.veilTintDarkHex else backdropPreset.veilTintLightHex
                         )

@@ -245,7 +245,9 @@ private fun CalculatorRateEditorDialog(
     onSaveRates: (CalculatorRatePreferences) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val appearance = LocalAppAppearance.current
     val isScreenSecure = LocalScreenSecurityEnabled.current
+    val baseCorner = (appearance.cornerStyle.baseRadiusDp + 8).coerceIn(14, 30).dp
     val scrollState = rememberScrollState()
     BindScrollPerformanceGate(scrollState)
 
@@ -300,7 +302,9 @@ private fun CalculatorRateEditorDialog(
                 .fillMaxWidth()
                 .widthIn(min = 280.dp, max = 520.dp)
                 .imePadding()
-                .testTag("calc_rate_editor_popup")
+                .testTag("calc_rate_editor_popup"),
+            cornerRadiusDp = baseCorner,
+            shape = RoundedCornerShape(baseCorner)
         ) {
             val scheme = MaterialTheme.colorScheme
             Column(

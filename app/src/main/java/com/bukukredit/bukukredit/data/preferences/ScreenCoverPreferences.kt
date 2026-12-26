@@ -242,71 +242,13 @@ data class ScreenCoverPreferences(
     val showStoreName: Boolean = true,
     val requirePinToUnlock: Boolean = false,
     val keepScreenAwakeWhileCovered: Boolean = false,
-    val hideSystemBars: Boolean = true,
-    val hiddenThemeIds: Set<String> = emptySet()
+    val hideSystemBars: Boolean = true
 ) {
     fun sanitized(): ScreenCoverPreferences = copy(
         customThemeId = customThemeId.trim().take(64),
         idleTimeoutSeconds = idleTimeoutSeconds.coerceIn(0, 3600),
-        brightnessDimLevel = brightnessDimLevel.coerceIn(0f, 0.75f),
-        hiddenThemeIds = hiddenThemeIds
-            .map { it.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .toSet()
+        brightnessDimLevel = brightnessDimLevel.coerceIn(0f, 0.75f)
     )
-
-    fun isThemeHidden(optionId: String): Boolean {
-        val norm = optionId.trim().lowercase()
-        if (norm.isEmpty()) return false
-        return hiddenThemeIds.any { it.trim().lowercase() == norm }
-    }
-
-    fun filterVisibleCoverThemes(options: List<ResolvedCoverThemeOption>): List<ResolvedCoverThemeOption> {
-        if (hiddenThemeIds.isEmpty()) return options
-        val hidden = hiddenThemeIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-        return options.filterNot { it.id.trim().lowercase() in hidden }
-    }
-
-    fun deleteCoverTheme(
-        option: ResolvedCoverThemeOption,
-        allOptions: List<ResolvedCoverThemeOption>
-    ): ScreenCoverPreferences {
-        val targetId = option.id.trim().lowercase()
-        val nextHidden = hiddenThemeIds
-            .map { it.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .toSet() + targetId
-        val remaining = allOptions.filterNot { it.id.trim().lowercase() in nextHidden }
-        if (!option.matchesSelection(this)) {
-            return copy(hiddenThemeIds = nextHidden).sanitized()
-        }
-        val fallback = remaining.firstOrNull()
-        return when {
-            fallback?.customSpec != null -> copy(
-                customThemeId = fallback.customSpec.id,
-                hiddenThemeIds = nextHidden
-            ).sanitized()
-            fallback?.builtInTheme != null -> copy(
-                theme = fallback.builtInTheme,
-                customThemeId = "",
-                hiddenThemeIds = nextHidden
-            ).sanitized()
-            else -> copy(
-                enabled = false,
-                theme = ScreenCoverTheme.AURORA_SILK,
-                customThemeId = "",
-                hiddenThemeIds = nextHidden
-            ).sanitized()
-        }
-    }
-
-    fun restoreHiddenCoverThemes(): ScreenCoverPreferences = copy(hiddenThemeIds = emptySet())
-
-    fun unhideCoverThemeIds(ids: Collection<String>): ScreenCoverPreferences {
-        if (hiddenThemeIds.isEmpty() || ids.isEmpty()) return this
-        val toRestore = ids.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-        return copy(hiddenThemeIds = hiddenThemeIds.filterNot { it.trim().lowercase() in toRestore }.toSet())
-    }
 
     companion object {
         val IDLE_TIMEOUT_OPTIONS: List<Int> = listOf(15, 30, 60, 120, 300, 600, 0)
