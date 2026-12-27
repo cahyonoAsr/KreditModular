@@ -30,6 +30,16 @@
     <string name="widget_empty_all_kredit">Semua kredit sudah lunas</string>
     <string name="widget_empty_all_piutang">Semua piutang sudah lunas</string>
     <string name="widget_empty_period">Tidak ada tagihan %1$s yang belum lunas</string>
-    <string name="widget_empty_hint">Ketuk untuk membuka BukuKredit dan menyinkronkan data terbaru.</string>
+    <string name="widget_empty_hint">Semua tagihan pada filter ini telah lunas. Ketuk untuk menyegarkan data.</string>
     <string name="widget_period_cd">Ganti filter periode tagihan</string>
+    <string name="widget_open_app_cd">Buka aplikasi BukuKredit</string>
+    <string name="widget_back_label">Kembali</string>
+    <string name="widget_pay_and_print">Bayar &amp; Print</string>
+    <string name="widget_pay_only">Bayar Saja</string>
+    <string name="widget_pay_full">Lunas</string>
+    <string name="widget_print_receipt">Cetak Struk</string>
+    <string name="widget_reprint_receipt">Cetak Lagi</string>
+    <string name="widget_done_label">Selesai</string>
+    <string name="widget_change_printer">Ganti</string>
+    <string name="widget_last_receipt_action">Struk</string>
 </resources>

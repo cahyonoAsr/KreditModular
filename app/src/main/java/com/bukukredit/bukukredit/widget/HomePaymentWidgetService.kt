@@ -134,10 +134,9 @@ private class HomePaymentWidgetRemoteViewsFactory(
         // Progress bar (0..100)
         rv.setProgressBar(R.id.widget_item_progress, 100, row.progressPercent, false)
 
-        // Fill-in intent for Bayar button & row click -> launches MainActivity directly into PayInstallmentDialog + Receipt Printing
+        // Fill-in intent for Bayar button & row click -> opens inline payment panel inside the widget (never opens MainActivity)
         val fillInIntent = Intent().apply {
             putExtra(HomePaymentWidgetProvider.EXTRA_PAY_CREDIT_ID, row.creditId)
-            putExtra(HomePaymentWidgetProvider.EXTRA_OPEN_RECEIPT_AFTER_PAY, true)
         }
         rv.setOnClickFillInIntent(R.id.widget_item_pay_button, fillInIntent)
         rv.setOnClickFillInIntent(R.id.widget_item_root, fillInIntent)

@@ -2163,6 +2163,13 @@ class AppCustomizationStore(context: Context) {
             }.getOrDefault(AppOperatingMode.KREDIT)
         }
 
+        fun readSyncReceiptDisplay(context: Context): ReceiptDisplayPreferences {
+            return runCatching {
+                val kv = MmkvEngine.bucket(context.applicationContext, MMKV_CUSTOMIZATION_ID)
+                readReceiptDisplayFromBucket(kv)
+            }.getOrDefault(ReceiptDisplayPreferences())
+        }
+
         fun isFullScreenSecureSync(context: Context): Boolean {
             return try {
                 val appCtx = context.applicationContext

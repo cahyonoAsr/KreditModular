@@ -35,4 +35,15 @@
     <color name="widget_badge_today_text">#FFD479</color>
     <color name="widget_badge_soon_bg">#1A3A36</color>
     <color name="widget_badge_soon_text">#7ADFD3</color>
+    <color name="widget_open_app_start">#3B8D77</color>
+    <color name="widget_open_app_end">#1F5244</color>
+    <color name="widget_open_app_stroke">#669DEBD4</color>
+    <color name="widget_receipt_paper_bg">#222A25</color>
+    <color name="widget_receipt_paper_stroke">#4D64BFA5</color>
+    <color name="widget_status_ok_bg">#193E33</color>
+    <color name="widget_status_ok_stroke">#5964BFA5</color>
+    <color name="widget_status_ok_text">#9CEFD5</color>
+    <color name="widget_status_err_bg">#4D2024</color>
+    <color name="widget_status_err_stroke">#66FF8E96</color>
+    <color name="widget_status_err_text">#FFD0D5</color>
 </resources>

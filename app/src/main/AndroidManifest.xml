@@ -151,6 +151,18 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_CYCLE_PERIOD" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_REFRESH_WIDGET" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_OPEN_PAY_PANEL" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_BACK_TO_LIST" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_VIEW_LAST_RECEIPT" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_DISMISS_STATUS" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_PAY_STEP_MINUS" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_PAY_STEP_PLUS" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_PAY_FULL" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_SELECT_METHOD" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_CYCLE_PRINTER" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_EXECUTE_PAY_AND_PRINT" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_EXECUTE_PAY_ONLY" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_PRINT_LAST_RECEIPT" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

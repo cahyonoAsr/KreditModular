@@ -9,20 +9,26 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.RemoteViews
 import com.bukukredit.bukukredit.MainActivity
 import com.bukukredit.bukukredit.R
 import com.bukukredit.bukukredit.data.model.FormatUtils
+import com.bukukredit.bukukredit.data.model.InstallmentFrequency
+import com.bukukredit.bukukredit.data.model.PaymentMethod
 import com.bukukredit.bukukredit.ui.screens.PaymentWidgetPeriodFilter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
- * Full-screen-capable Android Home Screen AppWidget mirroring the Beranda Pembayaran Kredit widget:
- * - Slim top "Total Belum Lunas" capsule with live Rupiah total
- * - Header with interactive period switcher (Belum Lunas / Harian / Mingguan / Bulanan) & item count
- * - "Target Bayar (N cicilan)" summary strip with total due amount
- * - Full-height vertically scrollable ListView of unpaid customers
- * - Tapping "Bayar" opens BukuKredit straight to PayInstallmentDialog and immediately shows the
- *   Receipt Sheet for Bluetooth thermal printing / sharing after payment completes.
+ * Full-screen-capable Android Home Screen AppWidget supporting the complete installment
+ * collection -> thermal receipt preview -> Bluetooth ESC/POS printing flow 100% inside the
+ * widget without launching the app.
+ *
+ * Only the dedicated small corner button (`widget_open_app_button`) in the top-right opens
+ * [MainActivity]; every other interaction stays strictly inside the widget via broadcasts.
  */
 class HomePaymentWidgetProvider : AppWidgetProvider() {
 
@@ -55,31 +61,317 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        when (intent.action) {
+        val action = intent.action ?: return
+        val appWidgetId = intent.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID,
+            AppWidgetManager.INVALID_APPWIDGET_ID
+        )
+        val manager = AppWidgetManager.getInstance(context)
+
+        when (action) {
             ACTION_CYCLE_PERIOD -> {
-                val appWidgetId = intent.getIntExtra(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID,
-                    AppWidgetManager.INVALID_APPWIDGET_ID
-                )
-                if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                    HomePaymentWidgetStore.cyclePeriod(context, appWidgetId)
-                    val manager = AppWidgetManager.getInstance(context)
-                    updateAppWidget(context, manager, appWidgetId)
-                    manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_payment_list)
-                }
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                HomePaymentWidgetStore.cyclePeriod(context, appWidgetId)
+                updateAppWidget(context, manager, appWidgetId)
+                manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_payment_list)
             }
 
             ACTION_REFRESH_WIDGET -> {
+                if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    val state = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                    HomePaymentWidgetStore.saveInteractiveState(
+                        context,
+                        appWidgetId,
+                        state.copy(isBusy = false)
+                    )
+                }
                 requestRefreshAll(context)
             }
+
+            ACTION_OPEN_PAY_PANEL -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val creditId = intent.getStringExtra(EXTRA_PAY_CREDIT_ID).orEmpty()
+                if (creditId.isBlank()) return
+                val snapshot = HomePaymentWidgetStore.loadSnapshot(context)
+                if (HomePaymentWidgetStore.findRow(snapshot, creditId) == null) {
+                    HomePaymentWidgetStore.saveInteractiveState(
+                        context,
+                        appWidgetId,
+                        WidgetInteractiveState(
+                            stage = WidgetStage.LIST,
+                            statusMessage = "Tagihan ini sudah diperbarui atau lunas.",
+                            statusIsError = false
+                        )
+                    )
+                } else {
+                    HomePaymentWidgetStore.saveInteractiveState(
+                        context,
+                        appWidgetId,
+                        WidgetInteractiveState(
+                            stage = WidgetStage.PAY_FORM,
+                            selectedCreditId = creditId,
+                            multiplier = 1,
+                            payFullRemaining = false,
+                            paymentMethod = PaymentMethod.TUNAI,
+                            isBusy = false,
+                            statusMessage = "",
+                            statusIsError = false
+                        )
+                    )
+                }
+                updateAppWidget(context, manager, appWidgetId)
+            }
+
+            ACTION_BACK_TO_LIST -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                if (current.isBusy) return
+                HomePaymentWidgetStore.saveInteractiveState(
+                    context,
+                    appWidgetId,
+                    WidgetInteractiveState(stage = WidgetStage.LIST)
+                )
+                updateAppWidget(context, manager, appWidgetId)
+                manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_payment_list)
+            }
+
+            ACTION_VIEW_LAST_RECEIPT -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val last = HomePaymentWidgetStore.loadLastReceipt(context) ?: return
+                HomePaymentWidgetStore.saveInteractiveState(
+                    context,
+                    appWidgetId,
+                    WidgetInteractiveState(
+                        stage = WidgetStage.RECEIPT,
+                        selectedCreditId = last.creditId,
+                        statusMessage = last.printerMessage,
+                        statusIsError = false
+                    )
+                )
+                updateAppWidget(context, manager, appWidgetId)
+            }
+
+            ACTION_DISMISS_STATUS -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                HomePaymentWidgetStore.saveInteractiveState(
+                    context,
+                    appWidgetId,
+                    current.copy(statusMessage = "", statusIsError = false)
+                )
+                updateAppWidget(context, manager, appWidgetId)
+            }
+
+            ACTION_PAY_STEP_MINUS -> adjustInstallmentMultiplier(context, manager, appWidgetId, -1)
+            ACTION_PAY_STEP_PLUS -> adjustInstallmentMultiplier(context, manager, appWidgetId, +1)
+
+            ACTION_PAY_FULL -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                if (current.isBusy) return
+                HomePaymentWidgetStore.saveInteractiveState(
+                    context,
+                    appWidgetId,
+                    current.copy(
+                        payFullRemaining = !current.payFullRemaining,
+                        statusMessage = "",
+                        statusIsError = false
+                    )
+                )
+                updateAppWidget(context, manager, appWidgetId)
+            }
+
+            ACTION_SELECT_METHOD -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                if (current.isBusy) return
+                val method = PaymentMethod.fromRaw(
+                    intent.getStringExtra(EXTRA_PAYMENT_METHOD) ?: PaymentMethod.TUNAI.name
+                )
+                HomePaymentWidgetStore.saveInteractiveState(
+                    context,
+                    appWidgetId,
+                    current.copy(
+                        paymentMethod = method,
+                        statusMessage = "",
+                        statusIsError = false
+                    )
+                )
+                updateAppWidget(context, manager, appWidgetId)
+            }
+
+            ACTION_CYCLE_PRINTER -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                if (current.isBusy) return
+                val appCtx = context.applicationContext
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val res = WidgetPaymentProcessor.cyclePairedPrinter(appCtx)
+                        val latest = HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId)
+                        val updated = res.fold(
+                            onSuccess = { printer ->
+                                latest.copy(
+                                    statusMessage = "Printer dipilih: ${printer.name}",
+                                    statusIsError = false
+                                )
+                            },
+                            onFailure = { err ->
+                                latest.copy(
+                                    statusMessage = err.localizedMessage ?: "Gagal memilih printer.",
+                                    statusIsError = true
+                                )
+                            }
+                        )
+                        HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, updated)
+                        updateAppWidget(appCtx, AppWidgetManager.getInstance(appCtx), appWidgetId)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+
+            ACTION_EXECUTE_PAY_AND_PRINT,
+            ACTION_EXECUTE_PAY_ONLY -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                if (current.isBusy) return
+                val printAfterPay = action == ACTION_EXECUTE_PAY_AND_PRINT
+                val appCtx = context.applicationContext
+
+                HomePaymentWidgetStore.saveInteractiveState(
+                    appCtx,
+                    appWidgetId,
+                    current.copy(
+                        isBusy = true,
+                        statusMessage = if (printAfterPay) {
+                            "Mencatat pembayaran & mencetak struk..."
+                        } else {
+                            "Mencatat pembayaran..."
+                        },
+                        statusIsError = false
+                    )
+                )
+                updateAppWidget(appCtx, manager, appWidgetId)
+
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val outcome = WidgetPaymentProcessor.executePayment(
+                            context = appCtx,
+                            appWidgetId = appWidgetId,
+                            printAfterPay = printAfterPay
+                        )
+                        val nextState = if (outcome.success && outcome.receipt != null) {
+                            WidgetInteractiveState(
+                                stage = WidgetStage.RECEIPT,
+                                selectedCreditId = outcome.receipt.creditId,
+                                isBusy = false,
+                                statusMessage = outcome.message,
+                                statusIsError = printAfterPay && !outcome.receipt.printedSuccessfully
+                            )
+                        } else {
+                            HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId).copy(
+                                isBusy = false,
+                                statusMessage = outcome.message,
+                                statusIsError = true
+                            )
+                        }
+                        HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, nextState)
+                        requestRefreshAll(appCtx)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+
+            ACTION_PRINT_LAST_RECEIPT -> {
+                if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+                if (current.isBusy) return
+                val appCtx = context.applicationContext
+
+                HomePaymentWidgetStore.saveInteractiveState(
+                    appCtx,
+                    appWidgetId,
+                    current.copy(
+                        isBusy = true,
+                        statusMessage = "Menghubungkan Bluetooth & mencetak struk...",
+                        statusIsError = false
+                    )
+                )
+                updateAppWidget(appCtx, manager, appWidgetId)
+
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        val outcome = WidgetPaymentProcessor.reprintLastReceipt(appCtx)
+                        val updated = HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId).copy(
+                            stage = WidgetStage.RECEIPT,
+                            isBusy = false,
+                            statusMessage = outcome.message,
+                            statusIsError = !outcome.success
+                        )
+                        HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, updated)
+                        updateAppWidget(appCtx, AppWidgetManager.getInstance(appCtx), appWidgetId)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
         }
+    }
+
+    private fun adjustInstallmentMultiplier(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+        delta: Int
+    ) {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+        val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+        if (current.isBusy) return
+        val snapshot = HomePaymentWidgetStore.loadSnapshot(context)
+        val row = HomePaymentWidgetStore.findRow(snapshot, current.selectedCreditId) ?: return
+        val maxSteps = row.maxInstallmentSteps()
+        val nextMult = if (current.payFullRemaining && delta < 0) {
+            1
+        } else {
+            (current.multiplier + delta).coerceIn(1, maxSteps)
+        }
+        HomePaymentWidgetStore.saveInteractiveState(
+            context,
+            appWidgetId,
+            current.copy(
+                multiplier = nextMult,
+                payFullRemaining = false,
+                statusMessage = "",
+                statusIsError = false
+            )
+        )
+        updateAppWidget(context, manager, appWidgetId)
     }
 
     companion object {
         const val ACTION_CYCLE_PERIOD = "com.bukukredit.bukukredit.widget.ACTION_CYCLE_PERIOD"
         const val ACTION_REFRESH_WIDGET = "com.bukukredit.bukukredit.widget.ACTION_REFRESH_WIDGET"
+        const val ACTION_OPEN_PAY_PANEL = "com.bukukredit.bukukredit.widget.ACTION_OPEN_PAY_PANEL"
+        const val ACTION_BACK_TO_LIST = "com.bukukredit.bukukredit.widget.ACTION_BACK_TO_LIST"
+        const val ACTION_VIEW_LAST_RECEIPT = "com.bukukredit.bukukredit.widget.ACTION_VIEW_LAST_RECEIPT"
+        const val ACTION_DISMISS_STATUS = "com.bukukredit.bukukredit.widget.ACTION_DISMISS_STATUS"
+        const val ACTION_PAY_STEP_MINUS = "com.bukukredit.bukukredit.widget.ACTION_PAY_STEP_MINUS"
+        const val ACTION_PAY_STEP_PLUS = "com.bukukredit.bukukredit.widget.ACTION_PAY_STEP_PLUS"
+        const val ACTION_PAY_FULL = "com.bukukredit.bukukredit.widget.ACTION_PAY_FULL"
+        const val ACTION_SELECT_METHOD = "com.bukukredit.bukukredit.widget.ACTION_SELECT_METHOD"
+        const val ACTION_CYCLE_PRINTER = "com.bukukredit.bukukredit.widget.ACTION_CYCLE_PRINTER"
+        const val ACTION_EXECUTE_PAY_AND_PRINT = "com.bukukredit.bukukredit.widget.ACTION_EXECUTE_PAY_AND_PRINT"
+        const val ACTION_EXECUTE_PAY_ONLY = "com.bukukredit.bukukredit.widget.ACTION_EXECUTE_PAY_ONLY"
+        const val ACTION_PRINT_LAST_RECEIPT = "com.bukukredit.bukukredit.widget.ACTION_PRINT_LAST_RECEIPT"
+
         const val EXTRA_PAY_CREDIT_ID = "com.bukukredit.bukukredit.widget.EXTRA_PAY_CREDIT_ID"
         const val EXTRA_OPEN_RECEIPT_AFTER_PAY = "com.bukukredit.bukukredit.widget.EXTRA_OPEN_RECEIPT_AFTER_PAY"
+        const val EXTRA_PAYMENT_METHOD = "com.bukukredit.bukukredit.widget.EXTRA_PAYMENT_METHOD"
 
         fun requestRefreshAll(context: Context) {
             runCatching {
@@ -104,10 +396,24 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             val period = HomePaymentWidgetStore.loadPeriod(context, appWidgetId)
             val filtered = HomePaymentWidgetStore.filterRows(snapshot, period)
             val filteredDueTotal = filtered.sumOf { it.dueNowAmount }
+            val state = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
+            val lastReceipt = HomePaymentWidgetStore.loadLastReceipt(context)
+            val printerLabel = WidgetPaymentProcessor.currentSavedPrinterLabel(context)
+
+            val selectedPayRow = if (state.stage == WidgetStage.PAY_FORM) {
+                HomePaymentWidgetStore.findRow(snapshot, state.selectedCreditId)
+            } else {
+                null
+            }
+            val effectiveStage = when {
+                state.stage == WidgetStage.PAY_FORM && selectedPayRow == null -> WidgetStage.LIST
+                state.stage == WidgetStage.RECEIPT && lastReceipt == null -> WidgetStage.LIST
+                else -> state.stage
+            }
 
             val views = RemoteViews(context.packageName, R.layout.widget_home_payment)
 
-            // 1. Top slim balance pill: "Total Belum Lunas" + Rupiah amount
+            // 1. Top Balance Pill (refresh only — NEVER opens app)
             val totalReceivablesText = if (snapshot.hideBalances) {
                 "Rp ••••••"
             } else {
@@ -115,25 +421,94 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.widget_total_receivables, totalReceivablesText)
 
-            // 2. Header title + subtitle + period dropdown pill + count badge
+            // 2. Header Title + Subtitle + Stage Right Control
             views.setTextViewText(
                 R.id.widget_header_title,
-                context.getString(
-                    if (snapshot.isHutangMode) {
-                        R.string.widget_title_piutang
+                when (effectiveStage) {
+                    WidgetStage.LIST -> context.getString(
+                        if (snapshot.isHutangMode) R.string.widget_title_piutang else R.string.widget_title_kredit
+                    )
+                    WidgetStage.PAY_FORM -> if (selectedPayRow?.isHutang() == true) {
+                        "Bayar Angsuran Hutang"
                     } else {
-                        R.string.widget_title_kredit
+                        "Bayar Cicilan Kredit"
                     }
-                )
+                    WidgetStage.RECEIPT -> "Struk Pembayaran"
+                }
             )
             views.setTextViewText(
                 R.id.widget_header_subtitle,
-                context.getString(R.string.widget_subtitle_unpaid_count, snapshot.items.size)
+                when (effectiveStage) {
+                    WidgetStage.LIST -> context.getString(
+                        R.string.widget_subtitle_unpaid_count,
+                        snapshot.items.size
+                    )
+                    WidgetStage.PAY_FORM -> selectedPayRow?.customerName.orEmpty()
+                    WidgetStage.RECEIPT -> lastReceipt?.receiptNumber.orEmpty()
+                }
+            )
+
+            // Toggle Header Pill (Period Capsule vs Kembali Button)
+            views.setViewVisibility(
+                R.id.widget_period_capsule,
+                if (effectiveStage == WidgetStage.LIST) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.widget_back_to_list_btn,
+                if (effectiveStage == WidgetStage.LIST) View.GONE else View.VISIBLE
             )
             views.setTextViewText(R.id.widget_period_label, period.labelId)
             views.setTextViewText(R.id.widget_count_badge, "${filtered.size}/${snapshot.items.size}")
 
-            // 3. Summary strip: Target Bayar (N cicilan) + total due amount
+            // 3. Optional Dismissible Status Banner
+            if (state.statusMessage.isNotBlank()) {
+                views.setViewVisibility(R.id.widget_status_banner, View.VISIBLE)
+                views.setTextViewText(R.id.widget_status_text, state.statusMessage)
+                views.setInt(
+                    R.id.widget_status_banner,
+                    "setBackgroundResource",
+                    if (state.statusIsError) R.drawable.widget_status_err_bg else R.drawable.widget_status_ok_bg
+                )
+                views.setTextColor(
+                    R.id.widget_status_text,
+                    context.getColor(
+                        if (state.statusIsError) R.color.widget_status_err_text else R.color.widget_status_ok_text
+                    )
+                )
+            } else {
+                views.setViewVisibility(R.id.widget_status_banner, View.GONE)
+            }
+
+            // 4. Stage Containers Visibility
+            views.setViewVisibility(
+                R.id.widget_stage_list,
+                if (effectiveStage == WidgetStage.LIST) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.widget_stage_pay,
+                if (effectiveStage == WidgetStage.PAY_FORM) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.widget_stage_receipt,
+                if (effectiveStage == WidgetStage.RECEIPT) View.VISIBLE else View.GONE
+            )
+
+            // 5. Bind STAGE 1: Customer List
+            if (lastReceipt != null && effectiveStage == WidgetStage.LIST) {
+                views.setViewVisibility(R.id.widget_last_receipt_bar, View.VISIBLE)
+                views.setInt(
+                    R.id.widget_last_receipt_icon,
+                    "setColorFilter",
+                    context.getColor(R.color.widget_primary)
+                )
+                views.setTextViewText(
+                    R.id.widget_last_receipt_summary,
+                    "Struk: ${lastReceipt.customerName} • ${FormatUtils.formatRupiah(lastReceipt.amount)}"
+                )
+            } else {
+                views.setViewVisibility(R.id.widget_last_receipt_bar, View.GONE)
+            }
+
             val targetLabel = when (period) {
                 PaymentWidgetPeriodFilter.ALL ->
                     context.getString(R.string.widget_target_pay_all, filtered.size)
@@ -148,7 +523,6 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_target_label, targetLabel)
             views.setTextViewText(R.id.widget_target_amount, dueTotalText)
 
-            // 4. Empty state text
             val emptyTitle = if (period == PaymentWidgetPeriodFilter.ALL) {
                 context.getString(
                     if (snapshot.isHutangMode) R.string.widget_empty_all_piutang else R.string.widget_empty_all_kredit
@@ -158,62 +532,350 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             }
             views.setTextViewText(R.id.widget_empty_title, emptyTitle)
 
-            // 5. Bind RemoteViewsService adapter for scrollable ListView
             val serviceIntent = Intent(context, HomePaymentWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-                // Unique URI per widget + period so Android binds a fresh factory cleanly
                 data = Uri.parse("bukukredit://widget/$appWidgetId/${period.name}")
             }
             @Suppress("DEPRECATION")
             views.setRemoteAdapter(R.id.widget_payment_list, serviceIntent)
             views.setEmptyView(R.id.widget_payment_list, R.id.widget_empty_container)
 
-            // 6. Click: Top balance pill & header -> open BukuKredit Beranda
+            // 6. Bind STAGE 2: Inline Pay Form
+            if (effectiveStage == WidgetStage.PAY_FORM && selectedPayRow != null) {
+                bindPayFormViews(context, views, selectedPayRow, state, printerLabel)
+            }
+
+            // 7. Bind STAGE 3: Inline Thermal Receipt & Reprint Controls
+            if (effectiveStage == WidgetStage.RECEIPT && lastReceipt != null) {
+                bindReceiptViews(context, views, lastReceipt, state, printerLabel)
+            }
+
+            // 8. Wire Click Listeners (ONLY widget_open_app_button launches MainActivity!)
+            wireClickIntents(context, appWidgetId, views)
+
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        }
+
+        private fun bindPayFormViews(
+            context: Context,
+            views: RemoteViews,
+            row: HomeWidgetCreditRow,
+            state: WidgetInteractiveState,
+            printerLabel: String
+        ) {
+            views.setTextViewText(R.id.widget_pay_customer_name, row.customerName)
+            val (freqLabel, freqBgRes, freqTextColorRes) = when (row.frequency) {
+                InstallmentFrequency.DAILY -> Triple(
+                    context.getString(R.string.widget_freq_daily),
+                    R.drawable.widget_badge_daily_bg,
+                    R.color.widget_badge_daily_text
+                )
+                InstallmentFrequency.WEEKLY -> Triple(
+                    context.getString(R.string.widget_freq_weekly),
+                    R.drawable.widget_badge_weekly_bg,
+                    R.color.widget_badge_weekly_text
+                )
+                InstallmentFrequency.MONTHLY -> Triple(
+                    context.getString(R.string.widget_freq_monthly),
+                    R.drawable.widget_badge_monthly_bg,
+                    R.color.widget_badge_monthly_text
+                )
+            }
+            views.setTextViewText(R.id.widget_pay_freq_badge, freqLabel)
+            views.setInt(R.id.widget_pay_freq_badge, "setBackgroundResource", freqBgRes)
+            views.setTextColor(R.id.widget_pay_freq_badge, context.getColor(freqTextColorRes))
+
+            val nextNumber = (row.paidInstallments + 1L).coerceAtMost(row.totalInstallments.coerceAtLeast(1L))
+            val unitLabel = if (row.isHutang()) "Angsuran" else "Cicilan"
+            val meta = buildString {
+                if (row.productName.isNotBlank()) {
+                    append(row.productName)
+                    append(" • ")
+                }
+                append("$unitLabel ke-$nextNumber/${row.totalInstallments}")
+                append(" • Sisa ${FormatUtils.formatRupiah(row.remainingBalance)}")
+            }
+            views.setTextViewText(R.id.widget_pay_product_meta, meta)
+
+            val selectedAmount = row.amountForSelection(state.multiplier, state.payFullRemaining)
+            views.setTextViewText(R.id.widget_pay_amount_text, FormatUtils.formatRupiah(selectedAmount))
+            views.setTextViewText(
+                R.id.widget_pay_multiplier_label,
+                if (state.payFullRemaining) {
+                    "Lunasi Semua"
+                } else {
+                    "${state.multiplier.coerceIn(1, row.maxInstallmentSteps())}x $unitLabel"
+                }
+            )
+
+            // Style Full-Pay Toggle
+            views.setInt(
+                R.id.widget_pay_full_btn,
+                "setBackgroundResource",
+                if (state.payFullRemaining) R.drawable.widget_pay_button_bg else R.drawable.widget_filter_pill_bg
+            )
+            views.setTextColor(
+                R.id.widget_pay_full_btn,
+                context.getColor(if (state.payFullRemaining) R.color.widget_on_primary else R.color.widget_primary)
+            )
+
+            // Style 3 Payment Method Chips
+            styleMethodChip(context, views, R.id.widget_method_tunai, state.paymentMethod == PaymentMethod.TUNAI)
+            styleMethodChip(context, views, R.id.widget_method_transfer, state.paymentMethod == PaymentMethod.TRANSFER)
+            styleMethodChip(context, views, R.id.widget_method_qris, state.paymentMethod == PaymentMethod.QRIS)
+
+            // Printer Info & Icon Tint
+            views.setInt(
+                R.id.widget_pay_printer_icon,
+                "setColorFilter",
+                context.getColor(R.color.widget_primary)
+            )
+            views.setInt(
+                R.id.widget_pay_print_btn_icon,
+                "setColorFilter",
+                context.getColor(R.color.widget_on_primary)
+            )
+            views.setTextViewText(R.id.widget_pay_printer_name, "Printer: $printerLabel")
+        }
+
+        private fun bindReceiptViews(
+            context: Context,
+            views: RemoteViews,
+            receipt: WidgetReceiptRecord,
+            state: WidgetInteractiveState,
+            printerLabel: String
+        ) {
+            val isPaidOff = receipt.remainingAfterPayment == 0L
+            views.setTextViewText(R.id.widget_rcp_store_name, receipt.storeName.uppercase())
+            views.setTextViewText(
+                R.id.widget_rcp_badge,
+                if (isPaidOff) "LUNAS" else "TERCATAT"
+            )
+            views.setInt(
+                R.id.widget_rcp_badge,
+                "setBackgroundResource",
+                if (isPaidOff) R.drawable.widget_badge_daily_bg else R.drawable.widget_badge_monthly_bg
+            )
+            views.setTextColor(
+                R.id.widget_rcp_badge,
+                context.getColor(
+                    if (isPaidOff) R.color.widget_badge_daily_text else R.color.widget_badge_monthly_text
+                )
+            )
+
+            val dateStr = if (receipt.paidAtMillis > 0L) {
+                FormatUtils.formatDateTime(receipt.paidAtMillis)
+            } else {
+                "Baru saja"
+            }
+            views.setTextViewText(R.id.widget_rcp_meta, "${receipt.receiptNumber} • $dateStr")
+
+            val customerRoleLabel = if (receipt.isHutang()) "Debitur" else "Pelanggan"
+            val customerText = buildString {
+                append("$customerRoleLabel: ${receipt.customerName}")
+                if (receipt.productName.isNotBlank()) {
+                    append(" • ${receipt.productName}")
+                }
+            }
+            views.setTextViewText(R.id.widget_rcp_customer_line, customerText)
+
+            val methodLabel = PaymentMethod.fromRaw(receipt.paymentMethod).labelId
+            val instKind = if (receipt.isHutang()) "Angsuran" else "Cicilan"
+            views.setTextViewText(
+                R.id.widget_rcp_installment_line,
+                "$instKind Ke-${receipt.installmentNumber}/${receipt.totalInstallments} • $methodLabel"
+            )
+
+            views.setTextViewText(R.id.widget_rcp_amount, FormatUtils.formatRupiah(receipt.amount))
+
+            val remainingLine = if (isPaidOff) {
+                "Sisa Saldo: LUNAS (Rp 0)"
+            } else {
+                val dueStr = if (receipt.nextDueDateMillis > 0L) {
+                    FormatUtils.formatDate(receipt.nextDueDateMillis)
+                } else {
+                    "-"
+                }
+                "Sisa: ${FormatUtils.formatRupiah(receipt.remainingAfterPayment)} • Tempo: $dueStr"
+            }
+            views.setTextViewText(R.id.widget_rcp_remaining_line, remainingLine)
+            views.setTextViewText(
+                R.id.widget_rcp_officer_line,
+                "Petugas: ${receipt.recordedByName.ifBlank { "Petugas" }}"
+            )
+
+            views.setInt(
+                R.id.widget_rcp_printer_icon,
+                "setColorFilter",
+                context.getColor(R.color.widget_primary)
+            )
+            views.setInt(
+                R.id.widget_rcp_print_btn_icon,
+                "setColorFilter",
+                context.getColor(R.color.widget_on_primary)
+            )
+            views.setTextViewText(R.id.widget_rcp_printer_name, "Printer: $printerLabel")
+            views.setTextViewText(
+                R.id.widget_rcp_print_btn_label,
+                context.getString(
+                    if (state.isBusy) R.string.widget_reprint_receipt
+                    else if (receipt.printedSuccessfully) R.string.widget_reprint_receipt
+                    else R.string.widget_print_receipt
+                )
+            )
+        }
+
+        private fun styleMethodChip(
+            context: Context,
+            views: RemoteViews,
+            viewId: Int,
+            selected: Boolean
+        ) {
+            views.setInt(
+                viewId,
+                "setBackgroundResource",
+                if (selected) R.drawable.widget_pay_button_bg else R.drawable.widget_filter_pill_bg
+            )
+            views.setTextColor(
+                viewId,
+                context.getColor(if (selected) R.color.widget_on_primary else R.color.widget_text_primary)
+            )
+        }
+
+        private fun wireClickIntents(
+            context: Context,
+            appWidgetId: Int,
+            views: RemoteViews
+        ) {
+            // ONLY the small corner button opens MainActivity
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             val openAppPendingIntent = PendingIntent.getActivity(
                 context,
-                appWidgetId * 10 + 1,
+                appWidgetId * 100 + 1,
                 openAppIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            views.setOnClickPendingIntent(R.id.widget_balance_pill, openAppPendingIntent)
-            views.setOnClickPendingIntent(R.id.widget_header_title_group, openAppPendingIntent)
-            views.setOnClickPendingIntent(R.id.widget_empty_container, openAppPendingIntent)
+            views.setOnClickPendingIntent(R.id.widget_open_app_button, openAppPendingIntent)
 
-            // 7. Click: Merged Period Dropdown Pill -> cycle Belum Lunas / Harian / Mingguan / Bulanan
-            val cycleIntent = Intent(context, HomePaymentWidgetProvider::class.java).apply {
-                action = ACTION_CYCLE_PERIOD
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
-            }
-            val cyclePendingIntent = PendingIntent.getBroadcast(
-                context,
-                appWidgetId * 10 + 2,
-                cycleIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // All other clicks stay strictly inside the widget via broadcasts
+            val refreshPi = broadcastPendingIntent(context, appWidgetId, ACTION_REFRESH_WIDGET, 2)
+            views.setOnClickPendingIntent(R.id.widget_balance_pill, refreshPi)
+            views.setOnClickPendingIntent(R.id.widget_header_title_group, refreshPi)
+            views.setOnClickPendingIntent(R.id.widget_summary_strip, refreshPi)
+            views.setOnClickPendingIntent(R.id.widget_empty_container, refreshPi)
+
+            views.setOnClickPendingIntent(
+                R.id.widget_period_capsule,
+                broadcastPendingIntent(context, appWidgetId, ACTION_CYCLE_PERIOD, 3)
             )
-            views.setOnClickPendingIntent(R.id.widget_period_capsule, cyclePendingIntent)
+            views.setOnClickPendingIntent(
+                R.id.widget_back_to_list_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_BACK_TO_LIST, 4)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_status_banner,
+                broadcastPendingIntent(context, appWidgetId, ACTION_DISMISS_STATUS, 5)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_last_receipt_bar,
+                broadcastPendingIntent(context, appWidgetId, ACTION_VIEW_LAST_RECEIPT, 6)
+            )
 
-            // 8. Click template on ListView items ("Bayar") -> launch MainActivity directly into PayInstallmentDialog + Receipt Printing
-            val payTemplateIntent = Intent(context, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // ListView Item Template ("Bayar" / row tap) -> inline PAY_FORM broadcast
+            val payTemplateIntent = Intent(context, HomePaymentWidgetProvider::class.java).apply {
+                action = ACTION_OPEN_PAY_PANEL
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             }
             val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 PendingIntent.FLAG_MUTABLE
             } else {
                 0
             }
-            val payTemplatePendingIntent = PendingIntent.getActivity(
+            val payTemplatePendingIntent = PendingIntent.getBroadcast(
                 context,
-                appWidgetId * 10 + 3,
+                appWidgetId * 100 + 7,
                 payTemplateIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag
             )
             views.setPendingIntentTemplate(R.id.widget_payment_list, payTemplatePendingIntent)
 
-            appWidgetManager.updateAppWidget(appWidgetId, views)
+            // Pay Form Controls
+            views.setOnClickPendingIntent(
+                R.id.widget_pay_minus_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_PAY_STEP_MINUS, 8)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_pay_plus_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_PAY_STEP_PLUS, 9)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_pay_full_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_PAY_FULL, 10)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_method_tunai,
+                broadcastPendingIntent(context, appWidgetId, ACTION_SELECT_METHOD, 11) {
+                    putExtra(EXTRA_PAYMENT_METHOD, PaymentMethod.TUNAI.name)
+                }
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_method_transfer,
+                broadcastPendingIntent(context, appWidgetId, ACTION_SELECT_METHOD, 12) {
+                    putExtra(EXTRA_PAYMENT_METHOD, PaymentMethod.TRANSFER.name)
+                }
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_method_qris,
+                broadcastPendingIntent(context, appWidgetId, ACTION_SELECT_METHOD, 13) {
+                    putExtra(EXTRA_PAYMENT_METHOD, PaymentMethod.QRIS.name)
+                }
+            )
+            val cyclePrinterPi = broadcastPendingIntent(context, appWidgetId, ACTION_CYCLE_PRINTER, 14)
+            views.setOnClickPendingIntent(R.id.widget_pay_cycle_printer_btn, cyclePrinterPi)
+            views.setOnClickPendingIntent(R.id.widget_pay_printer_bar, cyclePrinterPi)
+            views.setOnClickPendingIntent(R.id.widget_rcp_cycle_printer_btn, cyclePrinterPi)
+            views.setOnClickPendingIntent(R.id.widget_rcp_printer_bar, cyclePrinterPi)
+
+            views.setOnClickPendingIntent(
+                R.id.widget_pay_confirm_print_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_EXECUTE_PAY_AND_PRINT, 15)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_pay_confirm_only_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_EXECUTE_PAY_ONLY, 16)
+            )
+
+            // Receipt Controls
+            views.setOnClickPendingIntent(
+                R.id.widget_rcp_print_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_PRINT_LAST_RECEIPT, 17)
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_rcp_done_btn,
+                broadcastPendingIntent(context, appWidgetId, ACTION_BACK_TO_LIST, 18)
+            )
+        }
+
+        private fun broadcastPendingIntent(
+            context: Context,
+            appWidgetId: Int,
+            action: String,
+            requestOffset: Int,
+            configure: Intent.() -> Unit = {}
+        ): PendingIntent {
+            val intent = Intent(context, HomePaymentWidgetProvider::class.java).apply {
+                this.action = action
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                configure()
+            }
+            return PendingIntent.getBroadcast(
+                context,
+                appWidgetId * 100 + requestOffset,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         }
     }
 }
