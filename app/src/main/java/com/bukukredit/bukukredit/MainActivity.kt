@@ -17,6 +17,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
@@ -321,13 +329,21 @@ class MainActivity : FragmentActivity() {
     private fun hideSystemNavigationBarAutomatically(force: Boolean = false) {
         if (isFinishing || isDestroyed) return
         if (isCoverImmersiveApplied) return
+        val decor = window.decorView
+        if (!decor.isAttachedToWindow) {
+            decor.post {
+                if (!isFinishing && !isDestroyed && !isCoverImmersiveApplied && window.decorView.isAttachedToWindow) {
+                    hideSystemNavigationBarAutomatically(force = force)
+                }
+            }
+            return
+        }
         val now = SystemClock.uptimeMillis()
         if (!force && isSystemNavBarHiddenByApp && now - lastNavBarHideUptimeMs < 400L) {
             return
         }
-        val decor = window.decorView
-        val rootInsets = ViewCompat.getRootWindowInsets(decor)
-        val navCurrentlyVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
+        val rootInsets = ViewCompat.getRootWindowInsets(decor) ?: return
+        val navCurrentlyVisible = rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
         if (!force && isSystemNavBarHiddenByApp && !navCurrentlyVisible) {
             return
         }
@@ -427,7 +443,9 @@ class MainActivity : FragmentActivity() {
                 window.isStatusBarContrastEnforced = false
             }
         }
-        hideSystemNavigationBarAutomatically(force = true)
+        window.decorView.post {
+            hideSystemNavigationBarAutomatically(force = true)
+        }
         val appCtx = applicationContext
         lifecycleScope.launch(Dispatchers.IO) {
             AppIntelligenceGuardian.init(appCtx)
@@ -632,7 +650,7 @@ class MainActivity : FragmentActivity() {
                     ) {
                         return@LaunchedEffect
                     }
-                    delay(180L)
+                    delay(750L)
                     runCatching {
                         val displayObj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
                         val currentMode = displayObj?.mode
@@ -892,7 +910,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        applyWindowScreenSecurity(lastAppliedScreenSecure)
+        if (hasAppliedScreenSecureOnce) {
+            applyWindowScreenSecurity(lastAppliedScreenSecure)
+        }
         AdaptivePerformanceAiEngine.startFrameMonitor(this)
         val appCtx = applicationContext
         val nowUptime = SystemClock.uptimeMillis()
@@ -998,8 +1018,17 @@ fun AppNavigation(
     }
 
     val user = currentUser
-    when {
-        user == null && !useLocalMasterAccount -> {
+    val showAuthScreen = user == null && !useLocalMasterAccount
+    AnimatedContent(
+        targetState = showAuthScreen,
+        transitionSpec = {
+            (fadeIn(tween(durationMillis = 300, easing = FastOutSlowInEasing)) +
+                scaleIn(initialScale = 0.985f, animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing))) togetherWith
+                fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing))
+        },
+        label = "app_root_auth_transition"
+    ) { isAuth ->
+        if (isAuth) {
             LaunchedEffect(Unit) {
                 onCreditScreenVisibilityChanged(false)
             }
@@ -1012,9 +1041,7 @@ fun AppNavigation(
                 },
                 onAuthSuccess = {}
             )
-        }
-
-        else -> {
+        } else {
             val isLocalMasterSession = user == null && useLocalMasterAccount
             val effectiveUserId = user?.uid ?: StaffAuthConstants.LOCAL_MASTER_UID
             val effectiveGoogleEmail = user?.email?.takeIf { it.isNotBlank() }
@@ -1114,7 +1141,9 @@ fun BukuKreditWorkspace(
     onConsumeWidgetPayCreditId: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager by remember(context) {
+        lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) }
+    }
     val viewModel: MainViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -2328,12 +2357,25 @@ fun BukuKreditWorkspace(
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (val state = workspaceState) {
-                            is UiState.Loading -> {
-                                WorkspaceLoadingSkeleton(
-                                    onRetrySync = { viewModel.syncNow() }
-                                )
-                            }
+                        AnimatedContent(
+                            targetState = workspaceState,
+                            contentKey = { it::class },
+                            transitionSpec = {
+                                (fadeIn(tween(durationMillis = 320, easing = FastOutSlowInEasing)) +
+                                    scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                                    )) togetherWith
+                                    fadeOut(tween(durationMillis = 200, easing = FastOutSlowInEasing))
+                            },
+                            label = "workspace_state_transition"
+                        ) { state ->
+                            when (state) {
+                                is UiState.Loading -> {
+                                    WorkspaceLoadingSkeleton(
+                                        onRetrySync = { viewModel.syncNow() }
+                                    )
+                                }
 
                             is UiState.Error -> {
                                 WorkspaceErrorFallbackCard(
@@ -3016,6 +3058,7 @@ fun BukuKreditWorkspace(
                                         }
                                      }
                                 }
+                            }
                             }
                         }
                     }

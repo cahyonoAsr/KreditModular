@@ -832,16 +832,11 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
 
     val initialIdx = remember(allTabs) { allTabs.indexOf(currentTab).coerceAtLeast(0) }
 
-    // Track mounted tabs (each tab in allTabs is mounted at most once and never disposed).
+    // Mount ONLY currentTab on frame #1 so initial window sync finishes in <16ms without
+    // measuring multiple heavy tabs simultaneously; neighbors are stagger-mounted right after.
     val mountedTabs = remember(allTabs) {
         mutableStateListOf<T>().apply {
             add(currentTab)
-            if (effectivePrewarm) {
-                val nextTab = allTabs[CircularTabRouter.toRealIndex(initialIdx + 1, tabCount)]
-                val prevTab = allTabs[CircularTabRouter.toRealIndex(initialIdx - 1, tabCount)]
-                if (nextTab !in this) add(nextTab)
-                if (prevTab !in this) add(prevTab)
-            }
         }
     }
 
@@ -850,8 +845,10 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
         mountedTabs.add(currentTab)
     }
 
-    // Stagger-mount remaining tabs 1 per frame after initial frame so swiping has 0ms cold-mount hitch
+    // Stagger-mount remaining tabs 1 per frame after initial transition settles so swiping has 0ms hitch
     LaunchedEffect(allTabs, effectivePrewarm) {
+        withFrameNanos { }
+        kotlinx.coroutines.delay(450L)
         withFrameNanos { }
         val startIdx = allTabs.indexOf(latestCurrentTab).coerceAtLeast(0)
         val neighbors = listOf(

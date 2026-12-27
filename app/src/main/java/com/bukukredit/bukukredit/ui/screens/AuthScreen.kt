@@ -1,16 +1,37 @@
 package com.bukukredit.bukukredit.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +82,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,10 +98,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -94,7 +119,11 @@ import com.bukukredit.bukukredit.data.firebase.AuthManager
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * In-memory self-registration draft passed from the pre-login registration form into the
@@ -131,26 +160,28 @@ internal val SUPER_USER_BUSINESS_TYPES = listOf(
 )
 
 internal object AuthWarmPalette {
-    val bgLightOuter = Color(0xFFE5CEB2)
-    val bgLightCenter = Color(0xFFF3E6D3)
-    val bgDarkOuter = Color(0xFF17130F)
-    val bgDarkCenter = Color(0xFF272019)
-    val emeraldPrimary = Color(0xFF427B4B)
+    val bgLightOuter = Color(0xFFD6EAE0)
+    val bgLightMid = Color(0xFFE7F5EE)
+    val bgLightCenter = Color(0xFFF6FBF8)
+    val bgDarkOuter = Color(0xFF06130F)
+    val bgDarkMid = Color(0xFF0A211A)
+    val bgDarkCenter = Color(0xFF0E2C22)
+    val emeraldPrimary = Color(0xFF2E8555)
     val emeraldGradientStart = Color(0xFF4B8E5C)
     val emeraldGradientEnd = Color(0xFF2F635B)
-    val sageTealButton = Color(0xFF3E6868)
-    val lightCardSurface = Color(0xFFF7F0E6)
-    val darkCardSurface = Color(0xFF241E18)
-    val lightSageTint = Color(0xFFDFEAD9)
-    val darkSageTint = Color(0xFF233327)
-    val lightChipSelected = Color(0xFFF0E1CE)
-    val darkChipSelected = Color(0xFF3A3025)
-    val lightTextPrimary = Color(0xFF1D1813)
-    val lightTextSecondary = Color(0xFF665A4D)
-    val darkTextPrimary = Color(0xFFF5EFE6)
-    val darkTextSecondary = Color(0xFFC0B3A2)
-    val fieldBorderLight = Color(0xFF8A7A68)
-    val fieldBorderDark = Color(0xFF6D6052)
+    val sageTealButton = Color(0xFF2E6B62)
+    val lightCardSurface = Color(0xFFF6FBF8)
+    val darkCardSurface = Color(0xFF10241D)
+    val lightSageTint = Color(0xFFDDF1E6)
+    val darkSageTint = Color(0xFF18362B)
+    val lightChipSelected = Color(0xFFE0F2E8)
+    val darkChipSelected = Color(0xFF1F3D31)
+    val lightTextPrimary = Color(0xFF0E1F18)
+    val lightTextSecondary = Color(0xFF456356)
+    val darkTextPrimary = Color(0xFFF3FAF6)
+    val darkTextSecondary = Color(0xFFB3CEC1)
+    val fieldBorderLight = Color(0xFF6B8F7E)
+    val fieldBorderDark = Color(0xFF47695B)
 }
 
 @Composable
@@ -162,7 +193,9 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val lifecycleScope = LocalLifecycleOwner.current.lifecycleScope
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager by remember(context) {
+        lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) }
+    }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showSignUpCard by remember { mutableStateOf(false) }
@@ -248,211 +281,366 @@ fun AuthScreen(
         }
     }
 
-    if (showRegistrationForm) {
-        SuperUserPreLoginRegistrationScreen(
-            isLoading = isLoading,
-            errorMessage = errorMessage,
-            isDark = isDark,
-            onBack = {
-                if (!isLoading) {
-                    errorMessage = null
-                    showRegistrationForm = false
-                }
-            },
-            onSubmit = { draft ->
-                launchGoogleSignInFlow(pendingReg = draft, preferBrowserOAuth = false)
-            },
-            onSubmitViaBrowser = { draft ->
-                launchGoogleSignInFlow(pendingReg = draft, preferBrowserOAuth = true)
+    AnimatedContent(
+        targetState = showRegistrationForm,
+        transitionSpec = {
+            if (targetState) {
+                (slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { it / 5 } +
+                    fadeIn(tween(300))) togetherWith
+                    (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 6 } +
+                        fadeOut(tween(220)))
+            } else {
+                (slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { -it / 5 } +
+                    fadeIn(tween(300))) togetherWith
+                    (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 6 } +
+                        fadeOut(tween(220)))
             }
-        )
-        return
-    }
-
-    // Prevent accidental app exit while initial Google Sign-In is in progress or while Sign Up card is expanded
-    BackHandler(enabled = isLoading || showSignUpCard) {
-        if (!isLoading && showSignUpCard) {
-            showSignUpCard = false
+        },
+        label = "auth_mode_transition"
+    ) { isRegistrationVisible ->
+        if (isRegistrationVisible) {
+            SuperUserPreLoginRegistrationScreen(
+                isLoading = isLoading,
+                errorMessage = errorMessage,
+                isDark = isDark,
+                onBack = {
+                    if (!isLoading) {
+                        errorMessage = null
+                        showRegistrationForm = false
+                    }
+                },
+                onSubmit = { draft ->
+                    launchGoogleSignInFlow(pendingReg = draft, preferBrowserOAuth = false)
+                },
+                onSubmitViaBrowser = { draft ->
+                    launchGoogleSignInFlow(pendingReg = draft, preferBrowserOAuth = true)
+                }
+            )
+            return@AnimatedContent
         }
-    }
 
-    val scrollState = rememberScrollState()
-    BindScrollPerformanceGate(scrollState)
+        // Prevent accidental app exit while initial Google Sign-In is in progress or while Sign Up card is expanded
+        BackHandler(enabled = isLoading || showSignUpCard) {
+            if (!isLoading && showSignUpCard) {
+                showSignUpCard = false
+            }
+        }
 
-    Scaffold(
-        containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0)
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = if (isDark) {
-                            listOf(AuthWarmPalette.bgDarkCenter, AuthWarmPalette.bgDarkOuter)
-                        } else {
-                            listOf(AuthWarmPalette.bgLightCenter, AuthWarmPalette.bgLightOuter)
-                        },
-                        radius = 1200f
+        val scrollState = rememberScrollState()
+        BindScrollPerformanceGate(scrollState)
+
+        // Smooth staggered entrance choreography
+        val emblemScale = remember { Animatable(0.76f) }
+        val emblemAlpha = remember { Animatable(0f) }
+        val headlineProgress = remember { Animatable(0f) }
+        val buttonProgress = remember { Animatable(0f) }
+        val footerProgress = remember { Animatable(0f) }
+        val entranceEasing = remember { CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f) }
+
+        LaunchedEffect(Unit) {
+            launch {
+                emblemAlpha.animateTo(1f, tween(durationMillis = 360, easing = FastOutSlowInEasing))
+            }
+            launch {
+                emblemScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessLow
                     )
                 )
-                .padding(innerPadding)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(
-                    state = scrollState,
-                    flingBehavior = rememberSmoothVerticalFlingBehavior()
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
+            }
+            launch {
+                delay(90L)
+                headlineProgress.animateTo(1f, tween(durationMillis = 420, easing = entranceEasing))
+            }
+            launch {
+                delay(170L)
+                buttonProgress.animateTo(1f, tween(durationMillis = 440, easing = entranceEasing))
+            }
+            launch {
+                delay(240L)
+                footerProgress.animateTo(1f, tween(durationMillis = 380, easing = entranceEasing))
+            }
+        }
+
+        val emblemPulseTransition = rememberInfiniteTransition(label = "auth_emblem_pulse")
+        val emblemBreathe by emblemPulseTransition.animateFloat(
+            initialValue = 0.985f,
+            targetValue = 1.028f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "auth_emblem_breathe"
+        )
+        val haloWave by emblemPulseTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "auth_emblem_halo_wave"
+        )
+
+        val googleButtonInteraction = remember { MutableInteractionSource() }
+        val isGoogleButtonPressed by googleButtonInteraction.collectIsPressedAsState()
+        val googleButtonScale by animateFloatAsState(
+            targetValue = if (isGoogleButtonPressed) 0.972f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "google_button_press_scale"
+        )
+        val slideOffsetPx = with(LocalDensity.current) { 20.dp.toPx() }
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 460.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 26.dp, vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxSize()
             ) {
-                // Rounded-square emerald app emblem matching reference screenshot
+                AuthAuroraLedgerBackdrop(
+                    isDark = isDark,
+                    modifier = Modifier.fillMaxSize()
+                )
+
                 Box(
                     modifier = Modifier
-                        .size(116.dp)
-                        .shadow(
-                            elevation = 16.dp,
-                            shape = RoundedCornerShape(30.dp),
-                            ambientColor = Color.Black.copy(alpha = 0.25f),
-                            spotColor = Color.Black.copy(alpha = 0.25f)
-                        )
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    AuthWarmPalette.emeraldGradientStart,
-                                    AuthWarmPalette.emeraldGradientEnd
-                                )
-                            )
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(
+                            state = scrollState,
+                            flingBehavior = rememberSmoothVerticalFlingBehavior()
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    LedgerCrestArt(modifier = Modifier.size(74.dp))
-                }
-
-                Spacer(modifier = Modifier.height(26.dp))
-
-                Text(
-                    text = "Welcome back",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textPrimary,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = "Sign in to continue",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = textSecondary,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                if (!errorMessage.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(16.dp),
+                    Column(
                         modifier = Modifier
+                            .widthIn(max = 460.dp)
                             .fillMaxWidth()
-                            .padding(bottom = 14.dp)
+                            .padding(horizontal = 26.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        SelectionContainer {
+                        // Rounded-square emerald app emblem with soft luminous halo & spring entrance
+                        Box(
+                            modifier = Modifier
+                                .size(156.dp)
+                                .graphicsLayer {
+                                    val s = emblemScale.value * emblemBreathe
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = emblemAlpha.value
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val baseRadius = size.minDimension * 0.36f
+                                val maxRadius = size.minDimension * 0.50f
+                                val ringRadius = baseRadius + (maxRadius - baseRadius) * haloWave
+                                val ringAlpha = (1f - haloWave) * (if (isDark) 0.34f else 0.28f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF34D399).copy(alpha = if (isDark) 0.28f else 0.22f),
+                                            Color(0xFFF59E0B).copy(alpha = if (isDark) 0.12f else 0.10f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    radius = size.minDimension * 0.48f
+                                )
+                                drawCircle(
+                                    color = (if (isDark) Color(0xFF6EE7B7) else Color(0xFF2E8555)).copy(alpha = ringAlpha),
+                                    radius = ringRadius,
+                                    style = Stroke(width = 1.6.dp.toPx())
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(116.dp)
+                                    .shadow(
+                                        elevation = 20.dp,
+                                        shape = RoundedCornerShape(30.dp),
+                                        ambientColor = Color(0xFF0D5C46).copy(alpha = 0.50f),
+                                        spotColor = Color(0xFF10B981).copy(alpha = 0.45f)
+                                    )
+                                    .clip(RoundedCornerShape(30.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                AuthWarmPalette.emeraldGradientStart,
+                                                AuthWarmPalette.emeraldGradientEnd
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.2.dp,
+                                        brush = Brush.linearGradient(
+                                            colors = listOf(
+                                                Color.White.copy(alpha = 0.45f),
+                                                Color.White.copy(alpha = 0.08f)
+                                            )
+                                        ),
+                                        shape = RoundedCornerShape(30.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LedgerCrestArt(modifier = Modifier.size(74.dp))
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = headlineProgress.value
+                                translationY = (1f - headlineProgress.value) * slideOffsetPx
+                            }
+                        ) {
                             Text(
-                                text = errorMessage!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(14.dp)
+                                text = "Welcome back",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary,
+                                textAlign = TextAlign.Center
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Text(
+                                text = "Sign in to continue",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = textSecondary,
+                                textAlign = TextAlign.Center
                             )
                         }
-                    }
-                }
 
-                // Primary emerald Google Sign-In button with crisp white circular G icon
-                Button(
-                    onClick = { launchGoogleSignInFlow(pendingReg = null) },
-                    enabled = !isLoading,
-                    shape = RoundedCornerShape(20.dp),
-                    elevation = ButtonDefaults.buttonElevation(
-                        defaultElevation = 6.dp,
-                        pressedElevation = 2.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AuthWarmPalette.emeraldPrimary,
-                        contentColor = Color.White,
-                        disabledContainerColor = AuthWarmPalette.emeraldPrimary.copy(alpha = 0.65f),
-                        disabledContentColor = Color.White.copy(alpha = 0.85f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("google_sign_in_button")
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "Menghubungkan akun...",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                    } else {
-                        GoogleGLogoBadge(modifier = Modifier.size(28.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "Masuk dengan Google",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
+                        Spacer(modifier = Modifier.height(28.dp))
 
-                Spacer(modifier = Modifier.height(22.dp))
-
-                // "Don't have an account? Sign up" toggle link
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "Don't have an account?",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = textSecondary
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Sign up",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accentGreen,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !isLoading) {
-                                showSignUpCard = !showSignUpCard
+                        if (!errorMessage.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 14.dp)
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = errorMessage!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
                             }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .testTag("auth_toggle_signup_link")
-                    )
-                }
+                        }
 
-                // Expandable "Otomatis Aktif 7 Hari — Pendaftaran Super User" frosted card
-                AnimatedVisibility(
-                    visible = showSignUpCard,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
+                        // Primary emerald Google Sign-In button with tactile spring scale & soft glow
+                        Button(
+                            onClick = { launchGoogleSignInFlow(pendingReg = null) },
+                            enabled = !isLoading,
+                            interactionSource = googleButtonInteraction,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = if (isDark) 0.22f else 0.35f)
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 8.dp,
+                                pressedElevation = 2.dp
+                            ),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AuthWarmPalette.emeraldPrimary,
+                                contentColor = Color.White,
+                                disabledContainerColor = AuthWarmPalette.emeraldPrimary.copy(alpha = 0.65f),
+                                disabledContentColor = Color.White.copy(alpha = 0.85f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .graphicsLayer {
+                                    alpha = buttonProgress.value
+                                    translationY = (1f - buttonProgress.value) * slideOffsetPx
+                                    scaleX = googleButtonScale
+                                    scaleY = googleButtonScale
+                                }
+                                .testTag("google_sign_in_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Menghubungkan akun...",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            } else {
+                                GoogleGLogoBadge(modifier = Modifier.size(28.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = "Masuk dengan Google",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // "Don't have an account? Sign up" toggle link with 48.dp touch target
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = footerProgress.value
+                                translationY = (1f - footerProgress.value) * (slideOffsetPx * 0.7f)
+                            }
+                        ) {
+                            Text(
+                                text = "Don't have an account?",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = textSecondary
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = !isLoading) {
+                                        showSignUpCard = !showSignUpCard
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .testTag("auth_toggle_signup_link")
+                            ) {
+                                Text(
+                                    text = "Sign up",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accentGreen
+                                )
+                            }
+                        }
+
+                        // Expandable "Otomatis Aktif 7 Hari — Pendaftaran Super User" frosted card
+                        AnimatedVisibility(
+                            visible = showSignUpCard,
+                            enter = fadeIn(tween(260)) + expandVertically(tween(300, easing = FastOutSlowInEasing)),
+                            exit = fadeOut(tween(200)) + shrinkVertically(tween(240, easing = FastOutSlowInEasing))
+                        ) {
                     Surface(
                         color = cardSurface,
                         shape = RoundedCornerShape(24.dp),
@@ -596,6 +784,8 @@ fun AuthScreen(
             }
         }
     }
+    }
+    }
 }
 
 @Composable
@@ -631,7 +821,7 @@ private fun SuperUserPreLoginRegistrationScreen(
     val scrollState = rememberScrollState()
     BindScrollPerformanceGate(scrollState)
 
-    val pageBg = if (isDark) Color(0xFF171410) else Color(0xFFFCF9F4)
+    val pageBg = if (isDark) AuthWarmPalette.bgDarkOuter else Color(0xFFF5FAF7)
     val textPrimary = if (isDark) AuthWarmPalette.darkTextPrimary else AuthWarmPalette.lightTextPrimary
     val textSecondary = if (isDark) AuthWarmPalette.darkTextSecondary else AuthWarmPalette.lightTextSecondary
     val sectionColor = if (isDark) Color(0xFF6EC07A) else AuthWarmPalette.emeraldPrimary
@@ -1211,3 +1401,207 @@ internal fun LedgerCrestArt(modifier: Modifier = Modifier) {
         )
     }
 }
+
+/**
+ * Rich, luminous emerald-teal & warm gold atmospheric Canvas backdrop for AuthScreen.
+ * Fills top and bottom areas with silky drifting aurora waves, bokeh glow orbs, and subtle
+ * ledger arc geometry while keeping crisp text legibility across the center card area.
+ */
+@Composable
+private fun AuthAuroraLedgerBackdrop(
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "auth_aurora_backdrop")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 12_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "auth_aurora_phase"
+    )
+
+    val emeraldGlow = if (isDark) Color(0xFF10B981) else Color(0xFF2E8555)
+    val mintGlow = if (isDark) Color(0xFF34D399) else Color(0xFF52B788)
+    val goldGlow = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+    val tealGlow = if (isDark) Color(0xFF14B8A6) else Color(0xFF2D6A4F)
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val driftX = cos(phase) * w * 0.045f
+        val driftY = sin(phase) * h * 0.028f
+        val driftAltX = sin(phase * 0.7f + 1.1f) * w * 0.055f
+        val driftAltY = cos(phase * 0.8f + 0.5f) * h * 0.024f
+
+        // Deep vibrant base gradient
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = if (isDark) {
+                    listOf(
+                        AuthWarmPalette.bgDarkOuter,
+                        AuthWarmPalette.bgDarkCenter,
+                        AuthWarmPalette.bgDarkMid,
+                        AuthWarmPalette.bgDarkOuter
+                    )
+                } else {
+                    listOf(
+                        AuthWarmPalette.bgLightOuter,
+                        AuthWarmPalette.bgLightCenter,
+                        AuthWarmPalette.bgLightMid,
+                        AuthWarmPalette.bgLightOuter
+                    )
+                }
+            )
+        )
+
+        // Top luminous emerald aurora orb
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    emeraldGlow.copy(alpha = if (isDark) 0.34f else 0.24f),
+                    mintGlow.copy(alpha = if (isDark) 0.14f else 0.10f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.26f + driftX, h * 0.13f + driftY),
+                radius = w * 0.72f
+            ),
+            radius = w * 0.72f,
+            center = Offset(w * 0.26f + driftX, h * 0.13f + driftY)
+        )
+
+        // Top-right warm gold accent glow
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    goldGlow.copy(alpha = if (isDark) 0.20f else 0.16f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.84f - driftAltX, h * 0.18f - driftAltY),
+                radius = w * 0.52f
+            ),
+            radius = w * 0.52f,
+            center = Offset(w * 0.84f - driftAltX, h * 0.18f - driftAltY)
+        )
+
+        // Bottom teal-emerald horizon glow
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    tealGlow.copy(alpha = if (isDark) 0.34f else 0.24f),
+                    emeraldGlow.copy(alpha = if (isDark) 0.14f else 0.09f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.74f - driftX, h * 0.88f - driftY),
+                radius = w * 0.76f
+            ),
+            radius = w * 0.76f,
+            center = Offset(w * 0.74f - driftX, h * 0.88f - driftY)
+        )
+
+        // Bottom-left soft gold-mint bloom
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    goldGlow.copy(alpha = if (isDark) 0.16f else 0.14f),
+                    mintGlow.copy(alpha = if (isDark) 0.12f else 0.08f),
+                    Color.Transparent
+                ),
+                center = Offset(w * 0.18f + driftAltX, h * 0.84f + driftAltY),
+                radius = w * 0.56f
+            ),
+            radius = w * 0.56f,
+            center = Offset(w * 0.18f + driftAltX, h * 0.84f + driftAltY)
+        )
+
+        // Sweeping top aurora wave ribbon
+        val topWave = Path().apply {
+            moveTo(0f, h * 0.22f)
+            cubicTo(
+                w * 0.30f, h * 0.11f + driftY * 1.4f,
+                w * 0.68f, h * 0.29f - driftAltY * 1.2f,
+                w, h * 0.16f
+            )
+            lineTo(w, 0f)
+            lineTo(0f, 0f)
+            close()
+        }
+        drawPath(
+            path = topWave,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    mintGlow.copy(alpha = if (isDark) 0.14f else 0.16f),
+                    Color.Transparent
+                ),
+                startY = 0f,
+                endY = h * 0.30f
+            )
+        )
+
+        // Sweeping bottom aurora wave ribbon
+        val bottomWave = Path().apply {
+            moveTo(0f, h * 0.83f)
+            cubicTo(
+                w * 0.32f, h * 0.73f - driftY * 1.3f,
+                w * 0.72f, h * 0.90f + driftAltY * 1.2f,
+                w, h * 0.78f
+            )
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(
+            path = bottomWave,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    emeraldGlow.copy(alpha = if (isDark) 0.16f else 0.18f)
+                ),
+                startY = h * 0.72f,
+                endY = h
+            )
+        )
+
+        // Delicate decorative curved orbital arcs at top and bottom for depth
+        drawCircle(
+            color = mintGlow.copy(alpha = if (isDark) 0.11f else 0.14f),
+            radius = w * 0.62f,
+            center = Offset(w * 0.50f + driftX * 0.4f, -h * 0.04f),
+            style = Stroke(width = 1.2.dp.toPx())
+        )
+        drawCircle(
+            color = goldGlow.copy(alpha = if (isDark) 0.09f else 0.12f),
+            radius = w * 0.46f,
+            center = Offset(w * 0.50f - driftAltX * 0.4f, -h * 0.02f),
+            style = Stroke(width = 1.dp.toPx())
+        )
+        drawCircle(
+            color = mintGlow.copy(alpha = if (isDark) 0.11f else 0.14f),
+            radius = w * 0.64f,
+            center = Offset(w * 0.50f - driftX * 0.4f, h * 1.04f),
+            style = Stroke(width = 1.2.dp.toPx())
+        )
+
+        // Gentle floating bokeh accents
+        val bokehDots = listOf(
+            Triple(0.16f, 0.16f, 5.dp.toPx()),
+            Triple(0.78f, 0.12f, 4.dp.toPx()),
+            Triple(0.86f, 0.26f, 3.dp.toPx()),
+            Triple(0.14f, 0.78f, 4.dp.toPx()),
+            Triple(0.82f, 0.85f, 5.5.dp.toPx()),
+            Triple(0.48f, 0.90f, 3.5.dp.toPx())
+        )
+        bokehDots.forEachIndexed { index, (fx, fy, radiusPx) ->
+            val bobY = sin(phase + index * 1.15f) * 8.dp.toPx()
+            val dotColor = if (index % 2 == 0) mintGlow else goldGlow
+            drawCircle(
+                color = dotColor.copy(alpha = if (isDark) 0.28f else 0.34f),
+                radius = radiusPx,
+                center = Offset(w * fx, h * fy + bobY)
+            )
+        }
+    }
+}
+
