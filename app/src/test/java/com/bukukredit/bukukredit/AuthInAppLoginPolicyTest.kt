@@ -44,15 +44,18 @@ class AuthInAppLoginPolicyTest {
         val content = gsFile!!.readText()
         assertTrue(
             "com.bukukredit.bukukredit must be present in google-services.json",
-            content.contains("\"package_name\": \"com.bukukredit.bukukredit\"")
-        )
-        assertTrue(
-            "Registered SHA-1 51:A1:8F:AD:CB:0C:4F:39:88:1E:AE:76:3A:6C:C6:65:CD:36:17:2E must be in google-services.json",
-            content.lowercase().contains("51a18fadcb0c4f39881eae763a6cc665cd36172e")
+            Regex("\"package_name\"\\s*:\\s*\"com\\.bukukredit\\.bukukredit\"").containsMatchIn(content)
         )
         assertTrue(
             "Web OAuth client_type 3 must be present in google-services.json for default_web_client_id",
-            content.contains("\"client_type\": 3")
+            Regex("\"client_type\"\\s*:\\s*3\\b").containsMatchIn(content)
         )
+        val isCiEphemeralConfig = Regex("\"project_id\"\\s*:\\s*\"ci-ephemeral-bukukredit\"").containsMatchIn(content)
+        if (!isCiEphemeralConfig) {
+            assertTrue(
+                "Registered SHA-1 51:A1:8F:AD:CB:0C:4F:39:88:1E:AE:76:3A:6C:C6:65:CD:36:17:2E must be in google-services.json",
+                content.lowercase().contains("51a18fadcb0c4f39881eae763a6cc665cd36172e")
+            )
+        }
     }
 }

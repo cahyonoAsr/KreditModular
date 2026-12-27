@@ -127,8 +127,18 @@ android {
         // Isolate Robolectric + Compose UI test classes in fresh forks so shared Choreographer/Looper state
         // never leaks between test classes and triggers AppNotIdleException in GitHub CI.
         testTask.forkEvery = 1L
-        testTask.maxHeapSize = "1024m"
+        testTask.maxHeapSize = "1536m"
         testTask.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+        testTask.testLogging {
+          events(
+            org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED,
+            org.gradle.api.tasks.testing.logging.TestLogEvent.SKIPPED
+          )
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+          showExceptions = true
+          showCauses = true
+          showStackTraces = true
+        }
       }
     }
   }

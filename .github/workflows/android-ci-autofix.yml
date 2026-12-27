@@ -102,6 +102,40 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew :app:testDebugUnitTest --console=plain --stacktrace
 
+      - name: Summarize Failed Unit Tests
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          failures = []
+          for path in files:
+              try:
+                  root = ET.parse(path).getroot()
+                  for tc in root.findall("testcase"):
+                      for tag in ("failure", "error"):
+                          el = tc.find(tag)
+                          if el is not None:
+                              cname = tc.attrib.get("classname", "")
+                              name = tc.attrib.get("name", "")
+                              msg = (el.attrib.get("message") or "").strip().splitlines()[:3]
+                              failures.append((cname, name, " ".join(msg)))
+              except Exception as exc:
+                  print(f"Parse warning {path}: {exc}")
+          if failures:
+              print("=== FAILED UNIT TESTS ===")
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              lines = ["## Unit Test Failures", ""]
+              for cname, name, msg in failures:
+                  print(f"- {cname}.{name}: {msg}")
+                  lines.append(f"- `{cname}.{name}`: {msg}")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write("\n".join(lines) + "\n")
+          else:
+              print("No failed testcase entries found in testDebugUnitTest XML results.")
+          PY
+
       - name: Run Android Lint Static Analysis
         run: ./gradlew :app:lintDebug --console=plain --stacktrace
 
