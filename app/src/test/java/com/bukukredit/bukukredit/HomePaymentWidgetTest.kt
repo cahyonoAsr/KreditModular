@@ -464,4 +464,198 @@ class HomePaymentWidgetTest {
         assertTrue(text.contains("Catatan: Harus Lunas"))
         assertTrue(text.contains("Simpan Kwitansi Digital Ini"))
     }
+
+    @Test
+    fun homeWidget_doneAndBackButtonsReturnToListAndBumpEpochImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = AppWidgetManager.getInstance(context)
+        val widgetId = Shadows.shadowOf(manager)
+            .createWidget(HomePaymentWidgetProvider::class.java, R.layout.widget_home_payment)
+        val provider = HomePaymentWidgetProvider()
+
+        val entry = CashflowEntry(
+            id = "pay_btn_test",
+            userId = "ws_1",
+            receiptNumber = "KW-20261227-999",
+            creditId = "c_btn",
+            customerName = "Sulastri",
+            productName = "Elektronik Cahyono",
+            installmentNumber = 19L,
+            totalInstallments = 150L,
+            amount = 17_500L,
+            remainingAfterPayment = 2_292_500L,
+            paymentMethod = PaymentMethod.TUNAI.name,
+            paidAtMillis = 1_798_351_080_000L
+        )
+        val credit = CreditContract(
+            id = "c_btn",
+            userId = "ws_1",
+            customerName = "Sulastri",
+            productName = "Elektronik Cahyono",
+            totalPrice = 2_625_000L,
+            principalFinanced = 2_625_000L,
+            installmentAmount = 17_500L,
+            paidInstallments = 19L,
+            paidInstallmentsAmount = 332_500L,
+            totalInstallments = 150L,
+            remainingBalance = 2_292_500L
+        )
+        HomePaymentWidgetStore.saveLastReceipt(
+            context,
+            WidgetReceiptRecord.fromPaymentResult(
+                entry = entry,
+                credit = credit,
+                storeName = "RANTAI MAS",
+                printerMessage = "OK",
+                printedSuccessfully = true
+            )
+        )
+
+        // 1. Enter RECEIPT stage and test Selesai (ACTION_DONE_RECEIPT) with explicit widgetId
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_VIEW_LAST_RECEIPT).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        val receiptState = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
+        assertEquals(WidgetStage.RECEIPT, receiptState.stage)
+
+        // Rendered receipt view wires Selesai & Kembali without launching any Activity
+        val renderedReceipt = Shadows.shadowOf(manager).getViewFor(widgetId)
+        assertEquals(
+            android.view.View.VISIBLE,
+            renderedReceipt.findViewById<android.view.View>(R.id.widget_stage_receipt).visibility
+        )
+        assertEquals(
+            android.view.View.VISIBLE,
+            renderedReceipt.findViewById<android.view.View>(R.id.widget_back_to_list_btn).visibility
+        )
+        assertTrue(renderedReceipt.findViewById<android.view.View>(R.id.widget_rcp_done_btn).isClickable)
+        assertTrue(renderedReceipt.findViewById<android.view.View>(R.id.widget_back_to_list_btn).isClickable)
+
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_DONE_RECEIPT).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        val afterDone = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
+        assertEquals(WidgetStage.LIST, afterDone.stage)
+        assertFalse(afterDone.isCurrentlyBusy())
+        assertTrue(afterDone.stateEpoch > receiptState.stateEpoch)
+
+        // 2. Re-enter RECEIPT stage and verify Kembali works even if EXTRA_APPWIDGET_ID is omitted
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_VIEW_LAST_RECEIPT).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        val secondReceiptState = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
+        assertEquals(WidgetStage.RECEIPT, secondReceiptState.stage)
+
+        provider.onReceive(context, Intent(HomePaymentWidgetProvider.ACTION_BACK_TO_LIST))
+        val afterBack = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
+        assertEquals(WidgetStage.LIST, afterBack.stage)
+        assertTrue(afterBack.stateEpoch > secondReceiptState.stateEpoch)
+    }
+
+    @Test
+    fun homeWidget_receiptPreviewLinesAndFactoryMatchInAppKwitansiDigital() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val paidAt = 1_798_351_080_000L
+        val finalDue = 1_809_043_200_000L
+
+        val credit = CreditContract(
+            id = "c_preview",
+            userId = "ws_preview",
+            customerName = "Cahyono Hadisaputra",
+            productName = "Elektronik Cahyono",
+            totalPrice = 2_625_000L,
+            downPayment = 0L,
+            principalFinanced = 2_625_000L,
+            frequency = InstallmentFrequency.DAILY.name,
+            totalInstallments = 150L,
+            installmentAmount = 18_000L,
+            paidInstallments = 33L,
+            paidInstallmentsAmount = 594_000L,
+            remainingBalance = 2_031_000L,
+            finalDueDateMillis = finalDue
+        )
+        val entry = CashflowEntry(
+            id = "pay_preview",
+            userId = "ws_preview",
+            receiptNumber = "KW-20261227-125802-973",
+            creditId = "c_preview",
+            customerName = "Cahyono Hadisaputra",
+            productName = "Elektronik Cahyono",
+            installmentNumber = 33L,
+            totalInstallments = 150L,
+            amount = 18_000L,
+            remainingAfterPayment = 2_031_000L,
+            paymentMethod = PaymentMethod.TUNAI.name,
+            paidAtMillis = paidAt,
+            finalDueDateMillis = finalDue
+        )
+        val record = WidgetReceiptRecord.fromPaymentResult(
+            entry = entry,
+            credit = credit,
+            storeName = "RANTAI MAS",
+            printerMessage = "OK",
+            printedSuccessfully = true,
+            storePhone = "085947662011",
+            storeAddress = "Indramayu"
+        )
+        HomePaymentWidgetStore.saveLastReceipt(context, record)
+
+        val prefs = com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences()
+            .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.PAYMENT_METHOD, false)
+            .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.OFFICER, false)
+            .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.TOTAL_CREDIT, false)
+            .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.PRINCIPAL, false)
+            .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.NEXT_DUE_DATE, false)
+
+        val lines = com.bukukredit.bukukredit.widget.WidgetReceiptPreviewBuilder.buildLines(record, prefs)
+        val textDump = lines.joinToString("\n") { line ->
+            when (line) {
+                is com.bukukredit.bukukredit.widget.WidgetReceiptPreviewLine.HeaderLine -> line.text
+                is com.bukukredit.bukukredit.widget.WidgetReceiptPreviewLine.DividerLine -> "---"
+                is com.bukukredit.bukukredit.widget.WidgetReceiptPreviewLine.SectionHeader -> line.title
+                is com.bukukredit.bukukredit.widget.WidgetReceiptPreviewLine.KeyValueRow -> "${line.label}=${line.value}"
+                is com.bukukredit.bukukredit.widget.WidgetReceiptPreviewLine.PaidRow -> "${line.label}=${line.formattedAmount}"
+                is com.bukukredit.bukukredit.widget.WidgetReceiptPreviewLine.NoteLine -> line.text
+            }
+        }
+        assertTrue(textDump.contains("RANTAI MAS"))
+        assertTrue(textDump.contains("Telp: 085947662011"))
+        assertTrue(textDump.contains("Indramayu"))
+        assertTrue(textDump.contains("No. Struk=KW-20261227-125802-973"))
+        assertTrue(textDump.contains("Pelanggan=Cahyono Hadisaputra"))
+        assertTrue(textDump.contains("Barang/Ket=Elektronik Cahyono"))
+        assertTrue(textDump.contains("Angsuran=Ke-33 / 150"))
+        assertTrue(textDump.contains("DETAIL TAGIHAN KREDIT"))
+        assertTrue(textDump.contains("Angsuran=Rp 18.000 / Hari"))
+        assertTrue(textDump.contains("Total Masuk=Rp 594.000"))
+        assertTrue(textDump.contains("DIBAYAR=Rp 18.000"))
+        assertTrue(textDump.contains("Sisa Saldo=Rp 2.031.000"))
+        assertTrue(textDump.contains("Sisa Cicilan=117x lagi"))
+        assertTrue(textDump.contains("Catatan: Harus Lunas"))
+        assertTrue(textDump.contains("Simpan Kwitansi Digital Ini Sebagai Bukti Yang Sah"))
+        // Disabled elements must stay hidden
+        assertFalse(textDump.contains("Metode="))
+        assertFalse(textDump.contains("Total Kredit="))
+        assertFalse(textDump.contains("Tagihan Berikutnya="))
+
+        // Verify all RemoteViews item rows inflate cleanly
+        val factory = com.bukukredit.bukukredit.widget.HomePaymentReceiptRemoteViewsFactory(context, 1)
+        factory.onCreate()
+        assertTrue(factory.count >= 12)
+        val container = FrameLayout(context)
+        for (idx in 0 until factory.count) {
+            val rv = factory.getViewAt(idx)
+            assertNotNull(rv)
+            rv!!.apply(context, container)
+        }
+    }
 }

@@ -178,7 +178,8 @@ data class WidgetInteractiveState(
     val isBusy: Boolean = false,
     val busyStartedAtMillis: Long = 0L,
     val statusMessage: String = "",
-    val statusIsError: Boolean = false
+    val statusIsError: Boolean = false,
+    val stateEpoch: Long = 0L
 ) {
     fun isCurrentlyBusy(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!isBusy) return false
@@ -392,7 +393,7 @@ object HomePaymentWidgetStore {
     fun savePeriod(context: Context, appWidgetId: Int, period: PaymentWidgetPeriodFilter) {
         prefs(context).edit()
             .putString("$KEY_PERIOD_PREFIX$appWidgetId", period.name)
-            .apply()
+            .commit()
     }
 
     fun cyclePeriod(context: Context, appWidgetId: Int): PaymentWidgetPeriodFilter {
@@ -412,7 +413,7 @@ object HomePaymentWidgetStore {
     fun saveInteractiveState(context: Context, appWidgetId: Int, state: WidgetInteractiveState) {
         prefs(context).edit()
             .putString("$KEY_INTERACTIVE_PREFIX$appWidgetId", serializeInteractiveState(state))
-            .apply()
+            .commit()
     }
 
     fun loadWorkspaceContext(context: Context): WidgetWorkspaceContext {
@@ -435,7 +436,7 @@ object HomePaymentWidgetStore {
     fun saveLastReceipt(context: Context, receipt: WidgetReceiptRecord) {
         prefs(context).edit()
             .putString(KEY_LAST_RECEIPT_JSON, serializeReceiptRecord(receipt))
-            .apply()
+            .commit()
     }
 
     fun clearWidgetConfig(context: Context, appWidgetId: Int) {
@@ -858,6 +859,7 @@ object HomePaymentWidgetStore {
         put("busyAt", state.busyStartedAtMillis)
         put("msg", state.statusMessage)
         put("err", state.statusIsError)
+        put("epoch", state.stateEpoch)
     }.toString()
 
     private fun deserializeInteractiveState(raw: String): WidgetInteractiveState = runCatching {
@@ -874,7 +876,8 @@ object HomePaymentWidgetStore {
             isBusy = stillValidBusy,
             busyStartedAtMillis = if (stillValidBusy) rawBusyAt else 0L,
             statusMessage = o.optString("msg", ""),
-            statusIsError = o.optBoolean("err", false)
+            statusIsError = o.optBoolean("err", false),
+            stateEpoch = o.optLong("epoch", 0L)
         )
     }.getOrDefault(WidgetInteractiveState())
 

@@ -165,6 +165,7 @@
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_EXECUTE_PAY_AND_PRINT" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_EXECUTE_PAY_ONLY" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_PRINT_LAST_RECEIPT" />
+                <action android:name="com.bukukredit.bukukredit.widget.ACTION_DONE_RECEIPT" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -173,6 +174,11 @@
 
         <service
             android:name=".widget.HomePaymentWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".widget.HomePaymentReceiptService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 
