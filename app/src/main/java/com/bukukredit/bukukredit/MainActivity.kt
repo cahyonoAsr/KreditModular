@@ -7,6 +7,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
@@ -256,7 +257,10 @@ import com.bukukredit.bukukredit.widget.HomePaymentWidgetProvider
 import com.bukukredit.bukukredit.widget.HomePaymentWidgetStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import androidx.compose.runtime.withFrameNanos
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -264,6 +268,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 enum class AppTab(
@@ -298,11 +303,39 @@ class MainActivity : FragmentActivity() {
     private var initialSystemBarsBehavior: Int? = null
     private var isSystemNavBarHiddenByApp: Boolean = false
     private var lastNavBarHideUptimeMs: Long = 0L
+    private var navBarHideJob: Job? = null
 
     private val lastUserInteractionUptimeMs = MutableStateFlow(SystemClock.uptimeMillis())
     private var isScreenCoverCurrentlyOpen by mutableStateOf(false)
     private var isActivityResumed by mutableStateOf(true)
     private var isCoverImmersiveApplied: Boolean = false
+
+    private fun scheduleHideSystemNavigationBar(force: Boolean = false, delayMs: Long = 350L) {
+        if (isFinishing || isDestroyed || isCoverImmersiveApplied) return
+        navBarHideJob?.cancel()
+        navBarHideJob = lifecycleScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            awaitNextChoreographerFrame()
+            if (!isFinishing && !isDestroyed && !isCoverImmersiveApplied && hasWindowFocus()) {
+                hideSystemNavigationBarAutomatically(force = force)
+            }
+        }
+    }
+
+    private suspend fun awaitNextChoreographerFrame() {
+        suspendCancellableCoroutine { continuation ->
+            val choreographer = Choreographer.getInstance()
+            val callback = Choreographer.FrameCallback {
+                if (continuation.isActive) {
+                    continuation.resume(Unit)
+                }
+            }
+            choreographer.postFrameCallback(callback)
+            continuation.invokeOnCancellation {
+                choreographer.removeFrameCallback(callback)
+            }
+        }
+    }
 
     private fun applyFullScreenCoverImmersive(active: Boolean) {
         if (isFinishing || isDestroyed) return
@@ -421,11 +454,17 @@ class MainActivity : FragmentActivity() {
         ) ?: false
         pendingWidgetPayCreditId = intent?.getStringExtra(HomePaymentWidgetProvider.EXTRA_PAY_CREDIT_ID)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        val initialSyncAppearance = AppCustomizationStore.readSyncAppearance(applicationContext)
-        val initialSyncSound = AppCustomizationStore.readSyncSoundPrefs(applicationContext)
-        val initialSyncMode = AppCustomizationStore.readSyncAppMode(applicationContext)
-        val initialSyncScreenCover = AppCustomizationStore.readSyncScreenCover(applicationContext)
-        AppSoundEngine.init(applicationContext)
+        val appCtx = applicationContext
+        val customizationStore = AppCustomizationStore(appCtx)
+        val initialSyncAppearance = customizationStore.appearanceFlow.value
+        val initialSyncSound = customizationStore.soundPreferencesFlow.value
+        val initialSyncMode = customizationStore.selectedAppModeFlow.value
+        val initialSyncScreenCover = customizationStore.screenCoverFlow.value
+        val initialSyncMasterSecurity = customizationStore.masterSecurityFlow.value.copy(
+            screenSecurityFlagEnabled = initialFullScreenSecure || customizationStore.masterSecurityFlow.value.screenSecurityFlagEnabled
+        )
+        val initialSyncReceipt = customizationStore.receiptDisplayFlow.value
+        val initialSyncCalcRates = customizationStore.calculatorRatesFlow.value
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -447,11 +486,9 @@ class MainActivity : FragmentActivity() {
                 window.isStatusBarContrastEnforced = false
             }
         }
-        window.decorView.post {
-            hideSystemNavigationBarAutomatically(force = true)
-        }
-        val appCtx = applicationContext
+        scheduleHideSystemNavigationBar(force = true, delayMs = 450L)
         lifecycleScope.launch(Dispatchers.IO) {
+            AppSoundEngine.init(appCtx)
             AppIntelligenceGuardian.init(appCtx)
             AdaptivePerformanceAiEngine.initialize(appCtx)
             delay(320L)
@@ -465,7 +502,6 @@ class MainActivity : FragmentActivity() {
             SuperUserBackgroundNotificationEngine.startRealtimeMonitor(appCtx)
         }
         setContent {
-            val customizationStore = remember { AppCustomizationStore(applicationContext) }
             val appearance by customizationStore.appearanceFlow.collectAsStateWithLifecycle(
                 initialValue = initialSyncAppearance
             )
@@ -473,18 +509,16 @@ class MainActivity : FragmentActivity() {
                 initialValue = initialSyncSound
             )
             val masterSecurityPrefs by customizationStore.masterSecurityFlow.collectAsStateWithLifecycle(
-                initialValue = MasterSecurityPreferences(
-                    screenSecurityFlagEnabled = initialFullScreenSecure
-                )
+                initialValue = initialSyncMasterSecurity
             )
             val activeModePref by customizationStore.selectedAppModeFlow.collectAsStateWithLifecycle(
                 initialValue = initialSyncMode
             )
             val receiptPrefs by customizationStore.receiptDisplayFlow.collectAsStateWithLifecycle(
-                initialValue = ReceiptDisplayPreferences()
+                initialValue = initialSyncReceipt
             )
             val calculatorRates by customizationStore.calculatorRatesFlow.collectAsStateWithLifecycle(
-                initialValue = CalculatorRatePreferences()
+                initialValue = initialSyncCalcRates
             )
             val screenCoverPrefs by customizationStore.screenCoverFlow.collectAsStateWithLifecycle(
                 initialValue = initialSyncScreenCover
@@ -540,10 +574,14 @@ class MainActivity : FragmentActivity() {
                     (isFullScreenCoverModuleEnabled && isScreenCoverCurrentlyOpen && effectiveCoverPrefs.keepScreenAwakeWhileCovered)
                 ) && !emergencyScreenRelease
             LaunchedEffect(shouldKeepScreenOn) {
-                if (shouldKeepScreenOn) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val currentlyOn =
+                    (window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+                if (shouldKeepScreenOn != currentlyOn) {
+                    if (shouldKeepScreenOn) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
                 }
             }
 
@@ -624,9 +662,12 @@ class MainActivity : FragmentActivity() {
                     (isCreditScreenActive && creditScreenAntiScreenshot)
                 )
             LaunchedEffect(shouldSecureScreen, privacyCurtainEnabled) {
-                // Wait until any active horizontal swipe/settle animation finishes so WindowManager
-                // FLAG_SECURE surface re-allocation NEVER freezes frames when swiping to/from Kredit.
-                if (hasAppliedScreenSecureOnce && !masterSecurityPrefs.screenSecurityFlagEnabled) {
+                // Wait until initial surface sync or active horizontal swipe settles so WindowManager
+                // FLAG_SECURE / recents state updates NEVER stall SurfaceSyncGroup on startup or swipe.
+                if (!shouldSecureScreen && !hasAppliedScreenSecureOnce) {
+                    withFrameNanos { }
+                    delay(350L)
+                } else if (hasAppliedScreenSecureOnce && !masterSecurityPrefs.screenSecurityFlagEnabled) {
                     if (TabTransitionGate.isTransitioning) {
                         snapshotFlow { TabTransitionGate.isTransitioning }.first { !it }
                     }
@@ -654,7 +695,7 @@ class MainActivity : FragmentActivity() {
                     ) {
                         return@LaunchedEffect
                     }
-                    delay(750L)
+                    delay(1250L)
                     runCatching {
                         val displayObj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
                         val currentMode = displayObj?.mode
@@ -733,6 +774,7 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 LaunchedEffect(isLightSystemBars) {
+                    withFrameNanos { }
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     if (controller.isAppearanceLightStatusBars != isLightSystemBars) {
                         controller.isAppearanceLightStatusBars = isLightSystemBars
@@ -960,8 +1002,10 @@ class MainActivity : FragmentActivity() {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
-                hideSystemNavigationBarAutomatically()
+                scheduleHideSystemNavigationBar(force = false, delayMs = 320L)
             }
+        } else {
+            navBarHideJob?.cancel()
         }
     }
 
