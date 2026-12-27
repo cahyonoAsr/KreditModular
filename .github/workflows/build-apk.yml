@@ -171,6 +171,7 @@ jobs:
           VER="${{ steps.meta.outputs.version_name }}"
           OUT_APK="app/build/outputs/apk/debug/BukuKredit-v${VER}-debug.apk"
           cp -f app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          unzip -tq "$OUT_APK"
           sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
 
       - name: Build & Verify R8 APK
@@ -199,6 +200,8 @@ jobs:
               SHA="$(cut -d' ' -f1 "app/build/outputs/apk/debug/BukuKredit-v${VER}-debug.apk.sha256")"
               echo "| \`BukuKredit-v${VER}-debug.apk\` | ${SZ} | \`${SHA}\` |"
             fi
+            echo ""
+            echo "> **Cara Install**: Ekstrak file \`.zip\` hasil unduhan terlebih dahulu sebelum mengetuk \`.apk\` (jangan jalankan \`.apk\` langsung dari dalam arsip \`.zip\`). Jika gagal menimpa aplikasi lama karena beda kunci tanda tangan, hapus instalasi versi lama terlebih dahulu."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload R8 APK Artifact
@@ -210,6 +213,7 @@ jobs:
             app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk
             app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk.sha256
             app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-mapping.zip
+          compression-level: 0
           retention-days: 30
 
       - name: Upload Debug APK Artifact
@@ -220,6 +224,7 @@ jobs:
           path: |
             app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk
             app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk.sha256
+          compression-level: 0
           retention-days: 14
 
       - name: Cleanup sensitive decoded files

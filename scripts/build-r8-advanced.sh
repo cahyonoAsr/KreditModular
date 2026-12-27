@@ -42,6 +42,10 @@ if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT/build-tools" ]]; then
   fi
 fi
 
+# 0. Verify APK archive integrity (ensure no corrupt ZIP streams/blocks)
+echo "==> Verifikasi integritas arsip APK (unzip -tq)"
+unzip -tq "$OUT_APK"
+
 # 1. Verify APK signature
 if [[ -n "$BT_DIR" && -x "$BT_DIR/apksigner" ]]; then
   echo "==> Verifikasi tanda tangan APK ($BT_DIR/apksigner)"

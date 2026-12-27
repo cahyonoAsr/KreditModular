@@ -227,6 +227,8 @@ jobs:
               SZ="$(du -h "$MAP_ZIP" | cut -f1)"
               echo "| \`BukuKredit-v${VER}-arm64-v8a-release-mapping.zip\` | ${SZ} | arsip mapping.txt (R8) |"
             fi
+            echo ""
+            echo "> **Cara Install**: Ekstrak file \`.zip\` hasil unduhan Artifact terlebih dahulu sebelum mengetuk \`.apk\`, atau unduh file \`.apk\` langsung dari halaman **GitHub Releases**."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Standalone arm64-v8a Release Artifacts
@@ -237,6 +239,7 @@ jobs:
             app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk
             app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk.sha256
             app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release-mapping.zip
+          compression-level: 0
           retention-days: 30
 
       - name: Create or Update GitHub Release

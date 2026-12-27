@@ -57,6 +57,10 @@ if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT/build-tools" ]]; then
   fi
 fi
 
+# 0. Verify APK archive integrity (ensure no corrupt ZIP streams/blocks)
+echo "==> Verifikasi integritas arsip Release APK (unzip -tq)"
+unzip -tq "$OUT_APK"
+
 # 1. Verify Official Release APK signature
 if [[ -n "$BT_DIR" && -x "$BT_DIR/apksigner" ]]; then
   echo "==> Verifikasi tanda tangan Release APK ($BT_DIR/apksigner)"
@@ -120,7 +124,7 @@ fi
 rm -f "$MAPPING_ZIP"
 FILES_TO_ZIP=()
 for f in mapping.txt seeds.txt usage.txt configuration.txt resources.txt; do
-  if [[ -f "${MAPPING_DIR}/${f}" ]; then
+  if [[ -f "${MAPPING_DIR}/${f}" ]]; then
     FILES_TO_ZIP+=("$f")
   fi
 done
