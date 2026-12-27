@@ -76,6 +76,7 @@ class AllModulesComprehensiveTest {
             BuiltInFeatureModule.HUTANG_PIUTANG,
             BuiltInFeatureModule.GENERAL_CASHFLOW,
             BuiltInFeatureModule.DAILY_REMITTANCE,
+            BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET,
             BuiltInFeatureModule.CREDIT_CALCULATOR,
             BuiltInFeatureModule.BOTTOM_NAVIGATION,
             BuiltInFeatureModule.TOP_NAVIGATION,
@@ -104,7 +105,7 @@ class AllModulesComprehensiveTest {
             BuiltInFeatureModule.ONLINE_AND_OFFLINE_MODE
         )
         assertEquals(expectedFeatures, BuiltInFeatureModule.entries.toSet())
-        assertEquals(30, BuiltInFeatureModule.entries.map { it.docId }.distinct().size)
+        assertEquals(31, BuiltInFeatureModule.entries.map { it.docId }.distinct().size)
         assertEquals(BuiltInFeatureGroup.entries.toSet(), BuiltInFeatureModule.entries.map { it.group }.toSet())
 
         BuiltInFeatureModule.entries.forEach { feature ->

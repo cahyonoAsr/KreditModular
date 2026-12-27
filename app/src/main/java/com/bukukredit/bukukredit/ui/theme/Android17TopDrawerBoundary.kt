@@ -459,9 +459,9 @@ val FLOATING_TOP_BAR_HORIZONTAL_MARGIN: Dp = 16.dp
 val FLOATING_TOP_CONTENT_GAP_DP: Dp = 8.dp
 
 /**
- * Legacy alias preserved for callers referencing the uniform top content gap.
+ * Legacy 1mm top content gap constant preserved for backwards compatibility.
  */
-val TOP_CONTENT_GAP_1MM_DP: Dp = FLOATING_TOP_CONTENT_GAP_DP
+val TOP_CONTENT_GAP_1MM_DP: Dp = 6.dp
 
 /**
  * Total measured vertical clearance (status bar safe top + floating top capsule height + gap)

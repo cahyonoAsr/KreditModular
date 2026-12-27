@@ -1,13 +1,12 @@
 package com.bukukredit.bukukredit.ui.screens
 
 import android.content.Context
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,19 +23,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,6 +52,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,13 +61,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
-import com.bukukredit.bukukredit.data.model.CashflowEntry
 import com.bukukredit.bukukredit.data.model.CreditContract
-import com.bukukredit.bukukredit.data.model.CreditStatus
 import com.bukukredit.bukukredit.data.model.DueUrgency
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
@@ -76,7 +73,6 @@ import com.bukukredit.bukukredit.service.SoundEvent
 import com.bukukredit.bukukredit.ui.LedgerWorkspaceData
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.JetBrainsMonoFontFamily
-import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.bukukredit.bukukredit.ui.theme.LocalAppAppearance
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.cardBorderForAppearance
@@ -103,9 +99,9 @@ enum class PaymentWidgetPeriodFilter(val labelId: String, val tagSuffix: String)
 
 /**
  * Lightweight persistent memory store for the Beranda Payment Widget.
- * Remembers BOTH the selected period tab (Semua / Harian / Mingguan / Bulanan) and the exact
- * scroll position (item index + pixel offset) per operating mode and period across payments,
- * receipt printing, tab switches, and app restarts.
+ * Remembers BOTH the selected period dropdown (Belum Lunas / Harian / Mingguan / Bulanan) and the
+ * exact scroll position (item index + pixel offset) per operating mode and period across payments,
+ * tab switches, and app restarts.
  */
 object DashboardPaymentWidgetMemory {
     private const val PREFS_NAME = "dashboard_payment_widget_memory"
@@ -160,24 +156,23 @@ private data class PaymentWidgetRowModel(
     val credit: CreditContract,
     val dueNowAmount: Long,
     val urgency: DueUrgency,
-    val frequency: InstallmentFrequency,
-    val latestReceipt: CashflowEntry?
+    val frequency: InstallmentFrequency
 )
 
 /**
  * Interactive, internally-scrollable Kredit & Piutang Payment Widget for Beranda.
- * - Filters active bills by Semua / Harian / Mingguan / Bulanan with live totals & counts.
- * - Lets users pay installments directly from Beranda and immediately open/print receipts.
- * - Remembers active period tab and exact scroll position persistently across payments & navigation.
+ * - Combines the period dropdown (Belum Lunas / Harian / Mingguan / Bulanan) and scroll position
+ *   indicator into one sleek header capsule.
+ * - Fills the exact remaining screen height cleanly so Beranda stays locked to the viewport while
+ *   only the customer bill list inside scrolls smoothly.
+ * - Remembers active period filter and exact scroll position persistently across payments & relaunch.
  */
 @Composable
 fun DashboardPaymentWidget(
     data: LedgerWorkspaceData,
     lastPaidCreditId: String?,
     onPayClick: (CreditContract) -> Unit,
-    onPrintReceiptClick: (CashflowEntry) -> Unit,
-    modifier: Modifier = Modifier,
-    listViewportHeight: Dp = 420.dp
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val appearance = LocalAppAppearance.current
@@ -197,22 +192,9 @@ fun DashboardPaymentWidget(
     var selectedPeriod by remember(modeKey) {
         mutableStateOf(DashboardPaymentWidgetMemory.loadPeriod(context, modeKey))
     }
+    var periodMenuExpanded by remember { mutableStateOf(false) }
 
-    val latestReceiptByCreditId = remember(data.payments) {
-        val map = LinkedHashMap<String, CashflowEntry>()
-        data.payments
-            .asSequence()
-            .filter { it.creditId.isNotBlank() }
-            .sortedByDescending { it.paidAtMillis }
-            .forEach { entry ->
-                if (!map.containsKey(entry.creditId)) {
-                    map[entry.creditId] = entry
-                }
-            }
-        map
-    }
-
-    val allActiveRows = remember(data.credits, latestReceiptByCreditId) {
+    val allActiveRows = remember(data.credits) {
         val now = System.currentTimeMillis()
         data.credits
             .asSequence()
@@ -225,8 +207,7 @@ fun DashboardPaymentWidget(
                     credit = credit,
                     dueNowAmount = dueNow,
                     urgency = credit.dueUrgency(now),
-                    frequency = credit.frequencyEnum(),
-                    latestReceipt = latestReceiptByCreditId[credit.id]
+                    frequency = credit.frequencyEnum()
                 )
             }
             .sortedWith(
@@ -242,6 +223,15 @@ fun DashboardPaymentWidget(
     val dailyCount = remember(allActiveRows) { allActiveRows.count { it.frequency == InstallmentFrequency.DAILY } }
     val weeklyCount = remember(allActiveRows) { allActiveRows.count { it.frequency == InstallmentFrequency.WEEKLY } }
     val monthlyCount = remember(allActiveRows) { allActiveRows.count { it.frequency == InstallmentFrequency.MONTHLY } }
+
+    val periodCounts = remember(allActiveRows.size, dailyCount, weeklyCount, monthlyCount) {
+        mapOf(
+            PaymentWidgetPeriodFilter.ALL to allActiveRows.size,
+            PaymentWidgetPeriodFilter.DAILY to dailyCount,
+            PaymentWidgetPeriodFilter.WEEKLY to weeklyCount,
+            PaymentWidgetPeriodFilter.MONTHLY to monthlyCount
+        )
+    }
 
     val filteredRows = remember(allActiveRows, selectedPeriod) {
         when (selectedPeriod) {
@@ -283,7 +273,7 @@ fun DashboardPaymentWidget(
         }
     }
 
-    // Continuously persist exact scroll index & offset so position survives payment, print, tab switch & relaunch
+    // Continuously persist exact scroll index & offset so position survives payment, tab switch & relaunch
     LaunchedEffect(listState, modeKey, selectedPeriod) {
         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
             .distinctUntilChanged()
@@ -313,6 +303,12 @@ fun DashboardPaymentWidget(
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f)
         )
     }
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (periodMenuExpanded) 180f else 0f,
+        animationSpec = tween(180),
+        label = "period_dropdown_chevron"
+    )
 
     Box(
         modifier = modifier
@@ -351,24 +347,24 @@ fun DashboardPaymentWidget(
             )
             .testTag("dashboard_payment_widget")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 1. Widget Header
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Unified Widget Header: Title on left + Merged [Period Dropdown | ^ 1/N] Capsule on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(13.dp))
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(
                                 Brush.linearGradient(
                                     listOf(
@@ -387,20 +383,20 @@ fun DashboardPaymentWidget(
                             },
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isHutangMode) "Pembayaran Piutang" else "Pembayaran Kredit",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.5.sp),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${allActiveRows.size} belum lunas • Bayar & cetak struk",
+                            text = "${allActiveRows.size} belum lunas",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -409,203 +405,232 @@ fun DashboardPaymentWidget(
                     }
                 }
 
-                if (filteredRows.isNotEmpty()) {
-                    Box(
+                // Merged Period Filter Dropdown + Saved Position Indicator Capsule
+                Box {
+                    Row(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = isScrolledDown) {
-                                playSound(SoundEvent.NAVIGATION)
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(0, 0)
-                                }
-                            }
-                            .testTag("dashboard_payment_position_badge"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (isScrolledDown) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
-                                    }
+                            .background(
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                    alpha = if (isDarkSurface) 0.88f else 0.94f
                                 )
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(999.dp)
-                                )
-                                .padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isScrolledDown) {
-                                    Icons.Rounded.KeyboardArrowUp
-                                } else {
-                                    Icons.Rounded.BookmarkAdded
-                                },
-                                contentDescription = if (isScrolledDown) "Kembali ke atas" else "Posisi tersimpan",
-                                tint = if (isScrolledDown) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(14.dp)
                             )
-                            Text(
-                                text = "$visibleIndexOneBased/${filteredRows.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = if (isScrolledDown) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
+                            .border(
+                                width = 1.dp,
+                                color = if (periodMenuExpanded || isScrolledDown) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Period Selector Tabs: Semua | Harian | Mingguan | Bulanan
-            val periodCounts = remember(allActiveRows.size, dailyCount, weeklyCount, monthlyCount) {
-                mapOf(
-                    PaymentWidgetPeriodFilter.ALL to allActiveRows.size,
-                    PaymentWidgetPeriodFilter.DAILY to dailyCount,
-                    PaymentWidgetPeriodFilter.WEEKLY to weeklyCount,
-                    PaymentWidgetPeriodFilter.MONTHLY to monthlyCount
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PaymentWidgetPeriodFilter.entries.forEach { period ->
-                    val isSelected = selectedPeriod == period
-                    val count = periodCounts[period] ?: 0
-                    val pillBg by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDarkSurface) 0.72f else 0.85f)
-                        },
-                        animationSpec = tween(160),
-                        label = "period_pill_bg_${period.name}"
-                    )
-                    val pillContent by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        animationSpec = tween(160),
-                        label = "period_pill_fg_${period.name}"
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                if (selectedPeriod != period) {
-                                    playSound(SoundEvent.NAVIGATION)
-                                    DashboardPaymentWidgetMemory.savePosition(
-                                        context,
-                                        modeKey,
-                                        selectedPeriod,
-                                        listState.firstVisibleItemIndex,
-                                        listState.firstVisibleItemScrollOffset
-                                    )
-                                    selectedPeriod = period
-                                    DashboardPaymentWidgetMemory.savePeriod(context, modeKey, period)
-                                }
-                            }
-                            .testTag("dashboard_payment_period_${period.tagSuffix}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(pillBg)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isSelected) {
-                                        Color.White.copy(alpha = 0.25f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                    },
-                                    shape = RoundedCornerShape(999.dp)
-                                )
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = period.labelId,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = pillContent,
-                                maxLines = 1
-                            )
-                            Surface(
-                                color = if (isSelected) {
-                                    Color.White.copy(alpha = 0.22f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)
                                 },
                                 shape = RoundedCornerShape(999.dp)
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Left Segment: Period Filter Dropdown Trigger (Belum Lunas / Harian / Mingguan / Bulanan)
+                        Row(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable {
+                                    playSound(SoundEvent.NAVIGATION)
+                                    periodMenuExpanded = true
+                                }
+                                .padding(
+                                    start = 10.dp,
+                                    end = if (filteredRows.isNotEmpty()) 6.dp else 10.dp
+                                )
+                                .testTag("dashboard_payment_period_dropdown"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = selectedPeriod.labelId,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Pilih periode tagihan",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(chevronRotation)
+                            )
+                        }
+
+                        // Right Segment: Position Indicator (^ 1/8) combined seamlessly inside the same pill
+                        if (filteredRows.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clickable(enabled = isScrolledDown) {
+                                        playSound(SoundEvent.NAVIGATION)
+                                        coroutineScope.launch {
+                                            listState.animateScrollToItem(0, 0)
+                                        }
+                                    }
+                                    .background(
+                                        if (isScrolledDown) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.70f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .padding(start = 7.dp, end = 9.dp)
+                                    .testTag("dashboard_payment_position_badge"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                Icon(
+                                    imageVector = if (isScrolledDown) {
+                                        Icons.Rounded.KeyboardArrowUp
+                                    } else {
+                                        Icons.Rounded.BookmarkAdded
+                                    },
+                                    contentDescription = if (isScrolledDown) "Kembali ke atas" else "Posisi tersimpan",
+                                    tint = if (isScrolledDown) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(13.dp)
+                                )
                                 Text(
-                                    text = count.toString(),
+                                    text = "$visibleIndexOneBased/${filteredRows.size}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     fontFamily = JetBrainsMonoFontFamily,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimary
+                                    color = if (isScrolledDown) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
-                                        MaterialTheme.colorScheme.primary
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    maxLines = 1
                                 )
                             }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = periodMenuExpanded,
+                        onDismissRequest = { periodMenuExpanded = false },
+                        shape = RoundedCornerShape(18.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        PaymentWidgetPeriodFilter.entries.forEach { period ->
+                            val isSelected = selectedPeriod == period
+                            val count = periodCounts[period] ?: 0
+                            DropdownMenuItem(
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .testTag("dashboard_payment_period_${period.tagSuffix}"),
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = period.labelId,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                        Surface(
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                            },
+                                            shape = RoundedCornerShape(999.dp)
+                                        ) {
+                                            Text(
+                                                text = count.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary
+                                                },
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Aktif",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    periodMenuExpanded = false
+                                    if (selectedPeriod != period) {
+                                        playSound(SoundEvent.NAVIGATION)
+                                        DashboardPaymentWidgetMemory.savePosition(
+                                            context,
+                                            modeKey,
+                                            selectedPeriod,
+                                            listState.firstVisibleItemIndex,
+                                            listState.firstVisibleItemScrollOffset
+                                        )
+                                        selectedPeriod = period
+                                        DashboardPaymentWidgetMemory.savePeriod(context, modeKey, period)
+                                    }
+                                }
+                            )
                         }
                     }
                 }
             }
 
-            // 3. Active Period Total Bill Summary Strip
+            // 2. Compact Active Period Total Bill Summary Strip
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDarkSurface) 0.42f else 0.52f),
-                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDarkSurface) 0.40f else 0.50f),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = when (selectedPeriod) {
-                            PaymentWidgetPeriodFilter.ALL -> "Belum Lunas (${filteredRows.size} tagihan)"
-                            else -> "Belum Lunas ${selectedPeriod.labelId} (${filteredRows.size})"
+                            PaymentWidgetPeriodFilter.ALL -> "Target Bayar (${filteredRows.size} cicilan)"
+                            else -> "Target Bayar ${selectedPeriod.labelId} (${filteredRows.size} cicilan)"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -628,15 +653,15 @@ fun DashboardPaymentWidget(
 
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                modifier = Modifier.padding(horizontal = 14.dp)
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
 
-            // 4. Internally Scrollable Customer Bills List
+            // 3. Internally Scrollable Customer Bills List filling exact remaining screen height
             if (filteredRows.isEmpty()) {
                 Box(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .height(176.dp)
                         .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -668,40 +693,32 @@ fun DashboardPaymentWidget(
                     }
                 }
             } else {
-                Box(
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .height(listViewportHeight)
+                        .testTag("dashboard_payment_widget_list"),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 10.dp,
+                        bottom = 12.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    flingBehavior = rememberSmoothVerticalFlingBehavior()
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("dashboard_payment_widget_list"),
-                        contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 10.dp,
-                            bottom = 12.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
-                        flingBehavior = rememberSmoothVerticalFlingBehavior()
-                    ) {
-                        itemsIndexed(
-                            items = filteredRows,
-                            key = { _, row -> row.credit.id }
-                        ) { _, row ->
-                            DashboardPaymentWidgetItemRow(
-                                row = row,
-                                isDarkSurface = isDarkSurface,
-                                maskBalances = maskBalances,
-                                isRecentlyPaid = lastPaidCreditId == row.credit.id,
-                                onPayClick = { onPayClick(row.credit) },
-                                onPrintReceiptClick = row.latestReceipt?.let { receipt ->
-                                    { onPrintReceiptClick(receipt) }
-                                }
-                            )
-                        }
+                    itemsIndexed(
+                        items = filteredRows,
+                        key = { _, row -> row.credit.id }
+                    ) { _, row ->
+                        DashboardPaymentWidgetItemRow(
+                            row = row,
+                            isDarkSurface = isDarkSurface,
+                            maskBalances = maskBalances,
+                            isRecentlyPaid = lastPaidCreditId == row.credit.id,
+                            onPayClick = { onPayClick(row.credit) }
+                        )
                     }
                 }
             }
@@ -715,8 +732,7 @@ private fun DashboardPaymentWidgetItemRow(
     isDarkSurface: Boolean,
     maskBalances: Boolean,
     isRecentlyPaid: Boolean,
-    onPayClick: () -> Unit,
-    onPrintReceiptClick: (() -> Unit)?
+    onPayClick: () -> Unit
 ) {
     val credit = row.credit
     val freqStyle = remember(row.frequency, isDarkSurface) {
@@ -785,8 +801,8 @@ private fun DashboardPaymentWidgetItemRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+                .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -795,7 +811,7 @@ private fun DashboardPaymentWidgetItemRow(
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -864,7 +880,7 @@ private fun DashboardPaymentWidgetItemRow(
                 }
             }
 
-            // Bottom line: Tagihan amount + Sisa on left, Print Struk + Bayar button on right
+            // Bottom line: Tagihan amount + Sisa on left, Bayar button on right (no print icon)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -892,71 +908,37 @@ private fun DashboardPaymentWidgetItemRow(
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .tactilePressScale()
+                        .clickable(onClick = onPayClick)
+                        .testTag("dashboard_payment_pay_button_${credit.id}"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (onPrintReceiptClick != null) {
-                        IconButton(
-                            onClick = onPrintReceiptClick,
-                            modifier = Modifier.testTag("dashboard_payment_print_button_${credit.id}")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Print,
-                                    contentDescription = "Cetak struk terakhir ${credit.customerName}",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .tactilePressScale()
-                            .clickable(onClick = onPayClick)
-                            .testTag("dashboard_payment_pay_button_${credit.id}"),
-                        contentAlignment = Alignment.Center
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primary)
-                                .padding(horizontal = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Payments,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Bayar",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                maxLines = 1
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Payments,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Bayar",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -968,7 +950,6 @@ private fun DashboardPaymentWidgetItemRow(
                 strokeCap = StrokeCap.Round,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 4.dp)
                     .height(4.dp)
                     .clip(RoundedCornerShape(999.dp))
             )

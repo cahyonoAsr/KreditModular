@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -146,7 +148,9 @@ fun DashboardScreen(
     onOpenManageRegions: () -> Unit = {},
     onOpenCatalog: () -> Unit = {},
     onToggleFeatureChecklistItem: (String) -> Unit = {},
-    onMessage: (String) -> Unit = {}
+    onMessage: (String) -> Unit = {},
+    pendingWidgetPayCreditId: String? = null,
+    onConsumeWidgetPayCreditId: () -> Unit = {}
 ) {
     val appearance = LocalAppAppearance.current
     val playSound = LocalAppSoundPlayer.current
@@ -167,6 +171,22 @@ fun DashboardScreen(
     }
     var payDialogCredit by remember { mutableStateOf<CreditContract?>(null) }
     var lastPaidCreditId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingWidgetPayCreditId, data.credits) {
+        val targetId = pendingWidgetPayCreditId?.trim().orEmpty()
+        if (targetId.isEmpty()) return@LaunchedEffect
+        val matched = data.credits.firstOrNull { it.id == targetId }
+        if (matched != null) {
+            if (isCreditPaidOff(matched)) {
+                onMessage("Tagihan ${matched.customerName} sudah lunas.")
+            } else {
+                payDialogCredit = matched
+            }
+            onConsumeWidgetPayCreditId()
+        } else if (data.credits.isNotEmpty()) {
+            onConsumeWidgetPayCreditId()
+        }
+    }
 
     val userAccountsForFilter = remember(data.allStaffAccounts) {
         data.allStaffAccounts.filter { it.roleEnum() == WorkspaceRole.USER }
@@ -195,9 +215,6 @@ fun DashboardScreen(
             }
         }
     }
-
-    val scrollState = rememberScrollState()
-    BindScrollPerformanceGate(scrollState)
 
     val bottomClearance = LocalBottomNavOverlayClearance.current
     val liveManualOffline by com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collectAsStateWithLifecycle()
@@ -421,113 +438,82 @@ fun DashboardScreen(
         val hasCrystalBlur = com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState.current.blurredWallpaper != null &&
             appearance.blurCardsEnabled
         val floatingTopClearance = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val dynamicWidgetListHeight = (maxHeight - floatingTopClearance - bottomClearance - 305.dp)
-                .coerceIn(280.dp, 540.dp)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(
-                    state = scrollState,
-                    flingBehavior = rememberSmoothVerticalFlingBehavior()
-                )
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
                     top = floatingTopClearance,
-                    bottom = bottomClearance + 12.dp
+                    bottom = bottomClearance + 8.dp
                 ),
-            verticalArrangement = Arrangement.spacedBy(appearance.layoutDensity.itemSpacingDp.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. TOPMOST ITEM: Total Piutang Kredit Berjalan / Total Hutang Piutang Berjalan
+            // 1. TOPMOST ITEM: Ultra-slim search-bar-style balance pill with tiny "Total Belum Lunas" label above amount
             val heroBorder = if (hasCrystalBlur) null else cardBorderForAppearance(appearance)
+            val heroPillShape = RoundedCornerShape(999.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 50.dp)
                     .then(
                         if (hasCrystalBlur) {
                             Modifier.crystalGlassBackdrop(
-                                cornerRadiusDp = 22.dp,
+                                cornerRadiusDp = 999.dp,
                                 tintColor = heroPrimary,
                                 tintAlpha = 0.72f,
                                 drawCrystalRim = true
                             )
                         } else {
                             Modifier
-                                .clip(MaterialTheme.shapes.large)
+                                .clip(heroPillShape)
                                 .background(heroGradientBrush)
                                 .then(
                                     if (heroBorder != null) {
-                                        Modifier.border(heroBorder, MaterialTheme.shapes.large)
+                                        Modifier.border(heroBorder, heroPillShape)
                                     } else {
                                         Modifier
                                     }
                                 )
                         }
                     )
-                    .testTag("dashboard_hero_banner")
+                    .testTag("dashboard_hero_banner"),
+                contentAlignment = Alignment.Center
             ) {
                 HeroShimmerOverlay(modifier = Modifier.matchParentSize())
-                Column(modifier = Modifier.padding(appearance.layoutDensity.cardPaddingDp.dp + 4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = data.resolvePatchedText(
-                                    key = if (isHutangMode) "dashboard_hutang_title" else "dashboard_receivables_title",
-                                    defaultValue = if (isHutangMode) "Total Hutang Piutang Berjalan" else "Total Piutang Kredit Berjalan"
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
-                            )
-                            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BALANCE_PRIVACY_EYE)) {
-                                IconButton(
-                                    onClick = { onToggleHideBalances(!appearance.hideBalancesOnDashboard) },
-                                    modifier = Modifier.testTag("dashboard_privacy_eye_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (appearance.hideBalancesOnDashboard) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                        contentDescription = if (appearance.hideBalancesOnDashboard) "Tampilkan Saldo" else "Sembunyikan Saldo",
-                                        tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Surface(
-                            color = Color.White.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(20.dp)
-                        ) {
-                            Text(
-                                text = "${data.activeCreditsCount} Aktif • ${data.paidOffCreditsCount} Lunas",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "Total Belum Lunas",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            letterSpacing = 0.4.sp
+                        ),
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f),
+                        maxLines = 1
+                    )
                     AnimatedRupiahText(
                         targetAmount = data.totalOutstandingReceivables,
                         masked = appearance.hideBalancesOnDashboard,
                         formatter = FormatUtils::formatRupiah,
-                        style = MaterialTheme.typography.displaySmall,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            lineHeight = 22.sp,
+                            letterSpacing = 0.3.sp
+                        ),
                         color = MaterialTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         fontFamily = JetBrainsMonoFontFamily
                     )
                 }
             }
 
-            // 2. Modul Widget Pembayaran Kredit & Piutang (Harian, Mingguan, Bulanan) — Scrollable, Bayar, Cetak Struk & Ingat Posisi
+            // 2. Modul Widget Pembayaran Kredit & Piutang — fills remaining screen height seamlessly
             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET)) {
                 DashboardPaymentWidget(
                     data = data,
@@ -536,11 +522,9 @@ fun DashboardScreen(
                         playSound(SoundEvent.NAVIGATION)
                         payDialogCredit = credit
                     },
-                    onPrintReceiptClick = { receipt ->
-                        playSound(SoundEvent.NAVIGATION)
-                        onOpenReceipt(receipt)
-                    },
-                    listViewportHeight = dynamicWidgetListHeight
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
             }
 
@@ -854,7 +838,6 @@ fun DashboardScreen(
                     onRenewClick = onOpenRenewalSheet
                 )
             }
-        }
         }
     }
 

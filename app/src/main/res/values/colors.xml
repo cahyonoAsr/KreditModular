@@ -7,4 +7,40 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Full-screen Home Screen Payment Widget (Light Mode) -->
+    <color name="widget_outer_bg">#F2F6F4</color>
+    <color name="widget_outer_stroke">#2E0F6B54</color>
+    <color name="widget_balance_start">#0E6F57</color>
+    <color name="widget_balance_end">#188B6F</color>
+    <color name="widget_balance_stroke">#40FFFFFF</color>
+    <color name="widget_balance_caption">#D9FFFFFF</color>
+    <color name="widget_balance_text">#FFFFFFFF</color>
+    <color name="widget_panel_bg">#FCFEFD</color>
+    <color name="widget_panel_stroke">#260F6B54</color>
+    <color name="widget_text_primary">#14231F</color>
+    <color name="widget_text_secondary">#556862</color>
+    <color name="widget_primary">#0F765B</color>
+    <color name="widget_on_primary">#FFFFFFFF</color>
+    <color name="widget_filter_pill_bg">#EBF3F0</color>
+    <color name="widget_filter_pill_stroke">#300F765B</color>
+    <color name="widget_divider">#260F6B54</color>
+    <color name="widget_summary_bg">#DDF3EB</color>
+    <color name="widget_summary_stroke">#3B0F765B</color>
+    <color name="widget_summary_text">#123B30</color>
+    <color name="widget_row_bg">#FFFFFF</color>
+    <color name="widget_row_stroke">#240F6B54</color>
+    <color name="widget_progress_track">#240F765B</color>
+    <color name="widget_badge_daily_bg">#DFF6EE</color>
+    <color name="widget_badge_daily_text">#0A6C52</color>
+    <color name="widget_badge_weekly_bg">#FFF1D6</color>
+    <color name="widget_badge_weekly_text">#9A5B00</color>
+    <color name="widget_badge_monthly_bg">#E3ECFF</color>
+    <color name="widget_badge_monthly_text">#1E4C9A</color>
+    <color name="widget_badge_overdue_bg">#FDE2E4</color>
+    <color name="widget_badge_overdue_text">#B3261E</color>
+    <color name="widget_badge_today_bg">#FFF3CD</color>
+    <color name="widget_badge_today_text">#8C5300</color>
+    <color name="widget_badge_soon_bg">#E1F5F2</color>
+    <color name="widget_badge_soon_text">#0D6960</color>
 </resources>

@@ -12,4 +12,24 @@
     <string name="super_admin_monitor_channel_id">super_admin_realtime_monitor</string>
     <string name="super_admin_monitor_channel_name">Pemantau Real-Time Super User Utama</string>
     <string name="super_admin_monitor_channel_desc">Menjaga koneksi notifikasi langsung tetap aktif di latar belakang untuk Super User Utama</string>
+    <string name="widget_payment_label">Pembayaran Kredit (Full Layar)</string>
+    <string name="widget_payment_description">Pantau Total Belum Lunas, Target Bayar, dan bayar cicilan + cetak struk langsung dari layar utama Android.</string>
+    <string name="widget_total_unpaid_label">Total Belum Lunas</string>
+    <string name="widget_title_kredit">Pembayaran Kredit</string>
+    <string name="widget_title_piutang">Pembayaran Piutang</string>
+    <string name="widget_subtitle_unpaid_count">%1$d belum lunas</string>
+    <string name="widget_target_pay_all">Target Bayar (%1$d cicilan)</string>
+    <string name="widget_target_pay_period">Target Bayar %1$s (%2$d cicilan)</string>
+    <string name="widget_pay_button">Bayar</string>
+    <string name="widget_freq_daily">Harian</string>
+    <string name="widget_freq_weekly">Mingguan</string>
+    <string name="widget_freq_monthly">Bulanan</string>
+    <string name="widget_urgency_overdue">Telat</string>
+    <string name="widget_urgency_today">Hari Ini</string>
+    <string name="widget_urgency_soon">Segera</string>
+    <string name="widget_empty_all_kredit">Semua kredit sudah lunas</string>
+    <string name="widget_empty_all_piutang">Semua piutang sudah lunas</string>
+    <string name="widget_empty_period">Tidak ada tagihan %1$s yang belum lunas</string>
+    <string name="widget_empty_hint">Ketuk untuk membuka BukuKredit dan menyinkronkan data terbaru.</string>
+    <string name="widget_period_cd">Ganti filter periode tagihan</string>
 </resources>

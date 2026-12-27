@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Full-screen Home Screen Payment Widget (Dark Emerald Glass Mode matching Beranda) -->
+    <color name="widget_outer_bg">#EB181D1A</color>
+    <color name="widget_outer_stroke">#3380E2C6</color>
+    <color name="widget_balance_start">#2F6F5F</color>
+    <color name="widget_balance_end">#448C78</color>
+    <color name="widget_balance_stroke">#4DFFFFFF</color>
+    <color name="widget_balance_caption">#D9ECFFF9</color>
+    <color name="widget_balance_text">#FFFFFFFF</color>
+    <color name="widget_panel_bg">#E6212722</color>
+    <color name="widget_panel_stroke">#2EFFFFFF</color>
+    <color name="widget_text_primary">#EEF4F1</color>
+    <color name="widget_text_secondary">#B0BEB8</color>
+    <color name="widget_primary">#64BFA5</color>
+    <color name="widget_on_primary">#0B2920</color>
+    <color name="widget_filter_pill_bg">#2E3530</color>
+    <color name="widget_filter_pill_stroke">#38FFFFFF</color>
+    <color name="widget_divider">#29FFFFFF</color>
+    <color name="widget_summary_bg">#263D34</color>
+    <color name="widget_summary_stroke">#4564BFA5</color>
+    <color name="widget_summary_text">#D5ECE4</color>
+    <color name="widget_row_bg">#29302A</color>
+    <color name="widget_row_stroke">#24FFFFFF</color>
+    <color name="widget_progress_track">#2E64BFA5</color>
+    <color name="widget_badge_daily_bg">#143C32</color>
+    <color name="widget_badge_daily_text">#6FE4C1</color>
+    <color name="widget_badge_weekly_bg">#423112</color>
+    <color name="widget_badge_weekly_text">#FFCA68</color>
+    <color name="widget_badge_monthly_bg">#1C2D4F</color>
+    <color name="widget_badge_monthly_text">#95B8FF</color>
+    <color name="widget_badge_overdue_bg">#5A1F25</color>
+    <color name="widget_badge_overdue_text">#FFB4BC</color>
+    <color name="widget_badge_today_bg">#47330E</color>
+    <color name="widget_badge_today_text">#FFD479</color>
+    <color name="widget_badge_soon_bg">#1A3A36</color>
+    <color name="widget_badge_soon_text">#7ADFD3</color>
+</resources>

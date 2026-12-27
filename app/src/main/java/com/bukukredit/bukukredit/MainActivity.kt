@@ -240,6 +240,8 @@ import com.bukukredit.bukukredit.ui.theme.bottomBarOverlayClearanceFor
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import com.bukukredit.bukukredit.util.MasterSecurityManager
 import com.bukukredit.bukukredit.util.MasterSecurityPreferences
+import com.bukukredit.bukukredit.widget.HomePaymentWidgetProvider
+import com.bukukredit.bukukredit.widget.HomePaymentWidgetStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
@@ -275,6 +277,7 @@ class MainActivity : FragmentActivity() {
     private var pendingNotificationDestination by mutableStateOf<String?>(null)
     private var pendingNotificationChatSender by mutableStateOf<String?>(null)
     private var pendingAutoStartUpdateDownload by mutableStateOf(false)
+    private var pendingWidgetPayCreditId by mutableStateOf<String?>(null)
     private var lastAppliedScreenSecure: Boolean = false
     private var lastAppliedPrivacyCurtain: Boolean = true
     private var lastAppliedRecentsEnabled: Boolean? = null
@@ -396,6 +399,7 @@ class MainActivity : FragmentActivity() {
             ReminderNotificationHelper.EXTRA_AUTO_START_UPDATE_DOWNLOAD,
             false
         ) ?: false
+        pendingWidgetPayCreditId = intent?.getStringExtra(HomePaymentWidgetProvider.EXTRA_PAY_CREDIT_ID)
         volumeControlStream = AudioManager.STREAM_MUSIC
         val initialSyncAppearance = AppCustomizationStore.readSyncAppearance(applicationContext)
         val initialSyncSound = AppCustomizationStore.readSyncSoundPrefs(applicationContext)
@@ -788,6 +792,10 @@ class MainActivity : FragmentActivity() {
                                     pendingNotificationDestination = null
                                     pendingNotificationChatSender = null
                                     pendingAutoStartUpdateDownload = false
+                                },
+                                pendingWidgetPayCreditId = pendingWidgetPayCreditId,
+                                onConsumeWidgetPayCreditId = {
+                                    pendingWidgetPayCreditId = null
                                 }
                             )
 
@@ -859,6 +867,10 @@ class MainActivity : FragmentActivity() {
             pendingNotificationDestination = dest
             pendingNotificationChatSender = sender
             pendingAutoStartUpdateDownload = autoStartDownload
+        }
+        val widgetCreditId = intent.getStringExtra(HomePaymentWidgetProvider.EXTRA_PAY_CREDIT_ID)
+        if (!widgetCreditId.isNullOrBlank()) {
+            pendingWidgetPayCreditId = widgetCreditId
         }
     }
 
@@ -972,7 +984,9 @@ fun AppNavigation(
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
     onPreviewScreenCoverOption: (ResolvedCoverThemeOption) -> Unit = {},
-    onConsumeNotificationDestination: () -> Unit = {}
+    onConsumeNotificationDestination: () -> Unit = {},
+    pendingWidgetPayCreditId: String? = null,
+    onConsumeWidgetPayCreditId: () -> Unit = {}
 ) {
     val auth = Firebase.auth
     val authFlow = remember(auth) { AuthManager.authStateFlow(auth) }
@@ -1037,7 +1051,9 @@ fun AppNavigation(
                     onActiveStoreNameChanged = onActiveStoreNameChanged,
                     onLaunchScreenCoverNow = onLaunchScreenCoverNow,
                     onPreviewScreenCoverOption = onPreviewScreenCoverOption,
-                    onConsumeNotificationDestination = onConsumeNotificationDestination
+                    onConsumeNotificationDestination = onConsumeNotificationDestination,
+                    pendingWidgetPayCreditId = pendingWidgetPayCreditId,
+                    onConsumeWidgetPayCreditId = onConsumeWidgetPayCreditId
                 )
             }
         }
@@ -1093,7 +1109,9 @@ fun BukuKreditWorkspace(
     onActiveStoreNameChanged: (String) -> Unit = {},
     onLaunchScreenCoverNow: () -> Unit = {},
     onPreviewScreenCoverOption: (ResolvedCoverThemeOption) -> Unit = {},
-    onConsumeNotificationDestination: () -> Unit = {}
+    onConsumeNotificationDestination: () -> Unit = {},
+    pendingWidgetPayCreditId: String? = null,
+    onConsumeWidgetPayCreditId: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -1838,6 +1856,31 @@ fun BukuKreditWorkspace(
         }
     }
 
+    // Keep Android Home Screen Payment Widget synced in real time with workspace unpaid bills
+    LaunchedEffect(workspaceState, appearance.hideBalancesOnDashboard) {
+        val successData = (workspaceState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (successData.staffSession.isLoggedIn && successData.staffSession.firebaseUid == currentUserId) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    HomePaymentWidgetStore.syncFromWorkspaceData(
+                        context = context,
+                        data = successData,
+                        hideBalances = appearance.hideBalancesOnDashboard
+                    )
+                }
+            }
+        }
+    }
+
+    // Route direct "Bayar" tap from Android Home Screen Widget straight to Beranda Payment Dialog (+ Receipt Print)
+    LaunchedEffect(pendingWidgetPayCreditId, workspaceState) {
+        if (pendingWidgetPayCreditId.isNullOrBlank()) return@LaunchedEffect
+        val successData = (workspaceState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (successData.staffSession.isLoggedIn && successData.staffSession.firebaseUid == currentUserId) {
+            currentTab = AppTab.DASHBOARD
+        }
+    }
+
     // Automatically generate & store agreement PDF inside backup folder "Buku Kredit" upon credit creation
     LaunchedEffect(lastCreatedCreditForPdf) {
         val createdContract = lastCreatedCreditForPdf ?: return@LaunchedEffect
@@ -2336,6 +2379,8 @@ fun BukuKreditWorkspace(
                                     when (tab) {
                                         AppTab.DASHBOARD -> DashboardScreen(
                                             data = data,
+                                            pendingWidgetPayCreditId = pendingWidgetPayCreditId,
+                                            onConsumeWidgetPayCreditId = onConsumeWidgetPayCreditId,
                                             onOpenCredits = { selectTab(AppTab.CREDITS) },
                                             onOpenReports = { selectTab(AppTab.REPORTS) },
                                             onOpenSettings = { selectTab(AppTab.SETTINGS) },
