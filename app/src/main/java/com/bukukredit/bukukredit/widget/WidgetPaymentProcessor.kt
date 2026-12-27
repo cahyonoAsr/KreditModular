@@ -5,32 +5,92 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import com.bukukredit.bukukredit.data.firebase.BukuKreditRepository
 import com.bukukredit.bukukredit.data.firebase.FirestoreProvider
+import com.bukukredit.bukukredit.data.firebase.LocalFirstDeltaSyncEngine
 import com.bukukredit.bukukredit.data.firebase.NetworkSyncMonitor
 import com.bukukredit.bukukredit.data.firebase.configureAppCheck
+import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.CashflowEntry
 import com.bukukredit.bukukredit.data.model.CreditContract
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.UserProfile
+import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AppCustomizationStore
 import com.bukukredit.bukukredit.service.BluetoothPrinterInfo
 import com.bukukredit.bukukredit.service.BluetoothPrinterManager
 import com.bukukredit.bukukredit.service.BluetoothThermalPrinterService
 import com.bukukredit.bukukredit.service.DiscoveredBluetoothDevice
+import com.bukukredit.bukukredit.ui.screens.isCreditPaidOff
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Self-contained background engine enabling full installment payment recording (Cloud Firestore
- * + optimistic offline cache) and Bluetooth ESC/POS thermal receipt printing directly from the
- * Home Screen AppWidget without launching MainActivity.
+ * Self-contained background engine enabling live cache refresh, installment payment recording
+ * (Cloud Firestore + optimistic offline cache), and bounded-timeout Bluetooth ESC/POS thermal
+ * receipt printing directly inside the Home Screen AppWidget without launching MainActivity.
  */
 object WidgetPaymentProcessor {
+
+    private const val BT_PRINT_TIMEOUT_MS = 7_000L
 
     data class ProcessOutcome(
         val success: Boolean,
         val receipt: WidgetReceiptRecord? = null,
         val message: String
     )
+
+    suspend fun refreshSnapshotFromCacheOrFirestore(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        return runCatching {
+            runCatching { configureAppCheck(appCtx, null) }
+            val wsCtx = resolveEffectiveWorkspaceContext(appCtx)
+            val wsId = wsCtx.workspaceId
+            if (wsId.isBlank()) return@runCatching false
+
+            val db = FirestoreProvider.getDatabase(appCtx)
+            val hydratedCtx = hydrateStoreProfileFromFirestore(appCtx, db, wsCtx)
+            val appMode = AppCustomizationStore.readSyncAppMode(appCtx)
+            val hideBalances = AppCustomizationStore.readSyncAppearance(appCtx).hideBalancesOnDashboard
+            val netOnline = NetworkSyncMonitor(appCtx).checkCurrentlyOnline()
+
+            val creditsRef = db.collection("users").document(wsId).collection("credits")
+            val snap = withTimeoutOrNull(800L) {
+                runCatching { creditsRef.get(Source.CACHE).await() }.getOrNull()
+            }?.takeIf { !it.isEmpty }
+                ?: if (netOnline && !hydratedCtx.isLocalMasterSession) {
+                    withTimeoutOrNull(2_500L) {
+                        runCatching { creditsRef.get().await() }.getOrNull()
+                    }
+                } else {
+                    null
+                } ?: return@runCatching false
+
+            val allCredits = snap.documents.mapNotNull { doc ->
+                runCatching { doc.toObject(CreditContract::class.java)?.copy(id = doc.id) }.getOrNull()
+            }
+            val modeCredits = allCredits.filter { it.appModeEnum() == appMode }
+            val outstanding = modeCredits
+                .filter { !isCreditPaidOff(it) }
+                .sumOf { it.remainingBalance.coerceAtLeast(0L) }
+
+            HomePaymentWidgetStore.saveResolvedCacheSnapshot(
+                context = appCtx,
+                credits = modeCredits,
+                isHutangMode = appMode == AppOperatingMode.HUTANG_PIUTANG,
+                totalOutstandingReceivables = outstanding,
+                hideBalances = hideBalances,
+                wsCtx = hydratedCtx
+            )
+            true
+        }.getOrDefault(false)
+    }
 
     suspend fun executePayment(
         context: Context,
@@ -46,7 +106,7 @@ object WidgetPaymentProcessor {
                 message = "Data tagihan tidak ditemukan atau sudah lunas."
             )
 
-        val wsCtx = HomePaymentWidgetStore.loadWorkspaceContext(appCtx)
+        val wsCtx = resolveEffectiveWorkspaceContext(appCtx, row)
         val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
         val isLocalMaster = wsCtx.isLocalMasterSession ||
             (authUser == null && wsCtx.currentUserId == StaffAuthConstants.LOCAL_MASTER_UID)
@@ -54,7 +114,7 @@ object WidgetPaymentProcessor {
         if (authUser == null && !isLocalMaster) {
             return ProcessOutcome(
                 success = false,
-                message = "Sesi akun belum aktif. Ketuk tombol buka aplikasi di pojok kanan atas."
+                message = "Sesi akun belum aktif. Ketuk ikon pojok kanan atas untuk masuk."
             )
         }
 
@@ -92,7 +152,7 @@ object WidgetPaymentProcessor {
         if (targetUserId.isBlank()) {
             return ProcessOutcome(
                 success = false,
-                message = "Workspace belum tersinkron. Ketuk tombol buka aplikasi di pojok kanan atas."
+                message = "Workspace belum tersinkron. Ketuk ikon pojok kanan atas."
             )
         }
 
@@ -131,13 +191,22 @@ object WidgetPaymentProcessor {
             entry = entry
         )
 
-        val profile = wsCtx.toReceiptProfile()
+        val hydratedCtx = hydrateStoreProfileFromFirestore(appCtx, db, wsCtx.copy(workspaceId = targetUserId))
+        val profile = hydratedCtx.toReceiptProfile()
+        val postPayContract = contract.copy(
+            paidInstallments = entry.installmentNumber.coerceAtMost(contract.totalInstallments.coerceAtLeast(1L)),
+            paidInstallmentsAmount = contract.paidInstallmentsAmount + entry.amount,
+            remainingBalance = entry.remainingAfterPayment,
+            nextDueDateMillis = entry.nextDueDateMillis.takeIf { it > 0L } ?: contract.nextDueDateMillis,
+            finalDueDateMillis = entry.finalDueDateMillis.takeIf { it > 0L } ?: contract.effectiveFinalDueDateMillis()
+        )
+
         val (printedOk, printerStatusMsg) = if (printAfterPay) {
             printEntryOverBluetooth(
                 context = appCtx,
                 entry = entry,
                 profile = profile,
-                relatedCredit = contract
+                relatedCredit = postPayContract
             )
         } else {
             false to "Pembayaran tersimpan. Siap dicetak kapan saja."
@@ -145,10 +214,13 @@ object WidgetPaymentProcessor {
 
         val receiptRecord = WidgetReceiptRecord.fromPaymentResult(
             entry = entry,
-            credit = contract,
+            credit = postPayContract,
             storeName = profile.storeName,
             printerMessage = printerStatusMsg,
-            printedSuccessfully = printedOk
+            printedSuccessfully = printedOk,
+            storePhone = profile.storePhone,
+            storeAddress = profile.storeAddress,
+            receiptFooterNote = profile.receiptFooterNote
         )
         HomePaymentWidgetStore.saveLastReceipt(appCtx, receiptRecord)
 
@@ -173,10 +245,13 @@ object WidgetPaymentProcessor {
                 success = false,
                 message = "Belum ada struk transaksi untuk dicetak."
             )
-        val wsCtx = HomePaymentWidgetStore.loadWorkspaceContext(appCtx)
-        val profile = wsCtx.toReceiptProfile().copy(
-            storeName = lastReceipt.storeName.ifBlank { wsCtx.storeName }
-        )
+        val baseCtx = resolveEffectiveWorkspaceContext(appCtx)
+        val effectiveWsId = baseCtx.workspaceId.ifBlank { lastReceipt.userId }
+        val wsCtx = runCatching {
+            val db = FirestoreProvider.getDatabase(appCtx)
+            hydrateStoreProfileFromFirestore(appCtx, db, baseCtx.copy(workspaceId = effectiveWsId))
+        }.getOrDefault(baseCtx)
+        val profile = lastReceipt.toReceiptProfile(wsCtx)
         val entry = lastReceipt.toCashflowEntry()
         val contract = lastReceipt.toRelatedCreditContract()
 
@@ -188,6 +263,10 @@ object WidgetPaymentProcessor {
         )
 
         val updatedReceipt = lastReceipt.copy(
+            storeName = profile.storeName,
+            storePhone = profile.storePhone,
+            storeAddress = profile.storeAddress,
+            receiptFooterNote = profile.receiptFooterNote,
             printerMessage = printerMsg,
             printedSuccessfully = printedOk
         )
@@ -209,14 +288,14 @@ object WidgetPaymentProcessor {
                 return Result.failure(IllegalStateException("Perangkat tidak mendukung Bluetooth."))
             }
             if (!printerManager.hasPermissions()) {
-                return Result.failure(IllegalStateException("Izin Bluetooth belum aktif. Buka izin lewat tombol di pojok kanan atas."))
+                return Result.failure(IllegalStateException("Izin Bluetooth belum aktif. Atur izin di aplikasi."))
             }
             if (!printerManager.isBluetoothEnabled()) {
                 return Result.failure(IllegalStateException("Bluetooth HP sedang mati. Nyalakan Bluetooth terlebih dahulu."))
             }
             val paired = getSortedPairedPrinters(appCtx)
             if (paired.isEmpty()) {
-                return Result.failure(IllegalStateException("Belum ada printer Bluetooth terpasang. Pasangkan printer di pengaturan Bluetooth HP."))
+                return Result.failure(IllegalStateException("Belum ada printer terpasang. Pasangkan printer di Bluetooth HP."))
             }
             val currentAddr = printerManager.settingsFlow.value.savedPrinter?.address
             val currentIdx = paired.indexOfFirst { it.address.equals(currentAddr, ignoreCase = true) }
@@ -230,11 +309,95 @@ object WidgetPaymentProcessor {
     }
 
     fun currentSavedPrinterLabel(context: Context): String {
-        val printer = runCatching {
-            BluetoothPrinterManager(context.applicationContext).settingsFlow.value.savedPrinter
-        }.getOrNull()
+        val printer = BluetoothPrinterManager.readSavedPrinterSync(context)
         return printer?.name?.takeIf { it.isNotBlank() }
             ?: "Belum dipilih (ketuk Ganti)"
+    }
+
+    private fun resolveEffectiveWorkspaceContext(
+        context: Context,
+        row: HomeWidgetCreditRow? = null
+    ): WidgetWorkspaceContext {
+        val stored = HomePaymentWidgetStore.loadWorkspaceContext(context)
+        val staffSession = AppCustomizationStore.readSyncStaffSession(context)
+        val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+
+        val resolvedUid = stored.currentUserId
+            .ifBlank { authUser?.uid.orEmpty() }
+            .ifBlank { staffSession.firebaseUid }
+
+        val resolvedWsId = stored.workspaceId
+            .ifBlank { row?.userId.orEmpty() }
+            .ifBlank { LocalFirstDeltaSyncEngine.getLastResolvedWorkspaceId(resolvedUid) }
+            .ifBlank { resolvedUid }
+
+        val resolvedOwnerId = stored.ownerAccountId
+            .ifBlank { row?.ownerAccountId.orEmpty() }
+            .ifBlank {
+                when (staffSession.role) {
+                    WorkspaceRole.SUPER_USER -> StaffAuthConstants.SUPER_USER_ACCOUNT_ID
+                    WorkspaceRole.USER -> staffSession.staffAccountId.ifBlank { StaffAuthConstants.SUPER_USER_ACCOUNT_ID }
+                    WorkspaceRole.COLEKTOR -> staffSession.parentAccountId.ifBlank { StaffAuthConstants.SUPER_USER_ACCOUNT_ID }
+                }
+            }
+
+        val resolvedActorId = stored.actorAccountId
+            .ifBlank { staffSession.staffAccountId.ifBlank { StaffAuthConstants.SUPER_USER_ACCOUNT_ID } }
+
+        val resolvedActorName = stored.actorDisplayName
+            .ifBlank { staffSession.displayName }
+            .ifBlank { authUser?.displayName.orEmpty() }
+            .ifBlank { "Petugas" }
+
+        val isLocalMaster = stored.isLocalMasterSession ||
+            (authUser == null && staffSession.firebaseUid == StaffAuthConstants.LOCAL_MASTER_UID)
+
+        return stored.copy(
+            workspaceId = resolvedWsId,
+            ownerAccountId = resolvedOwnerId,
+            actorAccountId = resolvedActorId,
+            actorDisplayName = resolvedActorName,
+            currentUserId = resolvedUid,
+            actorEmail = stored.actorEmail.ifBlank { authUser?.email.orEmpty() },
+            isLocalMasterSession = isLocalMaster
+        )
+    }
+
+    private suspend fun hydrateStoreProfileFromFirestore(
+        context: Context,
+        db: com.google.firebase.firestore.FirebaseFirestore,
+        baseCtx: WidgetWorkspaceContext
+    ): WidgetWorkspaceContext {
+        val wsId = baseCtx.workspaceId
+        if (wsId.isBlank()) return baseCtx
+        val needsStoreInfo = baseCtx.storeName.isBlank() ||
+            baseCtx.storeName == "BukuKredit" ||
+            baseCtx.storePhone.isBlank() ||
+            baseCtx.storeAddress.isBlank()
+        val userDocRef = db.collection("users").document(wsId)
+        val profileSnap = withTimeoutOrNull(600L) {
+            runCatching { userDocRef.get(Source.CACHE).await() }.getOrNull()
+        }?.takeIf { it.exists() }
+            ?: if (needsStoreInfo && !baseCtx.isLocalMasterSession && NetworkSyncMonitor(context).checkCurrentlyOnline()) {
+                withTimeoutOrNull(1_500L) {
+                    runCatching { userDocRef.get().await() }.getOrNull()
+                }
+            } else {
+                null
+            }
+
+        val profile = profileSnap?.let { runCatching { it.toObject(UserProfile::class.java) }.getOrNull() }
+            ?: return baseCtx
+
+        val merged = baseCtx.copy(
+            storeName = profile.storeName.takeIf { it.isNotBlank() } ?: baseCtx.storeName,
+            storePhone = profile.storePhone.takeIf { it.isNotBlank() } ?: baseCtx.storePhone,
+            storeAddress = profile.storeAddress.takeIf { it.isNotBlank() } ?: baseCtx.storeAddress,
+            receiptFooterNote = profile.receiptFooterNote.takeIf { it.isNotBlank() }
+                ?: baseCtx.receiptFooterNote.ifBlank { WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER }
+        )
+        HomePaymentWidgetStore.saveWorkspaceContext(context, merged)
+        return merged
     }
 
     @SuppressLint("MissingPermission")
@@ -271,14 +434,23 @@ object WidgetPaymentProcessor {
             }
 
             val receiptPrefs = AppCustomizationStore.readSyncReceiptDisplay(context)
-            val result = printerManager.printReceipt(
-                printerAddress = targetPrinter.address,
-                entry = entry,
-                profile = profile,
-                relatedCredit = relatedCredit,
-                nextDueDateMillis = entry.nextDueDateMillis,
-                receiptPrefs = receiptPrefs
-            )
+            val printJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).async {
+                printerManager.printReceipt(
+                    printerAddress = targetPrinter.address,
+                    entry = entry,
+                    profile = profile,
+                    relatedCredit = relatedCredit,
+                    nextDueDateMillis = entry.nextDueDateMillis,
+                    receiptPrefs = receiptPrefs
+                )
+            }
+            val result = withTimeoutOrNull(BT_PRINT_TIMEOUT_MS) {
+                printJob.await()
+            }
+            if (result == null) {
+                printJob.cancel()
+                return false to "Koneksi ke ${targetPrinter.name} timeout. Pastikan printer menyala lalu tekan Cetak Lagi."
+            }
             result.fold(
                 onSuccess = { true to "Struk tercetak ke ${targetPrinter.name}" },
                 onFailure = { err ->
@@ -286,7 +458,9 @@ object WidgetPaymentProcessor {
                 }
             )
         } finally {
-            runCatching { printerManager.release() }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching { printerManager.release() }
+            }
         }
     }
 

@@ -149,6 +149,8 @@
             android:label="@string/widget_payment_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_CYCLE_PERIOD" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_REFRESH_WIDGET" />
                 <action android:name="com.bukukredit.bukukredit.widget.ACTION_OPEN_PAY_PANEL" />

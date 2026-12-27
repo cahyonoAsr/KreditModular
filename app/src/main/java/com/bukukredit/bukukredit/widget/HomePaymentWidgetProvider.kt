@@ -39,6 +39,21 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
     ) {
         appWidgetIds.forEach { widgetId ->
             updateAppWidget(context, appWidgetManager, widgetId)
+            appWidgetManager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_payment_list)
+        }
+        if (HomePaymentWidgetStore.loadSnapshot(context).items.isEmpty()) {
+            val appCtx = context.applicationContext
+            val pendingResult = goAsync()
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try {
+                    if (WidgetPaymentProcessor.refreshSnapshotFromCacheOrFirestore(appCtx)) {
+                        requestRefreshAll(appCtx)
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    pendingResult.finish()
+                }
+            }
         }
     }
 
@@ -69,6 +84,22 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
         val manager = AppWidgetManager.getInstance(context)
 
         when (action) {
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_BOOT_COMPLETED -> {
+                requestRefreshAll(context)
+                val appCtx = context.applicationContext
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        WidgetPaymentProcessor.refreshSnapshotFromCacheOrFirestore(appCtx)
+                    } catch (_: Throwable) {
+                    } finally {
+                        requestRefreshAll(appCtx)
+                        pendingResult.finish()
+                    }
+                }
+            }
+
             ACTION_CYCLE_PERIOD -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
                 HomePaymentWidgetStore.cyclePeriod(context, appWidgetId)
@@ -82,10 +113,21 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                     HomePaymentWidgetStore.saveInteractiveState(
                         context,
                         appWidgetId,
-                        state.copy(isBusy = false)
+                        state.copy(isBusy = false, busyStartedAtMillis = 0L)
                     )
                 }
                 requestRefreshAll(context)
+                val appCtx = context.applicationContext
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        WidgetPaymentProcessor.refreshSnapshotFromCacheOrFirestore(appCtx)
+                    } catch (_: Throwable) {
+                    } finally {
+                        requestRefreshAll(appCtx)
+                        pendingResult.finish()
+                    }
+                }
             }
 
             ACTION_OPEN_PAY_PANEL -> {
@@ -114,6 +156,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                             payFullRemaining = false,
                             paymentMethod = PaymentMethod.TUNAI,
                             isBusy = false,
+                            busyStartedAtMillis = 0L,
                             statusMessage = "",
                             statusIsError = false
                         )
@@ -124,8 +167,6 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
 
             ACTION_BACK_TO_LIST -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
-                val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-                if (current.isBusy) return
                 HomePaymentWidgetStore.saveInteractiveState(
                     context,
                     appWidgetId,
@@ -144,6 +185,8 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                     WidgetInteractiveState(
                         stage = WidgetStage.RECEIPT,
                         selectedCreditId = last.creditId,
+                        isBusy = false,
+                        busyStartedAtMillis = 0L,
                         statusMessage = last.printerMessage,
                         statusIsError = false
                     )
@@ -168,7 +211,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             ACTION_PAY_FULL -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
                 val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-                if (current.isBusy) return
+                if (current.isCurrentlyBusy()) return
                 HomePaymentWidgetStore.saveInteractiveState(
                     context,
                     appWidgetId,
@@ -184,7 +227,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             ACTION_SELECT_METHOD -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
                 val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-                if (current.isBusy) return
+                if (current.isCurrentlyBusy()) return
                 val method = PaymentMethod.fromRaw(
                     intent.getStringExtra(EXTRA_PAYMENT_METHOD) ?: PaymentMethod.TUNAI.name
                 )
@@ -203,7 +246,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             ACTION_CYCLE_PRINTER -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
                 val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-                if (current.isBusy) return
+                if (current.isCurrentlyBusy()) return
                 val appCtx = context.applicationContext
                 val pendingResult = goAsync()
                 CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -213,20 +256,36 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                         val updated = res.fold(
                             onSuccess = { printer ->
                                 latest.copy(
+                                    isBusy = false,
+                                    busyStartedAtMillis = 0L,
                                     statusMessage = "Printer dipilih: ${printer.name}",
                                     statusIsError = false
                                 )
                             },
                             onFailure = { err ->
                                 latest.copy(
+                                    isBusy = false,
+                                    busyStartedAtMillis = 0L,
                                     statusMessage = err.localizedMessage ?: "Gagal memilih printer.",
                                     statusIsError = true
                                 )
                             }
                         )
                         HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, updated)
-                        updateAppWidget(appCtx, AppWidgetManager.getInstance(appCtx), appWidgetId)
+                    } catch (t: Throwable) {
+                        val latest = HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId)
+                        HomePaymentWidgetStore.saveInteractiveState(
+                            appCtx,
+                            appWidgetId,
+                            latest.copy(
+                                isBusy = false,
+                                busyStartedAtMillis = 0L,
+                                statusMessage = t.localizedMessage ?: "Gagal memeriksa printer Bluetooth.",
+                                statusIsError = true
+                            )
+                        )
                     } finally {
+                        updateAppWidget(appCtx, AppWidgetManager.getInstance(appCtx), appWidgetId)
                         pendingResult.finish()
                     }
                 }
@@ -236,7 +295,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             ACTION_EXECUTE_PAY_ONLY -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
                 val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-                if (current.isBusy) return
+                if (current.isCurrentlyBusy()) return
                 val printAfterPay = action == ACTION_EXECUTE_PAY_AND_PRINT
                 val appCtx = context.applicationContext
 
@@ -245,6 +304,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                     appWidgetId,
                     current.copy(
                         isBusy = true,
+                        busyStartedAtMillis = System.currentTimeMillis(),
                         statusMessage = if (printAfterPay) {
                             "Mencatat pembayaran & mencetak struk..."
                         } else {
@@ -268,19 +328,29 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                                 stage = WidgetStage.RECEIPT,
                                 selectedCreditId = outcome.receipt.creditId,
                                 isBusy = false,
+                                busyStartedAtMillis = 0L,
                                 statusMessage = outcome.message,
                                 statusIsError = printAfterPay && !outcome.receipt.printedSuccessfully
                             )
                         } else {
                             HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId).copy(
                                 isBusy = false,
+                                busyStartedAtMillis = 0L,
                                 statusMessage = outcome.message,
                                 statusIsError = true
                             )
                         }
                         HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, nextState)
-                        requestRefreshAll(appCtx)
+                    } catch (t: Throwable) {
+                        val fallback = HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId).copy(
+                            isBusy = false,
+                            busyStartedAtMillis = 0L,
+                            statusMessage = t.localizedMessage ?: "Gagal memproses pembayaran.",
+                            statusIsError = true
+                        )
+                        HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, fallback)
                     } finally {
+                        requestRefreshAll(appCtx)
                         pendingResult.finish()
                     }
                 }
@@ -289,7 +359,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             ACTION_PRINT_LAST_RECEIPT -> {
                 if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
                 val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-                if (current.isBusy) return
+                if (current.isCurrentlyBusy()) return
                 val appCtx = context.applicationContext
 
                 HomePaymentWidgetStore.saveInteractiveState(
@@ -297,6 +367,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                     appWidgetId,
                     current.copy(
                         isBusy = true,
+                        busyStartedAtMillis = System.currentTimeMillis(),
                         statusMessage = "Menghubungkan Bluetooth & mencetak struk...",
                         statusIsError = false
                     )
@@ -310,12 +381,22 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                         val updated = HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId).copy(
                             stage = WidgetStage.RECEIPT,
                             isBusy = false,
+                            busyStartedAtMillis = 0L,
                             statusMessage = outcome.message,
                             statusIsError = !outcome.success
                         )
                         HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, updated)
-                        updateAppWidget(appCtx, AppWidgetManager.getInstance(appCtx), appWidgetId)
+                    } catch (t: Throwable) {
+                        val updated = HomePaymentWidgetStore.loadInteractiveState(appCtx, appWidgetId).copy(
+                            stage = WidgetStage.RECEIPT,
+                            isBusy = false,
+                            busyStartedAtMillis = 0L,
+                            statusMessage = t.localizedMessage ?: "Gagal mencetak struk Bluetooth.",
+                            statusIsError = true
+                        )
+                        HomePaymentWidgetStore.saveInteractiveState(appCtx, appWidgetId, updated)
                     } finally {
+                        updateAppWidget(appCtx, AppWidgetManager.getInstance(appCtx), appWidgetId)
                         pendingResult.finish()
                     }
                 }
@@ -331,7 +412,7 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         val current = HomePaymentWidgetStore.loadInteractiveState(context, appWidgetId)
-        if (current.isBusy) return
+        if (current.isCurrentlyBusy()) return
         val snapshot = HomePaymentWidgetStore.loadSnapshot(context)
         val row = HomePaymentWidgetStore.findRow(snapshot, current.selectedCreditId) ?: return
         val maxSteps = row.maxInstallmentSteps()
@@ -496,11 +577,6 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
             // 5. Bind STAGE 1: Customer List
             if (lastReceipt != null && effectiveStage == WidgetStage.LIST) {
                 views.setViewVisibility(R.id.widget_last_receipt_bar, View.VISIBLE)
-                views.setInt(
-                    R.id.widget_last_receipt_icon,
-                    "setColorFilter",
-                    context.getColor(R.color.widget_primary)
-                )
                 views.setTextViewText(
                     R.id.widget_last_receipt_summary,
                     "Struk: ${lastReceipt.customerName} • ${FormatUtils.formatRupiah(lastReceipt.amount)}"
@@ -608,7 +684,6 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                 }
             )
 
-            // Style Full-Pay Toggle
             views.setInt(
                 R.id.widget_pay_full_btn,
                 "setBackgroundResource",
@@ -619,22 +694,10 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                 context.getColor(if (state.payFullRemaining) R.color.widget_on_primary else R.color.widget_primary)
             )
 
-            // Style 3 Payment Method Chips
             styleMethodChip(context, views, R.id.widget_method_tunai, state.paymentMethod == PaymentMethod.TUNAI)
             styleMethodChip(context, views, R.id.widget_method_transfer, state.paymentMethod == PaymentMethod.TRANSFER)
             styleMethodChip(context, views, R.id.widget_method_qris, state.paymentMethod == PaymentMethod.QRIS)
 
-            // Printer Info & Icon Tint
-            views.setInt(
-                R.id.widget_pay_printer_icon,
-                "setColorFilter",
-                context.getColor(R.color.widget_primary)
-            )
-            views.setInt(
-                R.id.widget_pay_print_btn_icon,
-                "setColorFilter",
-                context.getColor(R.color.widget_on_primary)
-            )
             views.setTextViewText(R.id.widget_pay_printer_name, "Printer: $printerLabel")
         }
 
@@ -704,21 +767,11 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                 "Petugas: ${receipt.recordedByName.ifBlank { "Petugas" }}"
             )
 
-            views.setInt(
-                R.id.widget_rcp_printer_icon,
-                "setColorFilter",
-                context.getColor(R.color.widget_primary)
-            )
-            views.setInt(
-                R.id.widget_rcp_print_btn_icon,
-                "setColorFilter",
-                context.getColor(R.color.widget_on_primary)
-            )
             views.setTextViewText(R.id.widget_rcp_printer_name, "Printer: $printerLabel")
             views.setTextViewText(
                 R.id.widget_rcp_print_btn_label,
                 context.getString(
-                    if (state.isBusy) R.string.widget_reprint_receipt
+                    if (state.isCurrentlyBusy()) R.string.widget_reprint_receipt
                     else if (receipt.printedSuccessfully) R.string.widget_reprint_receipt
                     else R.string.widget_print_receipt
                 )

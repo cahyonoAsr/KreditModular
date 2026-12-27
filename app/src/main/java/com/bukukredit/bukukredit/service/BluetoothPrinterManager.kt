@@ -88,6 +88,19 @@ class BluetoothPrinterManager(context: Context) {
             )
         }
 
+        fun readSavedPrinterSync(context: Context): BluetoothPrinterInfo? {
+            return runCatching {
+                val kv = MmkvEngine.bucket(context.applicationContext, MMKV_PRINTER_ID)
+                val addr = kv.getStringOrNull(KEY_SAVED_ADDR)
+                val name = kv.getStringOrNull(KEY_SAVED_NAME)
+                if (!addr.isNullOrBlank()) {
+                    BluetoothPrinterInfo(name ?: "Printer Thermal", addr)
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+
         fun requiredPermissions(): Array<String> = PrinterManager.requiredPermissions()
     }
 

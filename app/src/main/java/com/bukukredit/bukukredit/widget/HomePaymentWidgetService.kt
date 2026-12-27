@@ -136,6 +136,7 @@ private class HomePaymentWidgetRemoteViewsFactory(
 
         // Fill-in intent for Bayar button & row click -> opens inline payment panel inside the widget (never opens MainActivity)
         val fillInIntent = Intent().apply {
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             putExtra(HomePaymentWidgetProvider.EXTRA_PAY_CREDIT_ID, row.creditId)
         }
         rv.setOnClickFillInIntent(R.id.widget_item_pay_button, fillInIntent)

@@ -111,12 +111,18 @@ object ThermalReceiptFormatter {
     fun formatTwoColumn(left: String, right: String, maxCols: Int): List<String> {
         val l = sanitizeAscii(left)
         val r = sanitizeAscii(right)
-        return if (l.length + 1 + r.length <= maxCols) {
-            val spaces = (maxCols - l.length - r.length).coerceAtLeast(1)
-            listOf(l + " ".repeat(spaces) + r)
-        } else {
-            val pad = (maxCols - r.length).coerceAtLeast(0)
-            listOf(l.take(maxCols), " ".repeat(pad) + r.take(maxCols))
+        return when {
+            l.length + 1 + r.length <= maxCols -> {
+                val spaces = (maxCols - l.length - r.length).coerceAtLeast(1)
+                listOf(l + " ".repeat(spaces) + r)
+            }
+            r.length <= maxCols -> {
+                val pad = (maxCols - r.length).coerceAtLeast(0)
+                listOf(l.take(maxCols), " ".repeat(pad) + r)
+            }
+            else -> {
+                listOf(l.take(maxCols)) + wrapLines(r, maxCols)
+            }
         }
     }
 
@@ -157,7 +163,7 @@ object ThermalReceiptFormatter {
             sb.appendLine(doubleDivider)
         }
         if (receiptPrefs.isElementVisible(ReceiptElementId.RECEIPT_NUMBER)) {
-            sb.appendLine("No. Kwitansi : ${entry.receiptNumber}")
+            sb.appendLine("No. Struk    : ${entry.receiptNumber}")
         }
         if (receiptPrefs.isElementVisible(ReceiptElementId.DATE)) {
             sb.appendLine("Tanggal      : ${FormatUtils.formatDateTime(entry.paidAtMillis)}")
@@ -180,9 +186,7 @@ object ThermalReceiptFormatter {
             entry.entryTypeEnum() == EntryType.INSTALLMENT &&
             entry.totalInstallments > 0
         ) {
-            sb.appendLine(
-                "${if (isHutang) "Angsuran Ke " else "Cicilan Ke  "} : ${entry.installmentNumber} / ${entry.totalInstallments}"
-            )
+            sb.appendLine("Angsuran     : Ke-${entry.installmentNumber} / ${entry.totalInstallments}")
         }
         if (receiptPrefs.isElementVisible(ReceiptElementId.PAYMENT_METHOD)) {
             sb.appendLine("Metode       : ${entry.paymentMethodEnum().labelId}")
@@ -194,15 +198,19 @@ object ThermalReceiptFormatter {
         val showBillingSection = entry.creditId.isNotBlank() &&
             receiptPrefs.hasAnyVisibleInSection(ReceiptElementSection.BILLING)
         if (showBillingSection && relatedCredit != null) {
-            val totalPaidToHere = (relatedCredit.totalPrice - entry.remainingAfterPayment)
-                .coerceIn(0L, relatedCredit.totalPrice)
+            val effectiveTotalPrice = relatedCredit.totalPrice.takeIf { it > 0L }
+                ?: (relatedCredit.principalFinanced + relatedCredit.downPayment)
+                    .takeIf { it > 0L }
+                ?: (relatedCredit.paidInstallmentsAmount + entry.remainingAfterPayment + relatedCredit.downPayment)
+            val totalPaidToHere = (effectiveTotalPrice - entry.remainingAfterPayment)
+                .coerceIn(0L, effectiveTotalPrice)
             sb.appendLine(divider)
             if (receiptPrefs.isElementVisible(ReceiptElementId.BILLING_HEADER)) {
                 sb.appendLine(if (isHutang) "DETAIL TAGIHAN HUTANG PIUTANG" else "DETAIL TAGIHAN KREDIT")
             }
             if (receiptPrefs.isElementVisible(ReceiptElementId.TOTAL_CREDIT)) {
                 sb.appendLine(
-                    "${if (isHutang) "Total Pinjam" else "Total Kredit"} : ${FormatUtils.formatRupiah(relatedCredit.totalPrice)}"
+                    "${if (isHutang) "Total Pinjam" else "Total Kredit"} : ${FormatUtils.formatRupiah(effectiveTotalPrice)}"
                 )
             }
             if (receiptPrefs.isElementVisible(ReceiptElementId.DOWN_PAYMENT) && relatedCredit.downPayment > 0L) {
@@ -235,13 +243,13 @@ object ThermalReceiptFormatter {
             sb.appendLine(divider)
         }
         if (receiptPrefs.isElementVisible(ReceiptElementId.PAID_AMOUNT)) {
-            sb.appendLine("DIBAYAR SKRG : ${FormatUtils.formatRupiah(entry.amount)}")
+            sb.appendLine("DIBAYAR      : ${FormatUtils.formatRupiah(entry.amount)}")
         }
         if (entry.creditId.isNotBlank()) {
             val isPaidOff = entry.remainingAfterPayment == 0L
             if (receiptPrefs.isElementVisible(ReceiptElementId.REMAINING_BALANCE)) {
                 val statusText = if (isPaidOff) "LUNAS (Rp 0)" else FormatUtils.formatRupiah(entry.remainingAfterPayment)
-                sb.appendLine("${if (isHutang) "SISA HUTANG " else "SISA SALDO  "} : $statusText")
+                sb.appendLine("${if (isHutang) "Sisa Hutang " else "Sisa Saldo  "} : $statusText")
             }
             if (receiptPrefs.isElementVisible(ReceiptElementId.REMAINING_INSTALLMENTS) &&
                 entry.entryTypeEnum() == EntryType.INSTALLMENT &&
@@ -249,7 +257,7 @@ object ThermalReceiptFormatter {
             ) {
                 val remainingCount = (entry.totalInstallments - entry.installmentNumber).coerceAtLeast(0L)
                 sb.appendLine(
-                    "${if (isHutang) "SISA ANGSUR " else "SISA CICILAN"} : ${if (isPaidOff) "0x (Lunas)" else "${remainingCount}x lagi"}"
+                    "${if (isHutang) "Sisa Angsur " else "Sisa Cicilan"} : ${if (isPaidOff) "0x (Lunas)" else "${remainingCount}x lagi"}"
                 )
             }
             if (receiptPrefs.isElementVisible(ReceiptElementId.NEXT_DUE_DATE)) {
@@ -267,9 +275,8 @@ object ThermalReceiptFormatter {
         }
         if (receiptPrefs.isElementVisible(ReceiptElementId.FOOTER_NOTE)) {
             val footerNote = profile?.receiptFooterNote?.takeIf { it.isNotBlank() }
-                ?: "Simpan kwitansi digital ini sebagai bukti yang sah"
+                ?: "Simpan Kwitansi Digital Ini Sebagai Bukti Yang Sah"
             sb.appendLine(doubleDivider)
-            sb.appendLine("Terima kasih atas kepercayaan Anda")
             sb.appendLine(footerNote)
         }
         return sb.toString()
@@ -369,16 +376,16 @@ object ThermalReceiptFormatter {
             line("KWITANSI HUTANG PIUTANG")
         }
         if (hasEscHeader) {
-            line(doubleDivider)
+            line(divider)
         }
 
         // Transaction Info
         raw(CMD_ALIGN_LEFT)
         if (prefs.isElementVisible(ReceiptElementId.RECEIPT_NUMBER)) {
-            twoCol("No. Struk:", entry.receiptNumber)
+            twoCol("No. Struk", entry.receiptNumber)
         }
         if (prefs.isElementVisible(ReceiptElementId.DATE)) {
-            twoCol("Tanggal:", FormatUtils.formatDateTime(entry.paidAtMillis))
+            twoCol("Tanggal", FormatUtils.formatDateTime(entry.paidAtMillis))
         }
         val entryKindLabel = when {
             isHutang && entry.entryTypeEnum() == EntryType.INSTALLMENT -> "Angsuran Hutang"
@@ -386,28 +393,28 @@ object ThermalReceiptFormatter {
             else -> entry.entryTypeEnum().labelId
         }
         if (prefs.isElementVisible(ReceiptElementId.ENTRY_TYPE)) {
-            twoCol("Jenis:", entryKindLabel)
+            twoCol("Jenis", entryKindLabel)
         }
         if (prefs.isElementVisible(ReceiptElementId.CUSTOMER) && entry.customerName.isNotBlank()) {
-            twoCol(if (isHutang) "Debitur:" else "Pelanggan:", entry.customerName)
+            twoCol(if (isHutang) "Debitur" else "Pelanggan", entry.customerName)
         }
         if (prefs.isElementVisible(ReceiptElementId.ITEM_NAME) && entry.productName.isNotBlank()) {
-            wrapped("${if (isHutang) "Pinjaman" else "Barang"}: ${entry.productName}")
+            twoCol(if (isHutang) "Pinjaman" else "Barang/Ket", entry.productName)
         }
         if (prefs.isElementVisible(ReceiptElementId.INSTALLMENT_PROGRESS) &&
             entry.entryTypeEnum() == EntryType.INSTALLMENT &&
             entry.totalInstallments > 0
         ) {
             twoCol(
-                if (isHutang) "Angsuran:" else "Cicilan:",
+                "Angsuran",
                 "Ke-${entry.installmentNumber} / ${entry.totalInstallments}"
             )
         }
         if (prefs.isElementVisible(ReceiptElementId.PAYMENT_METHOD)) {
-            twoCol("Metode:", entry.paymentMethodEnum().labelId)
+            twoCol("Metode", entry.paymentMethodEnum().labelId)
         }
         if (prefs.isElementVisible(ReceiptElementId.OFFICER) && entry.recordedByName.isNotBlank()) {
-            twoCol("Petugas:", entry.recordedByName)
+            twoCol("Petugas", entry.recordedByName)
         }
 
         // Billing Summary from Contract
@@ -415,40 +422,44 @@ object ThermalReceiptFormatter {
             entry.creditId.isNotBlank() &&
             relatedCredit != null
         ) {
-            val totalPaidToHere = (relatedCredit.totalPrice - entry.remainingAfterPayment)
-                .coerceIn(0L, relatedCredit.totalPrice)
+            val effectiveTotalPrice = relatedCredit.totalPrice.takeIf { it > 0L }
+                ?: (relatedCredit.principalFinanced + relatedCredit.downPayment)
+                    .takeIf { it > 0L }
+                ?: (relatedCredit.paidInstallmentsAmount + entry.remainingAfterPayment + relatedCredit.downPayment)
+            val totalPaidToHere = (effectiveTotalPrice - entry.remainingAfterPayment)
+                .coerceIn(0L, effectiveTotalPrice)
             line(divider)
             if (prefs.isElementVisible(ReceiptElementId.BILLING_HEADER)) {
                 raw(CMD_BOLD_ON)
-                line(if (isHutang) "DETAIL TAGIHAN HUTANG" else "DETAIL TAGIHAN KREDIT")
+                line(if (isHutang) "DETAIL TAGIHAN HUTANG PIUTANG" else "DETAIL TAGIHAN KREDIT")
                 raw(CMD_BOLD_OFF)
             }
             if (prefs.isElementVisible(ReceiptElementId.TOTAL_CREDIT)) {
                 twoCol(
-                    if (isHutang) "Total Pinjam:" else "Total Kredit:",
-                    FormatUtils.formatRupiah(relatedCredit.totalPrice)
+                    if (isHutang) "Total Pinjaman" else "Total Kredit",
+                    FormatUtils.formatRupiah(effectiveTotalPrice)
                 )
             }
             if (prefs.isElementVisible(ReceiptElementId.DOWN_PAYMENT) && relatedCredit.downPayment > 0L) {
                 twoCol(
-                    if (isHutang) "Bayar Awal:" else "Uang Muka/DP:",
+                    if (isHutang) "Bayar Awal" else "Uang Muka/DP",
                     FormatUtils.formatRupiah(relatedCredit.downPayment)
                 )
             }
             if (prefs.isElementVisible(ReceiptElementId.PRINCIPAL)) {
                 twoCol(
-                    if (isHutang) "Pokok Piutang:" else "Pokok Kredit:",
+                    if (isHutang) "Pokok Piutang" else "Pokok Kredit",
                     FormatUtils.formatRupiah(relatedCredit.principalFinanced)
                 )
             }
             if (prefs.isElementVisible(ReceiptElementId.INSTALLMENT_AMOUNT)) {
                 twoCol(
-                    "Angsuran:",
-                    "${FormatUtils.formatRupiah(relatedCredit.installmentAmount)}/${relatedCredit.frequencyEnum().unitLabel}"
+                    "Angsuran",
+                    "${FormatUtils.formatRupiah(relatedCredit.installmentAmount)} / ${relatedCredit.frequencyEnum().unitLabel}"
                 )
             }
             if (prefs.isElementVisible(ReceiptElementId.TOTAL_PAID)) {
-                twoCol("Total Masuk:", FormatUtils.formatRupiah(totalPaidToHere))
+                twoCol("Total Masuk", FormatUtils.formatRupiah(totalPaidToHere))
             }
         }
 
@@ -462,18 +473,21 @@ object ThermalReceiptFormatter {
             line(divider)
         }
         // Highlighted Payment, Balance & Due Date
-        raw(CMD_BOLD_ON)
         if (prefs.isElementVisible(ReceiptElementId.PAID_AMOUNT)) {
+            raw(CMD_BOLD_ON)
             raw(CMD_DOUBLE_HEIGHT_ON)
-            twoCol("DIBAYAR:", FormatUtils.formatRupiah(entry.amount))
+            twoCol("DIBAYAR", FormatUtils.formatRupiah(entry.amount))
             raw(CMD_TEXT_NORMAL)
+            raw(CMD_BOLD_OFF)
         }
 
         if (entry.creditId.isNotBlank()) {
             val isPaidOff = entry.remainingAfterPayment == 0L
             if (prefs.isElementVisible(ReceiptElementId.REMAINING_BALANCE)) {
                 val rem = if (isPaidOff) "LUNAS (Rp 0)" else FormatUtils.formatRupiah(entry.remainingAfterPayment)
-                twoCol(if (isHutang) "SISA HUTANG:" else "SISA SALDO:", rem)
+                raw(CMD_BOLD_ON)
+                twoCol(if (isHutang) "Sisa Hutang" else "Sisa Saldo", rem)
+                raw(CMD_BOLD_OFF)
             }
             if (prefs.isElementVisible(ReceiptElementId.REMAINING_INSTALLMENTS) &&
                 entry.entryTypeEnum() == EntryType.INSTALLMENT &&
@@ -481,7 +495,7 @@ object ThermalReceiptFormatter {
             ) {
                 val remainingCount = (entry.totalInstallments - entry.installmentNumber).coerceAtLeast(0L)
                 twoCol(
-                    if (isHutang) "SISA ANGSUR:" else "SISA TENOR:",
+                    if (isHutang) "Sisa Angsuran" else "Sisa Cicilan",
                     if (isPaidOff) "0x (Lunas)" else "${remainingCount}x lagi"
                 )
             }
@@ -491,28 +505,28 @@ object ThermalReceiptFormatter {
                     nextDueDateMillis > 0L -> FormatUtils.formatDate(nextDueDateMillis)
                     else -> "-"
                 }
-                twoCol("Tagihan Berikutnya:", dueText)
+                twoCol("Tagihan Berikutnya", dueText)
             }
         }
-        raw(CMD_BOLD_OFF)
 
         val resolvedNoteEsc = resolveReceiptNoteDisplay(entry, relatedCredit)
         if (prefs.isElementVisible(ReceiptElementId.NOTES) && resolvedNoteEsc.isNotBlank()) {
-            line(divider)
             wrapped("Catatan: $resolvedNoteEsc")
         }
-        line(doubleDivider)
 
         // Footer
-        raw(CMD_ALIGN_CENTER)
-        if (prefs.isElementVisible(ReceiptElementId.FOOTER_NOTE)) {
-            val footerNote = profile?.receiptFooterNote?.takeIf { it.isNotBlank() }
-                ?: "Simpan kwitansi digital ini sebagai bukti yang sah"
-            line("Terima Kasih")
-            wrapped(footerNote)
-        }
-        if (!copyBadge.isNullOrBlank()) {
-            line(copyBadge)
+        val showFooter = prefs.isElementVisible(ReceiptElementId.FOOTER_NOTE)
+        if (showFooter || !copyBadge.isNullOrBlank()) {
+            line(divider)
+            raw(CMD_ALIGN_CENTER)
+            if (showFooter) {
+                val footerNote = profile?.receiptFooterNote?.takeIf { it.isNotBlank() }
+                    ?: "Simpan Kwitansi Digital Ini Sebagai Bukti Yang Sah"
+                wrapped(footerNote)
+            }
+            if (!copyBadge.isNullOrBlank()) {
+                line(copyBadge)
+            }
         }
 
         feed(4)

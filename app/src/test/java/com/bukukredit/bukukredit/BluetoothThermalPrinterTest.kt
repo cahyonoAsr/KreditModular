@@ -117,10 +117,12 @@ class BluetoothThermalPrinterTest {
         val text = String(bytes, Charsets.US_ASCII)
         assertTrue(text.contains("TOKO BERKAH JAYA"))
         assertTrue(text.contains("KW-20260401-001"))
-        assertTrue(text.contains("Pelanggan:"))
+        assertTrue(text.contains("Pelanggan"))
+        assertTrue(text.contains("Barang/Ket"))
         assertTrue(text.contains("Budi Santoso"))
         assertTrue(text.contains("DETAIL TAGIHAN KREDIT"))
-        assertTrue(text.contains("SISA SALDO:"))
+        assertTrue(text.contains("Sisa Saldo"))
+        assertTrue(text.contains("Sisa Cicilan"))
         assertTrue(text.contains("8x lagi"))
         // Should NOT contain partial cut command GS V 66 0 when autoCutPaper = false
         assertFalse(containsSequence(bytes, byteArrayOf(0x1D, 0x56, 0x42, 0x00)))
@@ -140,10 +142,12 @@ class BluetoothThermalPrinterTest {
         )
         val text = String(bytes, Charsets.US_ASCII)
         assertTrue(text.contains("KWITANSI HUTANG PIUTANG"))
-        assertTrue(text.contains("Debitur:"))
+        assertTrue(text.contains("Debitur"))
+        assertTrue(text.contains("Pinjaman"))
         assertTrue(text.contains("Siti Aminah"))
-        assertTrue(text.contains("DETAIL TAGIHAN HUTANG"))
-        assertTrue(text.contains("SISA HUTANG:"))
+        assertTrue(text.contains("DETAIL TAGIHAN HUTANG PIUTANG"))
+        assertTrue(text.contains("Sisa Hutang"))
+        assertTrue(text.contains("Sisa Angsuran"))
         assertTrue(text.contains("[SALINAN PELANGGAN 1/2]"))
         assertTrue(text.contains("[ARSIP USAHA 2/2]"))
         // Partial cut command GS V 66 0 must be appended when autoCutPaper = true
@@ -175,8 +179,8 @@ class BluetoothThermalPrinterTest {
         assertFalse(text.contains("KW-20260401-001"))
         assertFalse(text.contains("Andi Kolektor"))
         assertFalse(text.contains("DETAIL TAGIHAN KREDIT"))
-        assertFalse(text.contains("SISA SALDO:"))
-        assertFalse(text.contains("Terima Kasih"))
+        assertFalse(text.contains("Sisa Saldo"))
+        assertFalse(text.contains("Terima kasih sudah membayar tepat waktu."))
         assertTrue(text.contains("____"))
     }
 
@@ -188,7 +192,7 @@ class BluetoothThermalPrinterTest {
             relatedCredit = hutangContract
         )
         assertTrue(plain.contains("DETAIL TAGIHAN HUTANG PIUTANG"))
-        assertTrue(plain.contains("SISA HUTANG"))
+        assertTrue(plain.contains("Sisa Hutang"))
 
         val testBytes = ThermalReceiptFormatter.buildEscPosTestPage(
             profile = sampleProfile,

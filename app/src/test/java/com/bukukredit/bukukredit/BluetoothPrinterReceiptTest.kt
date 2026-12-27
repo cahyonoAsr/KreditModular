@@ -89,10 +89,10 @@ class BluetoothPrinterReceiptTest {
         )
         val text58 = escPos58.toString(Charsets.US_ASCII)
         assertTrue(text58.contains("DETAIL TAGIHAN"))
-        assertTrue(text58.contains("DIBAYAR:"))
-        assertTrue(text58.contains("SISA SALDO:"))
-        assertTrue(text58.contains("SISA TENOR:"))
-        assertTrue(text58.contains("Tagihan Berikutnya:"))
+        assertTrue(text58.contains("DIBAYAR"))
+        assertTrue(text58.contains("Sisa Saldo"))
+        assertTrue(text58.contains("Sisa Cicilan"))
+        assertTrue(text58.contains("Tagihan Berikutnya"))
         assertTrue(text58.contains("Harus Lunas"))
 
         val escPos80 = manager.buildEscPosReceipt(
@@ -103,7 +103,7 @@ class BluetoothPrinterReceiptTest {
             maxCols = 48
         )
         val text80 = escPos80.toString(Charsets.US_ASCII)
-        assertTrue(text80.contains("================================================"))
-        assertTrue(text80.contains("SISA SALDO:"))
+        assertTrue(text80.contains("------------------------------------------------"))
+        assertTrue(text80.contains("Sisa Saldo"))
     }
 }

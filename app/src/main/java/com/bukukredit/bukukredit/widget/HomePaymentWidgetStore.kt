@@ -151,7 +151,7 @@ data class WidgetWorkspaceContext(
     val storeName: String = "BukuKredit",
     val storePhone: String = "",
     val storeAddress: String = "",
-    val receiptFooterNote: String = "Simpan struk ini sebagai bukti sah"
+    val receiptFooterNote: String = DEFAULT_WIDGET_RECEIPT_FOOTER
 ) {
     fun toReceiptProfile(): UserProfile = UserProfile(
         id = workspaceId,
@@ -161,8 +161,12 @@ data class WidgetWorkspaceContext(
         storeName = storeName.ifBlank { "BukuKredit" },
         storePhone = storePhone,
         storeAddress = storeAddress,
-        receiptFooterNote = receiptFooterNote.ifBlank { "Simpan struk ini sebagai bukti sah" }
+        receiptFooterNote = receiptFooterNote.ifBlank { DEFAULT_WIDGET_RECEIPT_FOOTER }
     )
+
+    companion object {
+        const val DEFAULT_WIDGET_RECEIPT_FOOTER = "Simpan Kwitansi Digital Ini Sebagai Bukti Yang Sah"
+    }
 }
 
 data class WidgetInteractiveState(
@@ -172,9 +176,16 @@ data class WidgetInteractiveState(
     val payFullRemaining: Boolean = false,
     val paymentMethod: PaymentMethod = PaymentMethod.TUNAI,
     val isBusy: Boolean = false,
+    val busyStartedAtMillis: Long = 0L,
     val statusMessage: String = "",
     val statusIsError: Boolean = false
-)
+) {
+    fun isCurrentlyBusy(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!isBusy) return false
+        if (busyStartedAtMillis <= 0L) return false
+        return (nowMillis - busyStartedAtMillis) in 0L..11_000L
+    }
+}
 
 data class WidgetReceiptRecord(
     val entryId: String = "",
@@ -207,13 +218,36 @@ data class WidgetReceiptRecord(
     val downPayment: Long = 0L,
     val principalFinanced: Long = 0L,
     val installmentAmount: Long = 0L,
+    val paidInstallmentsAmount: Long = 0L,
     val storeName: String = "BukuKredit",
+    val storePhone: String = "",
+    val storeAddress: String = "",
+    val receiptFooterNote: String = WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER,
     val printerMessage: String = "",
     val printedSuccessfully: Boolean = false
 ) {
     fun isHutang(): Boolean =
         ContractType.fromRaw(contractType) == ContractType.HUTANG ||
             AppOperatingMode.fromRaw(appMode) == AppOperatingMode.HUTANG_PIUTANG
+
+    fun toReceiptProfile(fallbackCtx: WidgetWorkspaceContext? = null): UserProfile {
+        val base = fallbackCtx?.toReceiptProfile()
+        return UserProfile(
+            id = userId.ifBlank { base?.id.orEmpty() },
+            userId = userId.ifBlank { base?.userId.orEmpty() },
+            displayName = recordedByName.ifBlank { base?.displayName.orEmpty() },
+            email = base?.email.orEmpty(),
+            storeName = storeName.takeIf { it.isNotBlank() && it != "BukuKredit" }
+                ?: base?.storeName?.takeIf { it.isNotBlank() }
+                ?: storeName.ifBlank { "BukuKredit" },
+            storePhone = storePhone.ifBlank { base?.storePhone.orEmpty() },
+            storeAddress = storeAddress.ifBlank { base?.storeAddress.orEmpty() },
+            receiptFooterNote = receiptFooterNote.ifBlank {
+                base?.receiptFooterNote?.ifBlank { WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER }
+                    ?: WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER
+            }
+        )
+    }
 
     fun toCashflowEntry(): CashflowEntry = CashflowEntry(
         id = entryId,
@@ -244,30 +278,36 @@ data class WidgetReceiptRecord(
         recordedByName = recordedByName
     )
 
-    fun toRelatedCreditContract(): CreditContract = CreditContract(
-        id = creditId,
-        userId = userId,
-        ownerAccountId = ownerAccountId,
-        customerId = customerId,
-        customerName = customerName,
-        customerGoogleEmail = customerGoogleEmail,
-        customerGoogleUid = customerGoogleUid,
-        productName = productName,
-        contractType = contractType,
-        appMode = appMode,
-        regionCode = regionCode,
-        totalPrice = totalPrice,
-        downPayment = downPayment,
-        principalFinanced = principalFinanced,
-        frequency = frequency,
-        totalInstallments = totalInstallments,
-        installmentAmount = installmentAmount,
-        paidInstallments = installmentNumber,
-        remainingBalance = remainingAfterPayment,
-        nextDueDateMillis = nextDueDateMillis,
-        finalDueDateMillis = finalDueDateMillis,
-        status = if (remainingAfterPayment == 0L) CreditStatus.PAID_OFF.name else CreditStatus.ACTIVE.name
-    )
+    fun toRelatedCreditContract(): CreditContract {
+        val resolvedPrincipal = principalFinanced.takeIf { it > 0L }
+            ?: (paidInstallmentsAmount + remainingAfterPayment).coerceAtLeast(remainingAfterPayment)
+        val resolvedTotal = totalPrice.takeIf { it > 0L } ?: (resolvedPrincipal + downPayment)
+        return CreditContract(
+            id = creditId,
+            userId = userId,
+            ownerAccountId = ownerAccountId,
+            customerId = customerId,
+            customerName = customerName,
+            customerGoogleEmail = customerGoogleEmail,
+            customerGoogleUid = customerGoogleUid,
+            productName = productName,
+            contractType = contractType,
+            appMode = appMode,
+            regionCode = regionCode,
+            totalPrice = resolvedTotal,
+            downPayment = downPayment,
+            principalFinanced = resolvedPrincipal,
+            frequency = frequency,
+            totalInstallments = totalInstallments,
+            installmentAmount = installmentAmount,
+            paidInstallments = installmentNumber,
+            paidInstallmentsAmount = paidInstallmentsAmount,
+            remainingBalance = remainingAfterPayment,
+            nextDueDateMillis = nextDueDateMillis,
+            finalDueDateMillis = finalDueDateMillis,
+            status = if (remainingAfterPayment == 0L) CreditStatus.PAID_OFF.name else CreditStatus.ACTIVE.name
+        )
+    }
 
     companion object {
         fun fromPaymentResult(
@@ -275,42 +315,54 @@ data class WidgetReceiptRecord(
             credit: CreditContract,
             storeName: String,
             printerMessage: String,
-            printedSuccessfully: Boolean
-        ): WidgetReceiptRecord = WidgetReceiptRecord(
-            entryId = entry.id,
-            userId = entry.userId,
-            ownerAccountId = entry.ownerAccountId,
-            appMode = entry.appMode,
-            regionCode = entry.regionCode,
-            receiptNumber = entry.receiptNumber,
-            creditId = entry.creditId,
-            customerId = entry.customerId,
-            customerName = entry.customerName,
-            customerGoogleEmail = entry.customerGoogleEmail,
-            customerGoogleUid = entry.customerGoogleUid,
-            productName = entry.productName,
-            installmentNumber = entry.installmentNumber,
-            totalInstallments = entry.totalInstallments,
-            amount = entry.amount,
-            remainingAfterPayment = entry.remainingAfterPayment,
-            paymentMethod = entry.paymentMethod,
-            notes = entry.notes,
-            paidAtMillis = entry.paidAtMillis,
-            nextDueDateMillis = entry.nextDueDateMillis,
-            finalDueDateMillis = entry.finalDueDateMillis,
-            recordedByUid = entry.recordedByUid,
-            recordedByAccountId = entry.recordedByAccountId,
-            recordedByName = entry.recordedByName,
-            contractType = credit.contractType,
-            frequency = credit.frequency,
-            totalPrice = credit.totalPrice,
-            downPayment = credit.downPayment,
-            principalFinanced = credit.principalFinanced,
-            installmentAmount = credit.installmentAmount,
-            storeName = storeName.ifBlank { "BukuKredit" },
-            printerMessage = printerMessage,
-            printedSuccessfully = printedSuccessfully
-        )
+            printedSuccessfully: Boolean,
+            storePhone: String = "",
+            storeAddress: String = "",
+            receiptFooterNote: String = WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER
+        ): WidgetReceiptRecord {
+            val resolvedPrincipal = credit.principalFinanced.takeIf { it > 0L }
+                ?: (credit.paidInstallmentsAmount + entry.remainingAfterPayment).coerceAtLeast(entry.remainingAfterPayment)
+            val resolvedTotal = credit.totalPrice.takeIf { it > 0L } ?: (resolvedPrincipal + credit.downPayment)
+            return WidgetReceiptRecord(
+                entryId = entry.id,
+                userId = entry.userId,
+                ownerAccountId = entry.ownerAccountId,
+                appMode = entry.appMode,
+                regionCode = entry.regionCode,
+                receiptNumber = entry.receiptNumber,
+                creditId = entry.creditId,
+                customerId = entry.customerId,
+                customerName = entry.customerName,
+                customerGoogleEmail = entry.customerGoogleEmail,
+                customerGoogleUid = entry.customerGoogleUid,
+                productName = entry.productName,
+                installmentNumber = entry.installmentNumber,
+                totalInstallments = entry.totalInstallments,
+                amount = entry.amount,
+                remainingAfterPayment = entry.remainingAfterPayment,
+                paymentMethod = entry.paymentMethod,
+                notes = entry.notes,
+                paidAtMillis = entry.paidAtMillis,
+                nextDueDateMillis = entry.nextDueDateMillis,
+                finalDueDateMillis = entry.finalDueDateMillis.takeIf { it > 0L } ?: credit.effectiveFinalDueDateMillis(),
+                recordedByUid = entry.recordedByUid,
+                recordedByAccountId = entry.recordedByAccountId,
+                recordedByName = entry.recordedByName,
+                contractType = credit.contractType,
+                frequency = credit.frequency,
+                totalPrice = resolvedTotal,
+                downPayment = credit.downPayment,
+                principalFinanced = resolvedPrincipal,
+                installmentAmount = credit.installmentAmount,
+                paidInstallmentsAmount = credit.paidInstallmentsAmount,
+                storeName = storeName.ifBlank { "BukuKredit" },
+                storePhone = storePhone,
+                storeAddress = storeAddress,
+                receiptFooterNote = receiptFooterNote.ifBlank { WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER },
+                printerMessage = printerMessage,
+                printedSuccessfully = printedSuccessfully
+            )
+        }
     }
 }
 
@@ -570,6 +622,32 @@ object HomePaymentWidgetStore {
         HomePaymentWidgetProvider.requestRefreshAll(context)
     }
 
+    fun saveResolvedCacheSnapshot(
+        context: Context,
+        credits: List<CreditContract>,
+        isHutangMode: Boolean,
+        totalOutstandingReceivables: Long,
+        hideBalances: Boolean,
+        wsCtx: WidgetWorkspaceContext? = null
+    ) {
+        if (wsCtx != null && wsCtx.workspaceId.isNotBlank()) {
+            saveWorkspaceContext(context, wsCtx)
+        }
+        val snapshot = buildSnapshotFromCredits(
+            credits = credits,
+            isHutangMode = isHutangMode,
+            totalOutstandingReceivables = totalOutstandingReceivables,
+            hideBalances = hideBalances
+        )
+        val fingerprint = computeFingerprint(snapshot)
+        val p = prefs(context)
+        val serialized = serializeSnapshot(snapshot)
+        p.edit()
+            .putString(KEY_SNAPSHOT_JSON, serialized)
+            .putString(KEY_SNAPSHOT_FINGERPRINT, fingerprint)
+            .apply()
+    }
+
     private fun buildWorkspaceContext(data: LedgerWorkspaceData): WidgetWorkspaceContext {
         val ownerId = when (data.currentRole) {
             WorkspaceRole.SUPER_USER -> StaffAuthConstants.SUPER_USER_ACCOUNT_ID
@@ -600,8 +678,8 @@ object HomePaymentWidgetStore {
             storePhone = data.profile?.storePhone.orEmpty(),
             storeAddress = data.profile?.storeAddress.orEmpty(),
             receiptFooterNote = data.profile?.receiptFooterNote?.ifBlank {
-                "Simpan struk ini sebagai bukti sah"
-            } ?: "Simpan struk ini sebagai bukti sah"
+                WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER
+            } ?: WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER
         )
     }
 
@@ -766,7 +844,7 @@ object HomePaymentWidgetStore {
             storeName = o.optString("storeName", "BukuKredit"),
             storePhone = o.optString("storePhone", ""),
             storeAddress = o.optString("storeAddr", ""),
-            receiptFooterNote = o.optString("footer", "Simpan struk ini sebagai bukti sah")
+            receiptFooterNote = o.optString("footer", WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER)
         )
     }.getOrDefault(WidgetWorkspaceContext())
 
@@ -777,19 +855,24 @@ object HomePaymentWidgetStore {
         put("full", state.payFullRemaining)
         put("method", state.paymentMethod.name)
         put("busy", state.isBusy)
+        put("busyAt", state.busyStartedAtMillis)
         put("msg", state.statusMessage)
         put("err", state.statusIsError)
     }.toString()
 
     private fun deserializeInteractiveState(raw: String): WidgetInteractiveState = runCatching {
         val o = JSONObject(raw)
+        val rawBusy = o.optBoolean("busy", false)
+        val rawBusyAt = o.optLong("busyAt", 0L)
+        val stillValidBusy = rawBusy && rawBusyAt > 0L && (System.currentTimeMillis() - rawBusyAt) in 0L..11_000L
         WidgetInteractiveState(
             stage = WidgetStage.fromRaw(o.optString("stage")),
             selectedCreditId = o.optString("creditId", ""),
             multiplier = o.optInt("mult", 1).coerceAtLeast(1),
             payFullRemaining = o.optBoolean("full", false),
             paymentMethod = PaymentMethod.fromRaw(o.optString("method", PaymentMethod.TUNAI.name)),
-            isBusy = o.optBoolean("busy", false),
+            isBusy = stillValidBusy,
+            busyStartedAtMillis = if (stillValidBusy) rawBusyAt else 0L,
             statusMessage = o.optString("msg", ""),
             statusIsError = o.optBoolean("err", false)
         )
@@ -826,7 +909,11 @@ object HomePaymentWidgetStore {
         put("dp", rec.downPayment)
         put("pfin", rec.principalFinanced)
         put("instAmt", rec.installmentAmount)
+        put("paidAmt", rec.paidInstallmentsAmount)
         put("storeName", rec.storeName)
+        put("storePhone", rec.storePhone)
+        put("storeAddr", rec.storeAddress)
+        put("footer", rec.receiptFooterNote)
         put("pMsg", rec.printerMessage)
         put("pOk", rec.printedSuccessfully)
     }.toString()
@@ -866,7 +953,11 @@ object HomePaymentWidgetStore {
             downPayment = o.optLong("dp", 0L),
             principalFinanced = o.optLong("pfin", 0L),
             installmentAmount = o.optLong("instAmt", 0L),
+            paidInstallmentsAmount = o.optLong("paidAmt", 0L),
             storeName = o.optString("storeName", "BukuKredit"),
+            storePhone = o.optString("storePhone", ""),
+            storeAddress = o.optString("storeAddr", ""),
+            receiptFooterNote = o.optString("footer", WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER),
             printerMessage = o.optString("pMsg", ""),
             printedSuccessfully = o.optBoolean("pOk", false)
         )

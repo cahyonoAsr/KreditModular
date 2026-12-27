@@ -260,4 +260,208 @@ class HomePaymentWidgetTest {
         assertNotNull(launched)
         assertEquals(MainActivity::class.java.name, launched.component?.className)
     }
+
+    @Test
+    fun homeWidget_busyTimeoutExpiresAndAllStageControlsRemainResponsive() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val now = 1_760_000_000_000L
+
+        val activeBusy = WidgetInteractiveState(
+            stage = WidgetStage.PAY_FORM,
+            selectedCreditId = "c_1",
+            isBusy = true,
+            busyStartedAtMillis = now - 5_000L
+        )
+        assertTrue(activeBusy.isCurrentlyBusy(now))
+
+        val expiredBusy = activeBusy.copy(busyStartedAtMillis = now - 12_500L)
+        assertFalse(expiredBusy.isCurrentlyBusy(now))
+        assertFalse(WidgetInteractiveState(isBusy = true, busyStartedAtMillis = 0L).isCurrentlyBusy(now))
+
+        val credit = CreditContract(
+            id = "c_1",
+            userId = "ws_1",
+            customerName = "Wati",
+            productName = "Blender",
+            totalPrice = 400_000L,
+            principalFinanced = 400_000L,
+            remainingBalance = 200_000L,
+            installmentAmount = 50_000L,
+            paidInstallments = 4L,
+            totalInstallments = 8L,
+            frequency = InstallmentFrequency.DAILY.name,
+            nextDueDateMillis = now,
+            status = "ACTIVE"
+        )
+        val snap = HomePaymentWidgetStore.buildSnapshotFromCredits(
+            credits = listOf(credit),
+            isHutangMode = false,
+            totalOutstandingReceivables = 200_000L,
+            hideBalances = false,
+            nowMillis = now
+        )
+        HomePaymentWidgetStore.saveSnapshotForTest(context, snap)
+
+        val manager = AppWidgetManager.getInstance(context)
+        val widgetId = Shadows.shadowOf(manager)
+            .createWidget(HomePaymentWidgetProvider::class.java, R.layout.widget_home_payment)
+        val provider = HomePaymentWidgetProvider()
+
+        // Seed stale busy lock > 11s ago and confirm interactive controls still respond
+        HomePaymentWidgetStore.saveInteractiveState(
+            context,
+            widgetId,
+            WidgetInteractiveState(
+                stage = WidgetStage.PAY_FORM,
+                selectedCreditId = "c_1",
+                isBusy = true,
+                busyStartedAtMillis = now - 15_000L,
+                statusMessage = "Menunggu...",
+                statusIsError = false
+            )
+        )
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_PAY_FULL).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        var state = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
+        assertTrue(state.payFullRemaining)
+        assertFalse(state.isCurrentlyBusy())
+
+        // Dismiss status banner works cleanly
+        HomePaymentWidgetStore.saveInteractiveState(
+            context,
+            widgetId,
+            state.copy(statusMessage = "Test banner", statusIsError = true)
+        )
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_DISMISS_STATUS).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        assertEquals("", HomePaymentWidgetStore.loadInteractiveState(context, widgetId).statusMessage)
+
+        // Back to list resets stage and keeps widget interactive
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_BACK_TO_LIST).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        state = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
+        assertEquals(WidgetStage.LIST, state.stage)
+
+        // Cycle period and package-replaced refresh render without RemoteViews ActionException
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_CYCLE_PERIOD).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            }
+        )
+        assertEquals(PaymentWidgetPeriodFilter.DAILY, HomePaymentWidgetStore.loadPeriod(context, widgetId))
+
+        provider.onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertNotNull(Shadows.shadowOf(manager).getViewFor(widgetId))
+    }
+
+    @Test
+    @Config(qualifiers = "night", sdk = [36])
+    fun homeWidget_inflatesCleanlyInNightTheme() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = AppWidgetManager.getInstance(context)
+        val widgetId = Shadows.shadowOf(manager)
+            .createWidget(HomePaymentWidgetProvider::class.java, R.layout.widget_home_payment)
+        HomePaymentWidgetProvider.updateAppWidget(context, manager, widgetId)
+        assertNotNull(Shadows.shadowOf(manager).getViewFor(widgetId))
+    }
+
+    @Test
+    fun homeWidget_escPosReceiptMatchesKwitansiDigitalPhotoLayout() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val paidAt = 1_798_351_080_000L // Dec 27, 2026
+        val finalDue = 1_809_043_200_000L // Apr 30, 2027
+
+        val credit = CreditContract(
+            id = "c_rantai",
+            userId = "ws_rantai",
+            customerName = "Cahyono Hadisaputra",
+            productName = "Elektronik Cahyono",
+            totalPrice = 2_625_000L,
+            downPayment = 0L,
+            principalFinanced = 2_625_000L,
+            frequency = InstallmentFrequency.DAILY.name,
+            totalInstallments = 150L,
+            installmentAmount = 18_000L,
+            paidInstallments = 33L,
+            paidInstallmentsAmount = 594_000L,
+            remainingBalance = 2_031_000L,
+            finalDueDateMillis = finalDue
+        )
+        val entry = CashflowEntry(
+            id = "pay_33",
+            userId = "ws_rantai",
+            receiptNumber = "KW-20261227-125802-973",
+            creditId = "c_rantai",
+            customerName = "Cahyono Hadisaputra",
+            productName = "Elektronik Cahyono",
+            installmentNumber = 33L,
+            totalInstallments = 150L,
+            amount = 18_000L,
+            remainingAfterPayment = 2_031_000L,
+            paymentMethod = PaymentMethod.TUNAI.name,
+            paidAtMillis = paidAt,
+            finalDueDateMillis = finalDue
+        )
+
+        val record = WidgetReceiptRecord.fromPaymentResult(
+            entry = entry,
+            credit = credit,
+            storeName = "RANTAI MAS",
+            printerMessage = "OK",
+            printedSuccessfully = true,
+            storePhone = "085947662011",
+            storeAddress = "Indramayu"
+        )
+        HomePaymentWidgetStore.saveLastReceipt(context, record)
+        val restored = HomePaymentWidgetStore.loadLastReceipt(context)!!
+        assertEquals("085947662011", restored.storePhone)
+        assertEquals("Indramayu", restored.storeAddress)
+        assertEquals(594_000L, restored.paidInstallmentsAmount)
+
+        val bytes = com.bukukredit.bukukredit.service.ThermalReceiptFormatter.buildEscPosReceipt(
+            entry = restored.toCashflowEntry(),
+            profile = restored.toReceiptProfile(),
+            relatedCredit = restored.toRelatedCreditContract(),
+            nextDueDateMillis = restored.nextDueDateMillis,
+            options = com.bukukredit.bukukredit.service.ThermalFormatOptions(
+                paperWidth = com.bukukredit.bukukredit.service.PrinterPaperWidth.MM_58,
+                receiptPrefs = com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences()
+                    .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.PAYMENT_METHOD, false)
+                    .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.OFFICER, false)
+                    .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.TOTAL_CREDIT, false)
+                    .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.DOWN_PAYMENT, false)
+                    .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.PRINCIPAL, false)
+                    .withElementVisible(com.bukukredit.bukukredit.data.preferences.ReceiptElementId.NEXT_DUE_DATE, false)
+            )
+        )
+        val text = String(bytes, Charsets.US_ASCII)
+        assertTrue(text.contains("RANTAI MAS"))
+        assertTrue(text.contains("Telp: 085947662011"))
+        assertTrue(text.contains("Indramayu"))
+        // Fits on a single 32-char line without wrapping the trailing digit '3'
+        assertTrue(text.contains("No. Struk KW-20261227-125802-973"))
+        assertTrue(text.contains("Barang/Ket    Elektronik Cahyono"))
+        assertTrue(text.contains("Angsuran             Ke-33 / 150"))
+        assertTrue(text.contains("DETAIL TAGIHAN KREDIT"))
+        assertTrue(text.contains("Rp 18.000 / Hari"))
+        assertTrue(text.contains("Total Masuk           Rp 594.000"))
+        assertTrue(text.contains("DIBAYAR                Rp 18.000"))
+        assertTrue(text.contains("Sisa Saldo          Rp 2.031.000"))
+        assertTrue(text.contains("Sisa Cicilan           117x lagi"))
+        assertTrue(text.contains("Catatan: Harus Lunas"))
+        assertTrue(text.contains("Simpan Kwitansi Digital Ini"))
+    }
 }
