@@ -142,6 +142,7 @@ fun TopNavigationMenuOverlay(
     onOpenSoundSettings: () -> Unit,
     onPickGalleryBackground: () -> Unit,
     onResetDefaultAppearance: () -> Unit,
+    onSwitchToRegentGlass: (() -> Unit)? = null,
     onOpenSuperAdmin: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleHideBottomNavBar: (Boolean) -> Unit
@@ -281,6 +282,7 @@ fun TopNavigationMenuOverlay(
         onOpenSoundSettings,
         onPickGalleryBackground,
         onResetDefaultAppearance,
+        onSwitchToRegentGlass,
         onOpenSuperAdmin,
         onDismiss
     ) {
@@ -358,6 +360,20 @@ fun TopNavigationMenuOverlay(
                 )
             }
             if (canCustomizeAppearance) {
+                if (onSwitchToRegentGlass != null) {
+                    add(
+                        TopNavMenuItemSpec(
+                            id = "REGENT_GLASS_NUANCE",
+                            section = "WORKSPACE",
+                            label = "Nuansa Regent Glass Sidebar",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = {
+                                onSwitchToRegentGlass()
+                                onDismiss()
+                            }
+                        )
+                    )
+                }
                 add(
                     TopNavMenuItemSpec(
                         id = "WALLPAPER",

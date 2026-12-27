@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppColorPalette
+import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.ColorHarmonyMode
 import com.bukukredit.bukukredit.data.preferences.FrameColorPreset
@@ -83,6 +84,7 @@ data class CrystalBackdropState(
     val blurredWallpaper: ImageBitmap? = null,
     val isDark: Boolean = false,
     val isCustomPhoto: Boolean = false,
+    val nuanceStyle: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO,
     val glassTintColor: Color = Color.Unspecified,
     val accentColor: Color = Color.Unspecified,
     val secondaryAccentColor: Color = Color.Unspecified,
@@ -614,10 +616,11 @@ object StudioWallpaperManager {
      */
     suspend fun loadBackdropState(
         customImagePath: String,
-        isDark: Boolean
+        isDark: Boolean,
+        nuanceStyle: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO
     ): CrystalBackdropState = withContext(Dispatchers.Default) {
         val cleanPath = customImagePath.trim()
-        val key = "$cleanPath|$isDark"
+        val key = "$cleanPath|$isDark|${nuanceStyle.name}"
         cachedState?.takeIf { cachedKey == key }?.let { return@withContext it }
 
         val sharpBitmap: Bitmap?
@@ -627,11 +630,17 @@ object StudioWallpaperManager {
             sharpBitmap = runCatching { BitmapFactory.decodeFile(cleanPath, opts) }.getOrNull()
             isCustom = sharpBitmap != null
         } else {
-            sharpBitmap = synthesizeNovaStudioWallpaper(isDark)
+            sharpBitmap = when (nuanceStyle) {
+                AppNuanceStyle.REGENT_GLASS_SIDEBAR -> synthesizeRegentStudioWallpaper(isDark)
+                AppNuanceStyle.NOVA_STUDIO -> synthesizeNovaStudioWallpaper(isDark)
+            }
             isCustom = false
         }
 
-        val resolvedSharp = sharpBitmap ?: synthesizeNovaStudioWallpaper(isDark)
+        val resolvedSharp = sharpBitmap ?: when (nuanceStyle) {
+            AppNuanceStyle.REGENT_GLASS_SIDEBAR -> synthesizeRegentStudioWallpaper(isDark)
+            AppNuanceStyle.NOVA_STUDIO -> synthesizeNovaStudioWallpaper(isDark)
+        }
         val blurred = buildFastBlurredCompanion(resolvedSharp)
 
         val (glassTint, accent, secondaryAccent) = if (isCustom) {
@@ -652,6 +661,9 @@ object StudioWallpaperManager {
                 lerp(Color(0xFFF9FBFD), primaryTone, 0.16f)
             }
             Triple(tint, primaryTone, secondaryTone)
+        } else if (nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR) {
+            val tint = if (isDark) Color(0xFF121320) else Color(0xFFF5F1FA)
+            Triple(tint, Color(0xFF8B5CF6), Color(0xFFEC4899))
         } else {
             Triple(Color.Unspecified, Color.Unspecified, Color.Unspecified)
         }
@@ -661,6 +673,7 @@ object StudioWallpaperManager {
             blurredWallpaper = blurred.asImageBitmap(),
             isDark = isDark,
             isCustomPhoto = isCustom,
+            nuanceStyle = nuanceStyle,
             glassTintColor = glassTint,
             accentColor = accent,
             secondaryAccentColor = secondaryAccent
@@ -668,6 +681,143 @@ object StudioWallpaperManager {
         cachedKey = key
         cachedState = state
         state
+    }
+
+    /**
+     * Synthesizes the atmospheric Regent Studio workspace backdrop:
+     * deep moody architectural slate + warm upper-right studio lamp glow + vibrant violet/magenta/coral
+     * refractive prism aura behind the glass + warm walnut studio desk horizon at the bottom.
+     */
+    private fun synthesizeRegentStudioWallpaper(isDark: Boolean): Bitmap {
+        val w = 540
+        val h = 1140
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // 1) Base deep architectural studio wall -> slate depth
+        paint.shader = LinearGradient(
+            0f,
+            0f,
+            w.toFloat(),
+            h.toFloat(),
+            if (isDark) {
+                intArrayOf(0xFF11131C.toInt(), 0xFF181A28.toInt(), 0xFF1F1C2A.toInt(), 0xFF0E0D14.toInt())
+            } else {
+                intArrayOf(0xFF232735.toInt(), 0xFF2B2C3C.toInt(), 0xFF39323C.toInt(), 0xFF251E1C.toInt())
+            },
+            floatArrayOf(0f, 0.34f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 2) Subtle cool daylight window bloom on far upper-left
+        paint.shader = RadialGradient(
+            w * 0.08f,
+            h * 0.24f,
+            w * 0.68f,
+            if (isDark) {
+                intArrayOf(0x463B5168, 0x1E263445, 0x00000000)
+            } else {
+                intArrayOf(0x6E5D7B98, 0x303A4F66, 0x00000000)
+            },
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 3) Warm studio desk-lamp glow on upper-right (matches the warm golden lamp light in the video)
+        paint.shader = RadialGradient(
+            w * 0.90f,
+            h * 0.20f,
+            w * 0.78f,
+            if (isDark) {
+                intArrayOf(0x70E6B47A, 0x30A36D40, 0x00000000)
+            } else {
+                intArrayOf(0xB8FFE6BE.toInt(), 0x52D9A26B, 0x00000000)
+            },
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 4) Iconic Regent vibrant violet-blue prism glow (upper-center refraction behind glass)
+        paint.shader = RadialGradient(
+            w * 0.48f,
+            h * 0.46f,
+            w * 0.56f,
+            if (isDark) {
+                intArrayOf(0xC86D28D9.toInt(), 0x7E4F46E5, 0x243B82F6, 0x00000000)
+            } else {
+                intArrayOf(0xD67C3AED.toInt(), 0x8A6366F1.toInt(), 0x3638BDF8, 0x00000000)
+            },
+            floatArrayOf(0f, 0.40f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 5) Iconic electric magenta-pink core glow (right-center behind glass sidebar)
+        paint.shader = RadialGradient(
+            w * 0.58f,
+            h * 0.54f,
+            w * 0.48f,
+            if (isDark) {
+                intArrayOf(0xD4EC4899.toInt(), 0x7CD946EF, 0x249333EA, 0x00000000)
+            } else {
+                intArrayOf(0xE0EC4899.toInt(), 0x8AF43F5E.toInt(), 0x30A855F7, 0x00000000)
+            },
+            floatArrayOf(0f, 0.42f, 0.76f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 6) Warm fiery coral-amber lower accent lobe (matching the bottom curve of the rainbow prism emblem)
+        paint.shader = RadialGradient(
+            w * 0.62f,
+            h * 0.62f,
+            w * 0.36f,
+            if (isDark) {
+                intArrayOf(0xB8FB923C.toInt(), 0x5CF97316, 0x00000000)
+            } else {
+                intArrayOf(0xCCFB923C.toInt(), 0x70F59E0B, 0x00000000)
+            },
+            floatArrayOf(0f, 0.50f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 7) Subtle luminous cyan edge highlight (upper-left curve of the prism aura)
+        paint.shader = RadialGradient(
+            w * 0.34f,
+            h * 0.38f,
+            w * 0.34f,
+            if (isDark) {
+                intArrayOf(0x6438BDF8, 0x200EA5E9, 0x00000000)
+            } else {
+                intArrayOf(0x7838BDF8, 0x2A60A5FA, 0x00000000)
+            },
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 8) Rich warm walnut/espresso studio desk surface along the lower third
+        paint.shader = LinearGradient(
+            0f,
+            h * 0.68f,
+            w * 0.3f,
+            h.toFloat(),
+            if (isDark) {
+                intArrayOf(0x00000000, 0x7A3A281E, 0xC81C130E.toInt())
+            } else {
+                intArrayOf(0x00000000, 0x866B4C38.toInt(), 0xC43D291D.toInt())
+            },
+            floatArrayOf(0f, 0.42f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, h * 0.68f, w.toFloat(), h.toFloat(), paint)
+
+        return bmp
     }
 
     /**
@@ -854,6 +1004,8 @@ fun StudioCrystalWallpaperBackdrop(
     val sharp = backdropState.sharpWallpaper
     val fallbackBg = when {
         backdropState.glassTintColor != Color.Unspecified -> backdropState.glassTintColor
+        backdropState.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR && backdropState.isDark -> Color(0xFF11131C)
+        backdropState.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR -> Color(0xFF252838)
         backdropState.isDark -> Color(0xFF1A1510)
         else -> Color(0xFFE7D3B9)
     }
@@ -959,6 +1111,7 @@ private class CrystalGlassBlurNode(
     private var lastBrushW: Float = -1f
     private var lastBrushH: Float = -1f
     private var lastBrushDark: Boolean = false
+    private var lastBrushNuance: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO
     private var lastBrushTint: Color = Color.Unspecified
     private var lastBrushAccent: Color = Color.Unspecified
     private var lastBrushAlpha: Float = -1f
@@ -1012,22 +1165,25 @@ private class CrystalGlassBlurNode(
             if (isDark) 0.48f else 0.54f
         }
 
+        val isRegent = state.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
         if (
             cachedGlazeBrush == null ||
             lastBrushW != w ||
             lastBrushH != h ||
             lastBrushDark != isDark ||
+            lastBrushNuance != state.nuanceStyle ||
             lastBrushTint != resolvedTint ||
             lastBrushAccent != resolvedAccent ||
             lastBrushAlpha != resolvedAlpha
         ) {
-            val topHighlight = if (isDark) {
-                Color.White.copy(alpha = 0.14f)
-            } else {
-                Color.White.copy(alpha = 0.64f)
+            val topHighlight = when {
+                isRegent && isDark -> Color.White.copy(alpha = 0.16f)
+                isRegent -> Color.White.copy(alpha = 0.48f)
+                isDark -> Color.White.copy(alpha = 0.14f)
+                else -> Color.White.copy(alpha = 0.64f)
             }
             val bodyTint = resolvedTint.copy(alpha = resolvedAlpha)
-            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + 0.08f).coerceAtMost(0.88f))
+            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + if (isRegent) 0.10f else 0.08f).coerceAtMost(0.90f))
             cachedGlazeBrush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to topHighlight,
@@ -1043,7 +1199,23 @@ private class CrystalGlassBlurNode(
                 Color.White
             }
             cachedRimBrush = Brush.linearGradient(
-                colorStops = if (isDark) {
+                colorStops = if (isRegent) {
+                    if (isDark) {
+                        arrayOf(
+                            0.0f to Color.White.copy(alpha = 0.56f),
+                            0.30f to Color.White.copy(alpha = 0.22f),
+                            0.68f to rimAccent.copy(alpha = 0.28f),
+                            1.0f to Color.White.copy(alpha = 0.42f)
+                        )
+                    } else {
+                        arrayOf(
+                            0.0f to Color.White.copy(alpha = 0.88f),
+                            0.32f to Color.White.copy(alpha = 0.44f),
+                            0.70f to rimAccent.copy(alpha = 0.34f),
+                            1.0f to Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                } else if (isDark) {
                     arrayOf(
                         0.0f to Color.White.copy(alpha = 0.48f),
                         0.32f to rimAccent.copy(alpha = 0.28f),
@@ -1064,6 +1236,7 @@ private class CrystalGlassBlurNode(
             lastBrushW = w
             lastBrushH = h
             lastBrushDark = isDark
+            lastBrushNuance = state.nuanceStyle
             lastBrushTint = resolvedTint
             lastBrushAccent = resolvedAccent
             lastBrushAlpha = resolvedAlpha

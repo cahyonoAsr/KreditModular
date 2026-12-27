@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppColorPalette
+import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.BackdropStylePreset
 import com.bukukredit.bukukredit.data.preferences.BlurStylePreset
@@ -109,7 +110,12 @@ private fun buildColorScheme(
         0f
     }
 
+    val isRegentGlass = appearance.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
+    val hasCustomWallpaper = appearance.customBackgroundImagePath.isNotBlank()
+
     val rawPrimary = when {
+        isRegentGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
+            if (isDark) Color(0xFFA855F7) else Color(0xFF7C3AED)
         appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
             lerp(Color(appearance.colorPalette.primaryHex), Color(0xFF00F5D4), 0.55f)
         appearance.colorPalette == AppColorPalette.CUSTOM -> {
@@ -140,6 +146,8 @@ private fun buildColorScheme(
         ColorHarmonyMode.CUSTOM_DUAL ->
             hsvToColor(appearance.customSecondaryHue, sat, if (isDark) 0.86f else 0.56f)
         ColorHarmonyMode.AUTO -> when {
+            isRegentGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
+                if (isDark) Color(0xFFF472B6) else Color(0xFFEC4899)
             appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
                 Color(0xFFFF4D94)
             appearance.colorPalette == AppColorPalette.CUSTOM ->
@@ -164,6 +172,8 @@ private fun buildColorScheme(
         ColorHarmonyMode.CUSTOM_DUAL ->
             hsvToColor((appearance.customSecondaryHue + 48f) % 360f, (sat * 0.85f).coerceIn(0.25f, 1f), if (isDark) 0.84f else 0.50f)
         ColorHarmonyMode.AUTO -> when {
+            isRegentGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
+                if (isDark) Color(0xFF38BDF8) else Color(0xFF0EA5E9)
             appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
                 Color(0xFF9B5DE5)
             appearance.colorPalette == AppColorPalette.CUSTOM ->
@@ -252,8 +262,12 @@ private fun buildColorScheme(
             else -> 1f
         }
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
-            val darkGlassBase = if (hasCustomBg) lerp(Color(0xFF10141C), basePrimary, 0.28f) else Color(0xFF2A211A)
-            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.14f else 0.08f)
+            val darkGlassBase = when {
+                hasCustomBg -> lerp(Color(0xFF10141C), basePrimary, 0.28f)
+                isRegentGlass -> Color(0xFF161726)
+                else -> Color(0xFF2A211A)
+            }
+            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.14f else if (isRegentGlass) 0.10f else 0.08f)
         } else {
             lerp(basePrimary, Color.Black, 0.62f)
         }
@@ -262,12 +276,20 @@ private fun buildColorScheme(
         val surfCont = lerp(primaryContRgb, Color.White, 0.05f).copy(alpha = (darkCardAlpha + 0.06f).coerceAtMost(0.92f))
         val surfHigh = lerp(primaryContRgb, Color.White, 0.10f).copy(alpha = (darkCardAlpha + 0.10f).coerceAtMost(0.94f))
         val onSurf = if (isTranslucentInterior) {
-            if (hasCustomBg) lerp(Color(0xFFF6F8FC), basePrimary, 0.05f) else Color(0xFFFAF6F1)
+            when {
+                hasCustomBg -> lerp(Color(0xFFF6F8FC), basePrimary, 0.05f)
+                isRegentGlass -> Color(0xFFFAFAFF)
+                else -> Color(0xFFFAF6F1)
+            }
         } else {
             lerp(DarkOnSurface, Color.White, (contrast * 0.7f + 0.30f).coerceAtMost(1f))
         }
         val onSurfVar = if (isTranslucentInterior) {
-            if (hasCustomBg) lerp(Color(0xFFCDD5E1), basePrimary, 0.14f) else Color(0xFFDCD2C6)
+            when {
+                hasCustomBg -> lerp(Color(0xFFCDD5E1), basePrimary, 0.14f)
+                isRegentGlass -> Color(0xFFC9C4DC)
+                else -> Color(0xFFDCD2C6)
+            }
         } else {
             lerp(DarkOnSurfaceVariant, Color(0xFFEAF4F0), (contrast * 0.45f + 0.28f).coerceAtMost(1f))
         }
@@ -354,7 +376,11 @@ private fun buildColorScheme(
             else -> 1f
         }
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
-            if (hasCustomBg) lerp(Color(0xFFF7FAFD), basePrimary, 0.16f) else Color(0xFFFDF5EA)
+            when {
+                hasCustomBg -> lerp(Color(0xFFF7FAFD), basePrimary, 0.16f)
+                isRegentGlass -> Color(0xFFF6F2FC)
+                else -> Color(0xFFFDF5EA)
+            }
         } else {
             lerp(basePrimary, Color.White, 0.82f)
         }
@@ -366,12 +392,20 @@ private fun buildColorScheme(
         val baseInk = if (isSepia) Color(0xFF231A12) else Color(0xFF101A17)
         val baseInkVar = if (isSepia) Color(0xFF544333) else Color(0xFF33433E)
         val ink = if (isTranslucentInterior) {
-            if (hasCustomBg) lerp(Color(0xFF11151B), basePrimary, 0.12f) else Color(0xFF1A1511)
+            when {
+                hasCustomBg -> lerp(Color(0xFF11151B), basePrimary, 0.12f)
+                isRegentGlass -> Color(0xFF151324)
+                else -> Color(0xFF1A1511)
+            }
         } else {
             lerp(baseInk, Color.Black, (contrast * 0.8f + 0.16f).coerceAtMost(1f))
         }
         val inkVar = if (isTranslucentInterior) {
-            if (hasCustomBg) lerp(Color(0xFF424B57), basePrimary, 0.18f) else Color(0xFF4F4338)
+            when {
+                hasCustomBg -> lerp(Color(0xFF424B57), basePrimary, 0.18f)
+                isRegentGlass -> Color(0xFF4B4466)
+                else -> Color(0xFF4F4338)
+            }
         } else {
             lerp(baseInkVar, Color.Black, (contrast * 0.55f + 0.12f).coerceAtMost(1f))
         }

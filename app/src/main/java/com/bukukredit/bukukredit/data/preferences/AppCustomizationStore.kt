@@ -490,8 +490,17 @@ enum class ButtonIconBadgeStyle(val labelId: String) {
     GLOW_FILLED("Sorot Cerah")
 }
 
+enum class AppNuanceStyle(
+    val labelId: String,
+    val subtitleId: String
+) {
+    NOVA_STUDIO("Nova Studio", "Kaca kristal hangat dengan navigasi atas"),
+    REGENT_GLASS_SIDEBAR("Regent Glass", "Kaca buram studio + sidebar melayang")
+}
+
 data class AppAppearancePreferences(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val nuanceStyle: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO,
     val colorPalette: AppColorPalette = AppColorPalette.EMERALD,
     val customHue: Float = 160f,
     val customSaturation: Float = 0.72f,
@@ -580,6 +589,43 @@ data class AppAppearancePreferences(
         val speed = animationSpeed.coerceIn(0.5f, 2.0f)
         val factor = smoothnessPreset.durationFactor
         return ((baseMs * factor) / speed).toInt().coerceIn(36, 1200)
+    }
+
+    fun applyNuanceStyle(style: AppNuanceStyle): AppAppearancePreferences {
+        val preferDark = themeMode == AppThemeMode.DARK ||
+            themeMode == AppThemeMode.MIDNIGHT ||
+            themeMode == AppThemeMode.FOREST ||
+            themeMode == AppThemeMode.AMOLED ||
+            themeMode == AppThemeMode.NEON_CYBER ||
+            themeMode == AppThemeMode.GLASS_DARK ||
+            themeMode == AppThemeMode.AURORA_GLASS
+        val hasCustomBg = customBackgroundImagePath.isNotBlank()
+        return when (style) {
+            AppNuanceStyle.NOVA_STUDIO -> copy(
+                nuanceStyle = AppNuanceStyle.NOVA_STUDIO,
+                themeMode = if (preferDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                colorPalette = if (hasCustomBg) colorPalette else AppColorPalette.EMERALD,
+                glassMaterialStyle = GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
+                glassSurfaceAlpha = 0.68f,
+                glassReflectionStrength = 0.65f,
+                glassBorderAlpha = 0.32f,
+                blurCardsEnabled = true,
+                blurNavBarEnabled = true,
+                blurBackdropEnabled = false
+            )
+            AppNuanceStyle.REGENT_GLASS_SIDEBAR -> copy(
+                nuanceStyle = AppNuanceStyle.REGENT_GLASS_SIDEBAR,
+                themeMode = if (preferDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
+                colorPalette = if (hasCustomBg) colorPalette else AppColorPalette.CLOUD_MIST,
+                glassMaterialStyle = GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
+                glassSurfaceAlpha = 0.62f,
+                glassReflectionStrength = 0.78f,
+                glassBorderAlpha = 0.42f,
+                blurCardsEnabled = true,
+                blurNavBarEnabled = true,
+                blurBackdropEnabled = false
+            )
+        }
     }
 
     fun applyBlurPreset(preset: BlurStylePreset): AppAppearancePreferences {
@@ -1136,6 +1182,7 @@ class AppCustomizationStore(context: Context) {
         // Crystal Glass UI & Custom Gallery Wallpaper
         const val HIDE_BOTTOM_NAV_BAR = "hide_bottom_nav_bar"
         const val CUSTOM_BG_IMAGE_PATH = "custom_bg_image_path"
+        const val NUANCE_STYLE = "nuance_style"
 
         // Permanently Uninstalled Module Archive, Local JSON Overrides & Dynamic JSON Feature Bundle Checklists
         const val ARCHIVED_MODULES_JSON = "archived_modules_json_v1"
@@ -1561,6 +1608,7 @@ class AppCustomizationStore(context: Context) {
         private fun readAppearanceFromBucket(kv: MmkvKvBucket): AppAppearancePreferences {
             return AppAppearancePreferences(
                 themeMode = runCatching { AppThemeMode.valueOf(kv.getString(Keys.THEME_MODE)) }.getOrDefault(AppThemeMode.SYSTEM),
+                nuanceStyle = runCatching { AppNuanceStyle.valueOf(kv.getString(Keys.NUANCE_STYLE)) }.getOrDefault(AppNuanceStyle.NOVA_STUDIO),
                 colorPalette = runCatching { AppColorPalette.valueOf(kv.getString(Keys.COLOR_PALETTE)) }.getOrDefault(AppColorPalette.EMERALD),
                 customHue = kv.getFloat(Keys.CUSTOM_HUE, 160f).coerceIn(0f, 360f),
                 customSaturation = kv.getFloat(Keys.CUSTOM_SATURATION, 0.72f).coerceIn(0.25f, 1.0f),
@@ -1677,6 +1725,7 @@ class AppCustomizationStore(context: Context) {
             )
             kv.write {
                 putString(Keys.THEME_MODE, sanitized.themeMode.name)
+                putString(Keys.NUANCE_STYLE, sanitized.nuanceStyle.name)
                 putString(Keys.COLOR_PALETTE, sanitized.colorPalette.name)
                 putFloat(Keys.CUSTOM_HUE, sanitized.customHue)
                 putFloat(Keys.CUSTOM_SATURATION, sanitized.customSaturation)

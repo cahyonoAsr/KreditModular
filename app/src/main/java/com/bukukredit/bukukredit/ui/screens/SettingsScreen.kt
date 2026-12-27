@@ -113,11 +113,13 @@ import com.bukukredit.bukukredit.data.model.SuperUserRenewalRequest
 import com.bukukredit.bukukredit.data.model.WorkspaceInvite
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
+import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.ReceiptDisplayPreferences
 import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.data.preferences.ResolvedCoverThemeOption
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverPreferences
+import com.bukukredit.bukukredit.ui.components.NuanceStyleSelectorGrid
 import com.bukukredit.bukukredit.data.preferences.ScreenCoverTheme
 import com.bukukredit.bukukredit.BuildConfig
 import com.bukukredit.bukukredit.R
@@ -1227,10 +1229,17 @@ fun SettingsScreen(
                 appearancePrefs.themeMode == AppThemeMode.NEON_CYBER ||
                 appearancePrefs.themeMode == AppThemeMode.AURORA_GLASS
             val hasCustomBg = appearancePrefs.customBackgroundImagePath.isNotBlank()
+            val isRegentSelected = appearancePrefs.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
             CollapsibleSettingsDropdownCard(
-                title = "Tampilan Kaca Kristal & Latar Galeri",
+                title = "Tampilan Kaca Kristal & Nuansa",
                 subtitle = buildString {
-                    append(if (hasCustomBg) "Foto galeri aktif (latar tajam)" else "Latar Nova Studio default")
+                    append(
+                        when {
+                            hasCustomBg -> "Foto galeri aktif • ${appearancePrefs.nuanceStyle.labelId}"
+                            isRegentSelected -> "Nuansa Regent Glass Sidebar aktif"
+                            else -> "Nuansa Nova Studio default"
+                        }
+                    )
                     append(" • ")
                     append(
                         when {
@@ -1241,10 +1250,23 @@ fun SettingsScreen(
                     )
                 },
                 icon = Icons.Rounded.Palette,
-                badgeText = if (hasCustomBg) "Galeri" else "Kaca",
+                badgeText = when {
+                    hasCustomBg -> "Galeri"
+                    isRegentSelected -> "Regent"
+                    else -> "Nova"
+                },
                 headerTestTag = "settings_dropdown_crystal_appearance"
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NuanceStyleSelectorGrid(
+                        selectedNuance = appearancePrefs.nuanceStyle,
+                        onSelectNuance = { selected ->
+                            onSaveAppearance(appearancePrefs.applyNuanceStyle(selected))
+                        }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

@@ -148,6 +148,7 @@ import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AmbientMotionStyle
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppCustomizationStore
+import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.data.preferences.CardStylePreset
@@ -192,6 +193,9 @@ import com.bukukredit.bukukredit.service.SuperUserNotificationStateStore
 import com.bukukredit.bukukredit.ui.MainViewModel
 import com.bukukredit.bukukredit.ui.UiState
 import com.bukukredit.bukukredit.ui.components.FullScreenCoverOverlay
+import com.bukukredit.bukukredit.ui.components.RegentGlassSidebarLogic
+import com.bukukredit.bukukredit.ui.components.RegentGlassSidebarOverlay
+import com.bukukredit.bukukredit.ui.components.RegentSidebarPanelMode
 import com.bukukredit.bukukredit.ui.components.TopNavigationMenuOverlay
 import com.bukukredit.bukukredit.ui.components.WorkspaceLoadingSkeleton
 import com.bukukredit.bukukredit.ui.screens.AppUpdatePromptDialog
@@ -738,18 +742,29 @@ class MainActivity : FragmentActivity() {
                     }
                 }
                 var crystalBackdropState by remember {
-                    mutableStateOf(CrystalBackdropState(isDark = isThemeDark))
+                    mutableStateOf(
+                        CrystalBackdropState(
+                            isDark = isThemeDark,
+                            nuanceStyle = effectiveAppearance.nuanceStyle
+                        )
+                    )
                 }
-                LaunchedEffect(effectiveAppearance.customBackgroundImagePath, isThemeDark) {
+                LaunchedEffect(
+                    effectiveAppearance.customBackgroundImagePath,
+                    isThemeDark,
+                    effectiveAppearance.nuanceStyle
+                ) {
                     val loaded = StudioWallpaperManager.loadBackdropState(
                         customImagePath = effectiveAppearance.customBackgroundImagePath,
-                        isDark = isThemeDark
+                        isDark = isThemeDark,
+                        nuanceStyle = effectiveAppearance.nuanceStyle
                     )
                     crystalBackdropState = crystalBackdropState.copy(
                         sharpWallpaper = loaded.sharpWallpaper,
                         blurredWallpaper = loaded.blurredWallpaper,
                         isDark = loaded.isDark,
                         isCustomPhoto = loaded.isCustomPhoto,
+                        nuanceStyle = loaded.nuanceStyle,
                         glassTintColor = loaded.glassTintColor,
                         accentColor = loaded.accentColor,
                         secondaryAccentColor = loaded.secondaryAccentColor
@@ -1216,6 +1231,13 @@ fun BukuKreditWorkspace(
     var isRegionDivisionModeActive by remember { mutableStateOf(false) }
     var regionDivisionInitialTab by remember { mutableStateOf(RegionDivisionTab.OVERVIEW) }
     var showTopNavMenu by remember { mutableStateOf(false) }
+    var regentSidebarMode by remember { mutableStateOf(RegentSidebarPanelMode.COLLAPSED_RAIL) }
+    LaunchedEffect(appearance.nuanceStyle) {
+        if (appearance.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR) {
+            showTopNavMenu = false
+            regentSidebarMode = RegentSidebarPanelMode.COLLAPSED_RAIL
+        }
+    }
     var showSoundSettingsModal by remember { mutableStateOf(false) }
     var showBadDebtRegistryModal by remember { mutableStateOf(false) }
     var badDebtPreselectedCustomer by remember { mutableStateOf<com.bukukredit.bukukredit.data.model.Customer?>(null) }
@@ -2300,10 +2322,15 @@ fun BukuKreditWorkspace(
             val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val topCurvedClearance = topCurvedBoundaryClearanceFor(statusBarTopDp)
 
+            val isRegentSidebarNuance = appearance.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
             val topNavigationHandler: (() -> Unit)? = if (isTopNavModuleEnabled) {
                 {
                     playAppSound(SoundEvent.NAVIGATION)
-                    showTopNavMenu = true
+                    if (isRegentSidebarNuance) {
+                        regentSidebarMode = RegentSidebarPanelMode.EXPANDED_MAIN
+                    } else {
+                        showTopNavMenu = true
+                    }
                 }
             } else {
                 null
@@ -2328,7 +2355,7 @@ fun BukuKreditWorkspace(
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (useRail) {
+                    if (useRail && !isRegentSidebarNuance) {
                         NavigationRail(
                             modifier = Modifier.fillMaxHeight(),
                             containerColor = barContainerColor,
@@ -3117,100 +3144,224 @@ fun BukuKreditWorkspace(
                     appearance.themeMode == AppThemeMode.FOREST ||
                     appearance.themeMode == AppThemeMode.NEON_CYBER ||
                     appearance.themeMode == AppThemeMode.AURORA_GLASS
-                BackHandler(enabled = showTopNavMenu) {
-                    showTopNavMenu = false
+                val regentAlertItems = remember(
+                    topNavData?.credits,
+                    topNavData?.sharedBadDebtCustomers
+                ) {
+                    RegentGlassSidebarLogic.buildLiveAlertItems(
+                        credits = topNavData?.credits.orEmpty(),
+                        badDebtCustomers = topNavData?.sharedBadDebtCustomers.orEmpty()
+                    )
                 }
-                TopNavigationMenuOverlay(
-                    visible = isTopNavModuleEnabled && showTopNavMenu,
-                    storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
-                    roleLabel = topNavData?.currentRole?.labelId ?: "Super User",
-                    appMode = activeAppMode,
-                    activeTabId = currentTab.name,
-                    activeCreditsCount = activeCreditsCountForMenu,
-                    overdueCustomersCount = overdueCustomersCountForMenu,
-                    isDarkMode = isDarkModeSelected,
-                    hideBottomNavBar = appearance.hideBottomNavBar,
-                    canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER &&
-                        isRegionDivisionModuleEnabled,
-                    canOpenSuperAdmin = topNavData?.isMasterGoogleOwner == true &&
-                        topNavData.currentRole == WorkspaceRole.SUPER_USER,
-                    canOpenSoundSettings = isSoundModuleEnabled,
-                    canToggleBottomNavBar = isBottomNavModuleEnabled,
-                    showCreditsTab = isCreditOrHutangModuleEnabled,
-                    showCatalogTab = isCatalogTabModuleEnabled,
-                    showReportsTab = isReportsTabModuleEnabled,
-                    canOpenOverdueCustomers = isBadDebtModuleEnabled,
-                    canOpenCalculator = isCalculatorModuleEnabled && (topNavData?.permissions?.canUseCalculator != false),
-                    canOpenDailyRemittance = isDailyRemittanceModuleEnabled,
-                    canCustomizeAppearance = isAppearanceThemeModuleEnabled,
-                    onDismiss = { showTopNavMenu = false },
-                    onSelectTab = { tabId ->
-                        visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
-                    },
-                    onOpenOverdueCustomers = {
-                        if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
-                            badDebtPreselectedCustomer = null
-                            showBadDebtRegistryModal = true
-                        } else {
-                            viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
-                        }
-                    },
-                    onOpenCalculator = {
-                        if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_CALCULATOR) == false) {
-                            viewModel.postMessage("Modul Kalkulator Cicilan sedang dinonaktifkan di Toko Modul & Fitur")
-                        } else if (topNavData?.permissions?.canUseCalculator == true) {
-                            showCalculatorSheet = true
-                        } else {
-                            viewModel.postMessage("Kalkulator tidak tersedia untuk peran ini")
-                        }
-                    },
-                    onOpenDailyRemittance = {
-                        if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.DAILY_REMITTANCE) != false) {
-                            showDailyRemittanceDialog = true
-                        } else {
-                            viewModel.postMessage("Modul Setoran Harian sedang dinonaktifkan di Toko Modul & Fitur")
-                        }
-                    },
-                    onOpenRegionDivision = {
-                        regionDivisionInitialTab = RegionDivisionTab.OVERVIEW
-                        isRegionDivisionModeActive = true
-                    },
-                    onOpenSoundSettings = {
-                        showSoundSettingsModal = true
-                    },
-                    onPickGalleryBackground = {
-                        launchGalleryBackgroundPicker()
-                    },
-                    onResetDefaultAppearance = {
-                        resetAppearanceToDefault()
-                    },
-                    onOpenSuperAdmin = {
-                        superAdminInitialTab = SuperAdminTab.OVERVIEW
-                        viewModel.setSuperAdminMode(true)
-                    },
-                    onToggleDarkMode = { dark ->
-                        coroutineScope.launch {
-                            customizationStore.saveAppearance(
-                                appearance.copy(
-                                    themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
+
+                if (isRegentSidebarNuance) {
+                    RegentGlassSidebarOverlay(
+                        panelMode = regentSidebarMode,
+                        onPanelModeChange = { nextMode -> regentSidebarMode = nextMode },
+                        storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
+                        actorName = topNavData?.activeStaffAccount?.displayName?.ifBlank { null }
+                            ?: topNavData?.profile?.displayName?.ifBlank { null }
+                            ?: topNavData?.profile?.storeName?.ifBlank { null }
+                            ?: "Pemilik Toko",
+                        roleLabel = topNavData?.currentRole?.labelId ?: "Super User",
+                        appMode = activeAppMode,
+                        activeTabId = currentTab.name,
+                        activeCreditsCount = activeCreditsCountForMenu,
+                        overdueCustomersCount = overdueCustomersCountForMenu,
+                        alertItems = regentAlertItems,
+                        isDarkMode = isDarkModeSelected,
+                        hideBottomNavBar = appearance.hideBottomNavBar,
+                        canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER &&
+                            isRegionDivisionModuleEnabled,
+                        canOpenSuperAdmin = topNavData?.isMasterGoogleOwner == true &&
+                            topNavData.currentRole == WorkspaceRole.SUPER_USER,
+                        canOpenSoundSettings = isSoundModuleEnabled,
+                        canToggleBottomNavBar = isBottomNavModuleEnabled,
+                        showCreditsTab = isCreditOrHutangModuleEnabled,
+                        showCatalogTab = isCatalogTabModuleEnabled,
+                        showReportsTab = isReportsTabModuleEnabled,
+                        canOpenOverdueCustomers = isBadDebtModuleEnabled,
+                        canOpenCalculator = isCalculatorModuleEnabled && (topNavData?.permissions?.canUseCalculator != false),
+                        canOpenDailyRemittance = isDailyRemittanceModuleEnabled,
+                        canCustomizeAppearance = isAppearanceThemeModuleEnabled,
+                        onSelectTab = { tabId ->
+                            visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
+                        },
+                        onOpenOverdueCustomers = {
+                            if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
+                                badDebtPreselectedCustomer = null
+                                showBadDebtRegistryModal = true
+                            } else {
+                                viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
+                            }
+                        },
+                        onOpenCalculator = {
+                            if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_CALCULATOR) == false) {
+                                viewModel.postMessage("Modul Kalkulator Cicilan sedang dinonaktifkan di Toko Modul & Fitur")
+                            } else if (topNavData?.permissions?.canUseCalculator == true) {
+                                showCalculatorSheet = true
+                            } else {
+                                viewModel.postMessage("Kalkulator tidak tersedia untuk peran ini")
+                            }
+                        },
+                        onOpenDailyRemittance = {
+                            if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.DAILY_REMITTANCE) != false) {
+                                showDailyRemittanceDialog = true
+                            } else {
+                                viewModel.postMessage("Modul Setoran Harian sedang dinonaktifkan di Toko Modul & Fitur")
+                            }
+                        },
+                        onOpenRegionDivision = {
+                            regionDivisionInitialTab = RegionDivisionTab.OVERVIEW
+                            isRegionDivisionModeActive = true
+                        },
+                        onOpenSoundSettings = {
+                            showSoundSettingsModal = true
+                        },
+                        onPickGalleryBackground = {
+                            launchGalleryBackgroundPicker()
+                        },
+                        onSwitchToNovaStudio = {
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.applyNuanceStyle(AppNuanceStyle.NOVA_STUDIO)
                                 )
-                            )
-                            playAppSound(SoundEvent.NAVIGATION)
+                                playAppSound(SoundEvent.NAVIGATION)
+                                viewModel.postMessage("Nuansa Nova Studio diaktifkan")
+                            }
+                        },
+                        onOpenSuperAdmin = {
+                            superAdminInitialTab = SuperAdminTab.OVERVIEW
+                            viewModel.setSuperAdminMode(true)
+                        },
+                        onToggleDarkMode = { dark ->
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.copy(
+                                        themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
+                                    )
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                            }
+                        },
+                        onToggleHideBottomNavBar = { hide ->
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.copy(hideBottomNavBar = hide)
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                                viewModel.postMessage(
+                                    if (hide) "Navigasi bawah disembunyikan — gunakan Regent Glass Sidebar"
+                                    else "Navigasi bawah ditampilkan kembali"
+                                )
+                            }
                         }
-                    },
-                    onToggleHideBottomNavBar = { hide ->
-                        coroutineScope.launch {
-                            customizationStore.saveAppearance(
-                                appearance.copy(hideBottomNavBar = hide)
-                            )
-                            playAppSound(SoundEvent.NAVIGATION)
-                            viewModel.postMessage(
-                                if (hide) "Navigasi bawah disembunyikan — gunakan Navigasi Atas"
-                                else "Navigasi bawah ditampilkan kembali"
-                            )
-                        }
+                    )
+                } else {
+                    BackHandler(enabled = showTopNavMenu) {
+                        showTopNavMenu = false
                     }
-                )
+                    TopNavigationMenuOverlay(
+                        visible = isTopNavModuleEnabled && showTopNavMenu,
+                        storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
+                        roleLabel = topNavData?.currentRole?.labelId ?: "Super User",
+                        appMode = activeAppMode,
+                        activeTabId = currentTab.name,
+                        activeCreditsCount = activeCreditsCountForMenu,
+                        overdueCustomersCount = overdueCustomersCountForMenu,
+                        isDarkMode = isDarkModeSelected,
+                        hideBottomNavBar = appearance.hideBottomNavBar,
+                        canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER &&
+                            isRegionDivisionModuleEnabled,
+                        canOpenSuperAdmin = topNavData?.isMasterGoogleOwner == true &&
+                            topNavData.currentRole == WorkspaceRole.SUPER_USER,
+                        canOpenSoundSettings = isSoundModuleEnabled,
+                        canToggleBottomNavBar = isBottomNavModuleEnabled,
+                        showCreditsTab = isCreditOrHutangModuleEnabled,
+                        showCatalogTab = isCatalogTabModuleEnabled,
+                        showReportsTab = isReportsTabModuleEnabled,
+                        canOpenOverdueCustomers = isBadDebtModuleEnabled,
+                        canOpenCalculator = isCalculatorModuleEnabled && (topNavData?.permissions?.canUseCalculator != false),
+                        canOpenDailyRemittance = isDailyRemittanceModuleEnabled,
+                        canCustomizeAppearance = isAppearanceThemeModuleEnabled,
+                        onDismiss = { showTopNavMenu = false },
+                        onSelectTab = { tabId ->
+                            visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
+                        },
+                        onOpenOverdueCustomers = {
+                            if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
+                                badDebtPreselectedCustomer = null
+                                showBadDebtRegistryModal = true
+                            } else {
+                                viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
+                            }
+                        },
+                        onOpenCalculator = {
+                            if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_CALCULATOR) == false) {
+                                viewModel.postMessage("Modul Kalkulator Cicilan sedang dinonaktifkan di Toko Modul & Fitur")
+                            } else if (topNavData?.permissions?.canUseCalculator == true) {
+                                showCalculatorSheet = true
+                            } else {
+                                viewModel.postMessage("Kalkulator tidak tersedia untuk peran ini")
+                            }
+                        },
+                        onOpenDailyRemittance = {
+                            if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.DAILY_REMITTANCE) != false) {
+                                showDailyRemittanceDialog = true
+                            } else {
+                                viewModel.postMessage("Modul Setoran Harian sedang dinonaktifkan di Toko Modul & Fitur")
+                            }
+                        },
+                        onOpenRegionDivision = {
+                            regionDivisionInitialTab = RegionDivisionTab.OVERVIEW
+                            isRegionDivisionModeActive = true
+                        },
+                        onOpenSoundSettings = {
+                            showSoundSettingsModal = true
+                        },
+                        onPickGalleryBackground = {
+                            launchGalleryBackgroundPicker()
+                        },
+                        onResetDefaultAppearance = {
+                            resetAppearanceToDefault()
+                        },
+                        onSwitchToRegentGlass = {
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.applyNuanceStyle(AppNuanceStyle.REGENT_GLASS_SIDEBAR)
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                                viewModel.postMessage("Nuansa Regent Glass Sidebar diaktifkan")
+                            }
+                        },
+                        onOpenSuperAdmin = {
+                            superAdminInitialTab = SuperAdminTab.OVERVIEW
+                            viewModel.setSuperAdminMode(true)
+                        },
+                        onToggleDarkMode = { dark ->
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.copy(
+                                        themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
+                                    )
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                            }
+                        },
+                        onToggleHideBottomNavBar = { hide ->
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.copy(hideBottomNavBar = hide)
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                                viewModel.postMessage(
+                                    if (hide) "Navigasi bawah disembunyikan — gunakan Navigasi Atas"
+                                    else "Navigasi bawah ditampilkan kembali"
+                                )
+                            }
+                        }
+                    )
+                }
 
                 if (isSoundModuleEnabled && showSoundSettingsModal) {
                     SoundSettingsModalDialog(
