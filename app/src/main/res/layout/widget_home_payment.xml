@@ -20,6 +20,8 @@
             android:layout_height="48dp"
             android:layout_weight="1"
             android:background="@drawable/widget_balance_pill_bg"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center"
             android:orientation="vertical"
             android:paddingStart="14dp"
@@ -58,7 +60,9 @@
             android:layout_height="48dp"
             android:layout_marginStart="7dp"
             android:background="@drawable/widget_open_app_bg"
-            android:contentDescription="@string/widget_open_app_cd">
+            android:clickable="true"
+            android:contentDescription="@string/widget_open_app_cd"
+            android:focusable="true">
 
             <ImageView
                 android:layout_width="19dp"
@@ -69,7 +73,7 @@
         </FrameLayout>
     </LinearLayout>
 
-    <!-- 2. Main Payment Panel -->
+    <!-- 2. Main Payment Panel (STAGE 1: LIST ONLY) -->
     <LinearLayout
         android:id="@+id/widget_panel"
         android:layout_width="match_parent"
@@ -95,6 +99,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -141,21 +147,23 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Merged Period Switcher & Count Capsule (LIST stage) -->
+            <!-- Merged Period Switcher & Count Capsule -->
             <LinearLayout
                 android:id="@+id/widget_period_capsule"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:minHeight="36dp"
                 android:background="@drawable/widget_filter_pill_bg"
+                android:clickable="true"
                 android:contentDescription="@string/widget_period_cd"
+                android:focusable="true"
                 android:gravity="center_vertical"
+                android:minHeight="40dp"
                 android:orientation="horizontal"
                 android:paddingStart="9dp"
-                android:paddingTop="5dp"
+                android:paddingTop="6dp"
                 android:paddingEnd="8dp"
-                android:paddingBottom="5dp">
+                android:paddingBottom="6dp">
 
                 <TextView
                     android:id="@+id/widget_period_label"
@@ -193,28 +201,6 @@
                     android:textSize="10sp"
                     android:textStyle="bold" />
             </LinearLayout>
-
-            <!-- Back to List Pill (PAY_FORM & RECEIPT stages) -->
-            <TextView
-                android:id="@+id/widget_back_to_list_btn"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:minWidth="64dp"
-                android:minHeight="48dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:background="@drawable/widget_filter_pill_bg"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="8dp"
-                android:text="@string/widget_back_label"
-                android:textColor="@color/widget_primary"
-                android:textSize="11.5sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Dismissible Status / Print Feedback Banner -->
@@ -226,6 +212,8 @@
             android:layout_marginEnd="9dp"
             android:layout_marginBottom="4dp"
             android:background="@drawable/widget_status_ok_bg"
+            android:clickable="true"
+            android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="9dp"
@@ -239,8 +227,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:maxLines="2"
                 android:ellipsize="end"
+                android:maxLines="2"
                 android:text=""
                 android:textColor="@color/widget_status_ok_text"
                 android:textSize="10.5sp"
@@ -273,12 +261,14 @@
                 android:layout_marginEnd="9dp"
                 android:layout_marginBottom="5dp"
                 android:background="@drawable/widget_filter_pill_bg"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="9dp"
-                android:paddingTop="4dp"
+                android:paddingTop="5dp"
                 android:paddingEnd="7dp"
-                android:paddingBottom="4dp"
+                android:paddingBottom="5dp"
                 android:visibility="gone">
 
                 <ImageView
@@ -325,6 +315,8 @@
                 android:layout_marginEnd="9dp"
                 android:layout_marginBottom="6dp"
                 android:background="@drawable/widget_summary_strip_bg"
+                android:clickable="true"
+                android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="10dp"
@@ -389,6 +381,8 @@
                     android:id="@+id/widget_empty_container"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:gravity="center"
                     android:orientation="vertical"
                     android:padding="16dp"
@@ -414,565 +408,6 @@
                         android:textSize="11sp" />
                 </LinearLayout>
             </FrameLayout>
-        </LinearLayout>
-
-        <!-- STAGE 2: Compact Inline Payment Form (Fits cleanly without bottom clipping) -->
-        <LinearLayout
-            android:id="@+id/widget_stage_pay"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:paddingStart="9dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="9dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone">
-
-            <!-- Selected Customer Strip -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/widget_summary_strip_bg"
-                android:orientation="vertical"
-                android:paddingStart="10dp"
-                android:paddingTop="6dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="6dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/widget_pay_customer_name"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Nama Pelanggan"
-                        android:textColor="@color/widget_text_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_pay_freq_badge"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="6dp"
-                        android:background="@drawable/widget_badge_daily_bg"
-                        android:paddingStart="6dp"
-                        android:paddingTop="1dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="1dp"
-                        android:text="Harian"
-                        android:textColor="@color/widget_badge_daily_text"
-                        android:textSize="9sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_pay_product_meta"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Barang • Cicilan ke-1/10 • Sisa Rp 0"
-                    android:textColor="@color/widget_summary_text"
-                    android:textSize="10.5sp" />
-            </LinearLayout>
-
-            <!-- Compact Combined Amount + Stepper Card -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:background="@drawable/widget_row_card_bg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingTop="7dp"
-                android:paddingEnd="8dp"
-                android:paddingBottom="7dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/widget_pay_multiplier_label"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="1x Cicilan"
-                        android:textColor="@color/widget_text_secondary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_pay_amount_text"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:maxLines="1"
-                        android:text="Rp 0"
-                        android:textColor="@color/widget_primary"
-                        android:textSize="16.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_pay_minus_btn"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:background="@drawable/widget_stepper_bg"
-                    android:gravity="center"
-                    android:text="−"
-                    android:textColor="@color/widget_text_primary"
-                    android:textSize="17sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_pay_plus_btn"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="5dp"
-                    android:background="@drawable/widget_stepper_bg"
-                    android:gravity="center"
-                    android:text="+"
-                    android:textColor="@color/widget_text_primary"
-                    android:textSize="17sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_pay_full_btn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:layout_marginStart="5dp"
-                    android:background="@drawable/widget_filter_pill_bg"
-                    android:gravity="center"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:text="@string/widget_pay_full"
-                    android:textColor="@color/widget_primary"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Payment Method Row -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/widget_method_tunai"
-                    android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/widget_pay_button_bg"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="Tunai"
-                    android:textColor="@color/widget_on_primary"
-                    android:textSize="11.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_method_transfer"
-                    android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginStart="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/widget_filter_pill_bg"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="Transfer"
-                    android:textColor="@color/widget_text_primary"
-                    android:textSize="11.5sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/widget_method_qris"
-                    android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_marginStart="5dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/widget_filter_pill_bg"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="QRIS"
-                    android:textColor="@color/widget_text_primary"
-                    android:textSize="11.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Printer Row -->
-            <LinearLayout
-                android:id="@+id/widget_pay_printer_bar"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:background="@drawable/widget_filter_pill_bg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="9dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="6dp"
-                android:paddingBottom="4dp">
-
-                <ImageView
-                    android:id="@+id/widget_pay_printer_icon"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_widget_print_primary" />
-
-                <TextView
-                    android:id="@+id/widget_pay_printer_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Printer: Belum dipilih"
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="10.5sp" />
-
-                <TextView
-                    android:id="@+id/widget_pay_cycle_printer_btn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/widget_summary_strip_bg"
-                    android:gravity="center"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
-                    android:text="@string/widget_change_printer"
-                    android:textColor="@color/widget_primary"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Bottom Submit Buttons -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:id="@+id/widget_pay_confirm_print_btn"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_weight="1.35"
-                    android:background="@drawable/widget_pay_button_bg"
-                    android:gravity="center"
-                    android:orientation="horizontal"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp">
-
-                    <ImageView
-                        android:id="@+id/widget_pay_print_btn_icon"
-                        android:layout_width="15dp"
-                        android:layout_height="15dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_widget_print_on_primary" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
-                        android:maxLines="1"
-                        android:text="@string/widget_pay_and_print"
-                        android:textColor="@color/widget_on_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_pay_confirm_only_btn"
-                    android:layout_width="0dp"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/widget_filter_pill_bg"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="@string/widget_pay_only"
-                    android:textColor="@color/widget_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- STAGE 3: Full In-App Kwitansi Digital Print Preview & Print Controls -->
-        <LinearLayout
-            android:id="@+id/widget_stage_receipt"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:paddingStart="9dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="9dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone">
-
-            <!-- Top Receipt Summary Pill (matches Kwitansi Digital sheet header card) -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/widget_summary_strip_bg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/widget_rcp_summary_pill"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:background="@drawable/widget_badge_daily_bg"
-                            android:paddingStart="6dp"
-                            android:paddingTop="1dp"
-                            android:paddingEnd="6dp"
-                            android:paddingBottom="1dp"
-                            android:text="Cicilan 1/1"
-                            android:textColor="@color/widget_badge_daily_text"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/widget_rcp_summary_method"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="5dp"
-                            android:background="@drawable/widget_filter_pill_bg"
-                            android:paddingStart="6dp"
-                            android:paddingTop="1dp"
-                            android:paddingEnd="6dp"
-                            android:paddingBottom="1dp"
-                            android:text="Tunai"
-                            android:textColor="@color/widget_text_secondary"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <TextView
-                        android:id="@+id/widget_rcp_summary_name"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Pelanggan"
-                        android:textColor="@color/widget_text_primary"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_rcp_amount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:fontFamily="monospace"
-                    android:text="Rp 0"
-                    android:textColor="@color/widget_primary"
-                    android:textSize="14.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Scrollable Digital Kwitansi Paper Card (matches DigitalReceiptPaperCard in app) -->
-            <FrameLayout
-                android:id="@+id/widget_rcp_paper_card"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_marginTop="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/widget_receipt_paper_cream"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp">
-
-                <ListView
-                    android:id="@+id/widget_rcp_list"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:cacheColorHint="@android:color/transparent"
-                    android:clipToPadding="false"
-                    android:divider="@null"
-                    android:dividerHeight="0dp"
-                    android:listSelector="@android:color/transparent"
-                    android:paddingTop="2dp"
-                    android:paddingBottom="2dp"
-                    android:scrollbars="vertical" />
-
-                <!-- Instant lightweight fallback while RemoteViewsService initializes -->
-                <LinearLayout
-                    android:id="@+id/widget_rcp_empty_fallback"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:padding="12dp"
-                    android:visibility="gone">
-
-                    <TextView
-                        android:id="@+id/widget_rcp_fallback_store"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:text="BUKUKREDIT"
-                        android:textColor="#1C2420"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/widget_rcp_fallback_meta"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
-                        android:fontFamily="monospace"
-                        android:gravity="center"
-                        android:text="Memuat pratinjau struk..."
-                        android:textColor="#5A655F"
-                        android:textSize="10.5sp" />
-                </LinearLayout>
-            </FrameLayout>
-
-            <!-- Printer Selection Bar on Receipt Stage -->
-            <LinearLayout
-                android:id="@+id/widget_rcp_printer_bar"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:minHeight="40dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:background="@drawable/widget_filter_pill_bg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="9dp"
-                android:paddingTop="4dp"
-                android:paddingEnd="6dp"
-                android:paddingBottom="4dp">
-
-                <ImageView
-                    android:id="@+id/widget_rcp_printer_icon"
-                    android:layout_width="14dp"
-                    android:layout_height="14dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_widget_print_primary" />
-
-                <TextView
-                    android:id="@+id/widget_rcp_printer_name"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Printer: Belum dipilih"
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="10.5sp" />
-
-                <TextView
-                    android:id="@+id/widget_rcp_cycle_printer_btn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="32dp"
-                    android:layout_marginStart="6dp"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="@drawable/widget_summary_strip_bg"
-                    android:gravity="center"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:text="@string/widget_change_printer"
-                    android:textColor="@color/widget_primary"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Print & Done Action Buttons (always pinned & >= 48dp touch height) -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:id="@+id/widget_rcp_print_btn"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="1.35"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="@drawable/widget_pay_button_bg"
-                    android:gravity="center"
-                    android:orientation="horizontal"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="8dp">
-
-                    <ImageView
-                        android:id="@+id/widget_rcp_print_btn_icon"
-                        android:layout_width="15dp"
-                        android:layout_height="15dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_widget_print_on_primary" />
-
-                    <TextView
-                        android:id="@+id/widget_rcp_print_btn_label"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="5dp"
-                        android:maxLines="1"
-                        android:text="@string/widget_print_receipt"
-                        android:textColor="@color/widget_on_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/widget_rcp_done_btn"
-                    android:layout_width="0dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="7dp"
-                    android:layout_weight="1"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:background="@drawable/widget_filter_pill_bg"
-                    android:gravity="center"
-                    android:maxLines="1"
-                    android:text="@string/widget_done_label"
-                    android:textColor="@color/widget_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

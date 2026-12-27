@@ -468,10 +468,33 @@ class HomePaymentWidgetTest {
     @Test
     fun homeWidget_doneAndBackButtonsReturnToListAndBumpEpochImmediately() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val appShadow = Shadows.shadowOf(context as android.app.Application)
         val manager = AppWidgetManager.getInstance(context)
         val widgetId = Shadows.shadowOf(manager)
             .createWidget(HomePaymentWidgetProvider::class.java, R.layout.widget_home_payment)
         val provider = HomePaymentWidgetProvider()
+
+        val credit = CreditContract(
+            id = "c_btn",
+            userId = "ws_1",
+            customerName = "Sulastri",
+            productName = "Elektronik Cahyono",
+            totalPrice = 2_625_000L,
+            principalFinanced = 2_625_000L,
+            installmentAmount = 17_500L,
+            paidInstallments = 19L,
+            paidInstallmentsAmount = 332_500L,
+            totalInstallments = 150L,
+            remainingBalance = 2_292_500L
+        )
+        val snap = HomePaymentWidgetStore.buildSnapshotFromCredits(
+            credits = listOf(credit),
+            isHutangMode = false,
+            totalOutstandingReceivables = 2_292_500L,
+            hideBalances = false,
+            nowMillis = 1_798_351_080_000L
+        )
+        HomePaymentWidgetStore.saveSnapshotForTest(context, snap)
 
         val entry = CashflowEntry(
             id = "pay_btn_test",
@@ -487,19 +510,6 @@ class HomePaymentWidgetTest {
             paymentMethod = PaymentMethod.TUNAI.name,
             paidAtMillis = 1_798_351_080_000L
         )
-        val credit = CreditContract(
-            id = "c_btn",
-            userId = "ws_1",
-            customerName = "Sulastri",
-            productName = "Elektronik Cahyono",
-            totalPrice = 2_625_000L,
-            principalFinanced = 2_625_000L,
-            installmentAmount = 17_500L,
-            paidInstallments = 19L,
-            paidInstallmentsAmount = 332_500L,
-            totalInstallments = 150L,
-            remainingBalance = 2_292_500L
-        )
         HomePaymentWidgetStore.saveLastReceipt(
             context,
             WidgetReceiptRecord.fromPaymentResult(
@@ -511,7 +521,7 @@ class HomePaymentWidgetTest {
             )
         )
 
-        // 1. Enter RECEIPT stage and test Selesai (ACTION_DONE_RECEIPT) with explicit widgetId
+        // 1. Enter RECEIPT stage and click Selesai directly on the rendered RemoteViews
         provider.onReceive(
             context,
             Intent(HomePaymentWidgetProvider.ACTION_VIEW_LAST_RECEIPT).apply {
@@ -521,31 +531,37 @@ class HomePaymentWidgetTest {
         val receiptState = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
         assertEquals(WidgetStage.RECEIPT, receiptState.stage)
 
-        // Rendered receipt view wires Selesai & Kembali without launching any Activity
         val renderedReceipt = Shadows.shadowOf(manager).getViewFor(widgetId)
-        assertEquals(
-            android.view.View.VISIBLE,
-            renderedReceipt.findViewById<android.view.View>(R.id.widget_stage_receipt).visibility
-        )
-        assertEquals(
-            android.view.View.VISIBLE,
-            renderedReceipt.findViewById<android.view.View>(R.id.widget_back_to_list_btn).visibility
-        )
-        assertTrue(renderedReceipt.findViewById<android.view.View>(R.id.widget_rcp_done_btn).isClickable)
-        assertTrue(renderedReceipt.findViewById<android.view.View>(R.id.widget_back_to_list_btn).isClickable)
+        assertNotNull(renderedReceipt.findViewById<android.view.View>(R.id.widget_stage_receipt))
+        assertNull(renderedReceipt.findViewById<android.view.View>(R.id.widget_stage_list))
+        val doneButton = renderedReceipt.findViewById<android.view.View>(R.id.widget_rcp_done_btn)
+        val receiptBackButton = renderedReceipt.findViewById<android.view.View>(R.id.widget_back_to_list_btn)
+        assertNotNull(doneButton)
+        assertNotNull(receiptBackButton)
+        assertTrue(doneButton.isClickable)
+        assertTrue(receiptBackButton.isClickable)
 
-        provider.onReceive(
-            context,
-            Intent(HomePaymentWidgetProvider.ACTION_DONE_RECEIPT).apply {
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-            }
-        )
+        appShadow.clearNextStartedActivities()
+        appShadow.broadcastIntents.clear()
+        doneButton.performClick()
+        assertNull(appShadow.nextStartedActivity)
+        val doneBroadcast = appShadow.broadcastIntents.lastOrNull()
+        assertNotNull(doneBroadcast)
+        assertEquals(HomePaymentWidgetProvider.ACTION_DONE_RECEIPT, doneBroadcast!!.action)
+        assertEquals(HomePaymentWidgetProvider::class.java.name, doneBroadcast.component?.className)
+        assertNull("Broadcast intent must omit custom data URI for Android 15/16 Safer Intents", doneBroadcast.data)
+        assertEquals(widgetId, doneBroadcast.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+
+        provider.onReceive(context, doneBroadcast)
         val afterDone = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
         assertEquals(WidgetStage.LIST, afterDone.stage)
         assertFalse(afterDone.isCurrentlyBusy())
         assertTrue(afterDone.stateEpoch > receiptState.stateEpoch)
+        val renderedListAfterDone = Shadows.shadowOf(manager).getViewFor(widgetId)
+        assertNotNull(renderedListAfterDone.findViewById<android.view.View>(R.id.widget_payment_list))
+        assertNull(renderedListAfterDone.findViewById<android.view.View>(R.id.widget_stage_receipt))
 
-        // 2. Re-enter RECEIPT stage and verify Kembali works even if EXTRA_APPWIDGET_ID is omitted
+        // 2. Re-enter RECEIPT stage and click Kembali directly on the rendered RemoteViews
         provider.onReceive(
             context,
             Intent(HomePaymentWidgetProvider.ACTION_VIEW_LAST_RECEIPT).apply {
@@ -555,10 +571,47 @@ class HomePaymentWidgetTest {
         val secondReceiptState = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
         assertEquals(WidgetStage.RECEIPT, secondReceiptState.stage)
 
-        provider.onReceive(context, Intent(HomePaymentWidgetProvider.ACTION_BACK_TO_LIST))
+        appShadow.clearNextStartedActivities()
+        appShadow.broadcastIntents.clear()
+        val renderedReceipt2 = Shadows.shadowOf(manager).getViewFor(widgetId)
+        renderedReceipt2.findViewById<android.view.View>(R.id.widget_back_to_list_btn).performClick()
+        assertNull(appShadow.nextStartedActivity)
+        val backFromReceiptBroadcast = appShadow.broadcastIntents.lastOrNull()
+        assertNotNull(backFromReceiptBroadcast)
+        assertEquals(HomePaymentWidgetProvider.ACTION_BACK_TO_LIST, backFromReceiptBroadcast!!.action)
+        assertNull(backFromReceiptBroadcast.data)
+        assertEquals(widgetId, backFromReceiptBroadcast.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+
+        provider.onReceive(context, backFromReceiptBroadcast)
         val afterBack = HomePaymentWidgetStore.loadInteractiveState(context, widgetId)
         assertEquals(WidgetStage.LIST, afterBack.stage)
         assertTrue(afterBack.stateEpoch > secondReceiptState.stateEpoch)
+
+        // 3. Enter PAY_FORM stage and click Kembali directly on the rendered RemoteViews
+        provider.onReceive(
+            context,
+            Intent(HomePaymentWidgetProvider.ACTION_OPEN_PAY_PANEL).apply {
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                putExtra(HomePaymentWidgetProvider.EXTRA_PAY_CREDIT_ID, "c_btn")
+            }
+        )
+        assertEquals(WidgetStage.PAY_FORM, HomePaymentWidgetStore.loadInteractiveState(context, widgetId).stage)
+        val renderedPay = Shadows.shadowOf(manager).getViewFor(widgetId)
+        assertNotNull(renderedPay.findViewById<android.view.View>(R.id.widget_stage_pay))
+        assertNull(renderedPay.findViewById<android.view.View>(R.id.widget_stage_list))
+
+        appShadow.clearNextStartedActivities()
+        appShadow.broadcastIntents.clear()
+        renderedPay.findViewById<android.view.View>(R.id.widget_back_to_list_btn).performClick()
+        assertNull(appShadow.nextStartedActivity)
+        val backFromPayBroadcast = appShadow.broadcastIntents.lastOrNull()
+        assertNotNull(backFromPayBroadcast)
+        assertEquals(HomePaymentWidgetProvider.ACTION_BACK_TO_LIST, backFromPayBroadcast!!.action)
+        assertNull(backFromPayBroadcast.data)
+
+        provider.onReceive(context, backFromPayBroadcast)
+        assertEquals(WidgetStage.LIST, HomePaymentWidgetStore.loadInteractiveState(context, widgetId).stage)
+        assertNotNull(Shadows.shadowOf(manager).getViewFor(widgetId).findViewById<android.view.View>(R.id.widget_payment_list))
     }
 
     @Test

@@ -324,11 +324,110 @@ object WidgetReceiptPreviewBuilder {
         }
         return lines
     }
+
+    fun buildRowRemoteView(
+        packageName: String,
+        item: WidgetReceiptPreviewLine,
+        themeColors: WidgetReceiptThemeColors
+    ): RemoteViews = when (item) {
+        is WidgetReceiptPreviewLine.HeaderLine -> {
+            RemoteViews(packageName, R.layout.widget_receipt_item_header).apply {
+                val text = if (item.isTitle) boldText(item.text) else item.text
+                setTextViewText(R.id.widget_rcp_item_header_text, text)
+                setTextViewTextSize(
+                    R.id.widget_rcp_item_header_text,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (item.isTitle) 14f else 10.5f
+                )
+                setTextColor(
+                    R.id.widget_rcp_item_header_text,
+                    if (item.isTitle) themeColors.inkPrimary else themeColors.inkMuted
+                )
+            }
+        }
+
+        is WidgetReceiptPreviewLine.DividerLine -> {
+            RemoteViews(packageName, R.layout.widget_receipt_item_divider).apply {
+                setViewVisibility(
+                    R.id.widget_rcp_divider_dashed,
+                    if (item.style == ReceiptDividerStyle.DASHED) View.VISIBLE else View.GONE
+                )
+                setViewVisibility(
+                    R.id.widget_rcp_divider_solid,
+                    if (item.style == ReceiptDividerStyle.SOLID) View.VISIBLE else View.GONE
+                )
+                setViewVisibility(
+                    R.id.widget_rcp_divider_double,
+                    if (item.style == ReceiptDividerStyle.DOUBLE) View.VISIBLE else View.GONE
+                )
+                setTextColor(R.id.widget_rcp_divider_dashed, themeColors.dividerColor)
+                setInt(R.id.widget_rcp_divider_solid, "setBackgroundColor", themeColors.dividerColor)
+                setInt(R.id.widget_rcp_divider_double_top, "setBackgroundColor", themeColors.dividerColor)
+                setInt(R.id.widget_rcp_divider_double_bottom, "setBackgroundColor", themeColors.dividerColor)
+            }
+        }
+
+        is WidgetReceiptPreviewLine.SectionHeader -> {
+            RemoteViews(packageName, R.layout.widget_receipt_item_section).apply {
+                setTextViewText(R.id.widget_rcp_item_section_title, boldText(item.title))
+                setTextColor(R.id.widget_rcp_item_section_title, themeColors.inkMuted)
+            }
+        }
+
+        is WidgetReceiptPreviewLine.KeyValueRow -> {
+            RemoteViews(packageName, R.layout.widget_receipt_item_row).apply {
+                setTextViewText(R.id.widget_rcp_item_label, item.label)
+                setTextColor(R.id.widget_rcp_item_label, themeColors.inkMuted)
+                val valText = if (item.boldValue) boldText(item.value) else item.value
+                setTextViewText(R.id.widget_rcp_item_value, valText)
+                val valueColor = when {
+                    item.accentGreenValue -> themeColors.accentGreen
+                    item.accentAmberValue -> themeColors.accentAmber
+                    else -> themeColors.inkPrimary
+                }
+                setTextColor(R.id.widget_rcp_item_value, valueColor)
+            }
+        }
+
+        is WidgetReceiptPreviewLine.PaidRow -> {
+            RemoteViews(packageName, R.layout.widget_receipt_item_paid).apply {
+                setTextViewText(R.id.widget_rcp_item_paid_label, boldText(item.label))
+                setTextColor(R.id.widget_rcp_item_paid_label, themeColors.inkPrimary)
+                setTextViewText(R.id.widget_rcp_item_paid_value, boldText(item.formattedAmount))
+                setTextColor(R.id.widget_rcp_item_paid_value, themeColors.accentGreen)
+            }
+        }
+
+        is WidgetReceiptPreviewLine.NoteLine -> {
+            RemoteViews(packageName, R.layout.widget_receipt_item_note).apply {
+                val content = if (item.semibold) boldText(item.text) else item.text
+                setTextViewText(R.id.widget_rcp_item_note_text, content)
+                setInt(
+                    R.id.widget_rcp_item_note_text,
+                    "setGravity",
+                    if (item.centered) Gravity.CENTER_HORIZONTAL else Gravity.START
+                )
+                setTextColor(
+                    R.id.widget_rcp_item_note_text,
+                    if (item.semibold) themeColors.inkPrimary else themeColors.inkMuted
+                )
+                setTextViewTextSize(
+                    R.id.widget_rcp_item_note_text,
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (item.centered) 10f else 10.5f
+                )
+            }
+        }
+    }
+
+    private fun boldText(raw: String): SpannableString = SpannableString(raw).apply {
+        setSpan(StyleSpan(Typeface.BOLD), 0, raw.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
 }
 
 /**
  * Scrollable RemoteViewsService adapter rendering the exact Kwitansi Digital paper rows inside
- * the Home Screen Widget so print preview matches the in-app receipt without clipping bottom actions.
+ * the Home Screen Widget on Android 7-11 (API 24-30). Android 12+ uses inline RemoteCollectionItems.
  */
 class HomePaymentReceiptService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory {
@@ -381,98 +480,11 @@ class HomePaymentReceiptRemoteViewsFactory(
 
     override fun getViewAt(position: Int): RemoteViews? {
         if (position !in lines.indices) return null
-        val item = lines[position]
-        val pkg = context.packageName
-        return when (item) {
-            is WidgetReceiptPreviewLine.HeaderLine -> {
-                RemoteViews(pkg, R.layout.widget_receipt_item_header).apply {
-                    val text = if (item.isTitle) boldText(item.text) else item.text
-                    setTextViewText(R.id.widget_rcp_item_header_text, text)
-                    setTextViewTextSize(
-                        R.id.widget_rcp_item_header_text,
-                        TypedValue.COMPLEX_UNIT_SP,
-                        if (item.isTitle) 14f else 10.5f
-                    )
-                    setTextColor(
-                        R.id.widget_rcp_item_header_text,
-                        if (item.isTitle) themeColors.inkPrimary else themeColors.inkMuted
-                    )
-                }
-            }
-
-            is WidgetReceiptPreviewLine.DividerLine -> {
-                RemoteViews(pkg, R.layout.widget_receipt_item_divider).apply {
-                    setViewVisibility(
-                        R.id.widget_rcp_divider_dashed,
-                        if (item.style == ReceiptDividerStyle.DASHED) View.VISIBLE else View.GONE
-                    )
-                    setViewVisibility(
-                        R.id.widget_rcp_divider_solid,
-                        if (item.style == ReceiptDividerStyle.SOLID) View.VISIBLE else View.GONE
-                    )
-                    setViewVisibility(
-                        R.id.widget_rcp_divider_double,
-                        if (item.style == ReceiptDividerStyle.DOUBLE) View.VISIBLE else View.GONE
-                    )
-                    setTextColor(R.id.widget_rcp_divider_dashed, themeColors.dividerColor)
-                    setInt(R.id.widget_rcp_divider_solid, "setBackgroundColor", themeColors.dividerColor)
-                    setInt(R.id.widget_rcp_divider_double_top, "setBackgroundColor", themeColors.dividerColor)
-                    setInt(R.id.widget_rcp_divider_double_bottom, "setBackgroundColor", themeColors.dividerColor)
-                }
-            }
-
-            is WidgetReceiptPreviewLine.SectionHeader -> {
-                RemoteViews(pkg, R.layout.widget_receipt_item_section).apply {
-                    setTextViewText(R.id.widget_rcp_item_section_title, boldText(item.title))
-                    setTextColor(R.id.widget_rcp_item_section_title, themeColors.inkMuted)
-                }
-            }
-
-            is WidgetReceiptPreviewLine.KeyValueRow -> {
-                RemoteViews(pkg, R.layout.widget_receipt_item_row).apply {
-                    setTextViewText(R.id.widget_rcp_item_label, item.label)
-                    setTextColor(R.id.widget_rcp_item_label, themeColors.inkMuted)
-                    val valText = if (item.boldValue) boldText(item.value) else item.value
-                    setTextViewText(R.id.widget_rcp_item_value, valText)
-                    val valueColor = when {
-                        item.accentGreenValue -> themeColors.accentGreen
-                        item.accentAmberValue -> themeColors.accentAmber
-                        else -> themeColors.inkPrimary
-                    }
-                    setTextColor(R.id.widget_rcp_item_value, valueColor)
-                }
-            }
-
-            is WidgetReceiptPreviewLine.PaidRow -> {
-                RemoteViews(pkg, R.layout.widget_receipt_item_paid).apply {
-                    setTextViewText(R.id.widget_rcp_item_paid_label, boldText(item.label))
-                    setTextColor(R.id.widget_rcp_item_paid_label, themeColors.inkPrimary)
-                    setTextViewText(R.id.widget_rcp_item_paid_value, boldText(item.formattedAmount))
-                    setTextColor(R.id.widget_rcp_item_paid_value, themeColors.accentGreen)
-                }
-            }
-
-            is WidgetReceiptPreviewLine.NoteLine -> {
-                RemoteViews(pkg, R.layout.widget_receipt_item_note).apply {
-                    val content = if (item.semibold) boldText(item.text) else item.text
-                    setTextViewText(R.id.widget_rcp_item_note_text, content)
-                    setInt(
-                        R.id.widget_rcp_item_note_text,
-                        "setGravity",
-                        if (item.centered) Gravity.CENTER_HORIZONTAL else Gravity.START
-                    )
-                    setTextColor(
-                        R.id.widget_rcp_item_note_text,
-                        if (item.semibold) themeColors.inkPrimary else themeColors.inkMuted
-                    )
-                    setTextViewTextSize(
-                        R.id.widget_rcp_item_note_text,
-                        TypedValue.COMPLEX_UNIT_SP,
-                        if (item.centered) 10f else 10.5f
-                    )
-                }
-            }
-        }
+        return WidgetReceiptPreviewBuilder.buildRowRemoteView(
+            packageName = context.packageName,
+            item = lines[position],
+            themeColors = themeColors
+        )
     }
 
     override fun getLoadingView(): RemoteViews? = null
@@ -482,8 +494,4 @@ class HomePaymentReceiptRemoteViewsFactory(
     override fun getItemId(position: Int): Long = position.toLong()
 
     override fun hasStableIds(): Boolean = false
-
-    private fun boldText(raw: String): SpannableString = SpannableString(raw).apply {
-        setSpan(StyleSpan(Typeface.BOLD), 0, raw.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-    }
 }

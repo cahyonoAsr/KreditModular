@@ -74,3 +74,6 @@
 # 7. Tencent MMKV native JNI bridge (memory-mapped key-value storage)
 -keep class com.tencent.mmkv.** { *; }
 -dontwarn com.tencent.mmkv.**
+
+# 8. Home Screen AppWidget receivers, RemoteViews services, and persisted widget models
+-keep class com.bukukredit.bukukredit.widget.** { *; }
