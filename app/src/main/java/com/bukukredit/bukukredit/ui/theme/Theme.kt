@@ -111,9 +111,12 @@ private fun buildColorScheme(
     }
 
     val isRegentGlass = appearance.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
+    val isLiquidGlass = appearance.nuanceStyle == AppNuanceStyle.LIQUID_GLASS
     val hasCustomWallpaper = appearance.customBackgroundImagePath.isNotBlank()
 
     val rawPrimary = when {
+        isLiquidGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
+            if (isDark) Color(0xFF38BDF8) else Color(0xFF0A84FF)
         isRegentGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
             if (isDark) Color(0xFFA855F7) else Color(0xFF7C3AED)
         appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
@@ -146,6 +149,8 @@ private fun buildColorScheme(
         ColorHarmonyMode.CUSTOM_DUAL ->
             hsvToColor(appearance.customSecondaryHue, sat, if (isDark) 0.86f else 0.56f)
         ColorHarmonyMode.AUTO -> when {
+            isLiquidGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
+                if (isDark) Color(0xFF67E8F9) else Color(0xFF06B6D4)
             isRegentGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
                 if (isDark) Color(0xFFF472B6) else Color(0xFFEC4899)
             appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
@@ -172,6 +177,8 @@ private fun buildColorScheme(
         ColorHarmonyMode.CUSTOM_DUAL ->
             hsvToColor((appearance.customSecondaryHue + 48f) % 360f, (sat * 0.85f).coerceIn(0.25f, 1f), if (isDark) 0.84f else 0.50f)
         ColorHarmonyMode.AUTO -> when {
+            isLiquidGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
+                if (isDark) Color(0xFF818CF8) else Color(0xFF6366F1)
             isRegentGlass && !hasCustomWallpaper && appearance.colorPalette != AppColorPalette.CUSTOM ->
                 if (isDark) Color(0xFF38BDF8) else Color(0xFF0EA5E9)
             appearance.themeMode == AppThemeMode.NEON_CYBER && appearance.colorPalette != AppColorPalette.CUSTOM ->
@@ -264,10 +271,11 @@ private fun buildColorScheme(
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
             val darkGlassBase = when {
                 hasCustomBg -> lerp(Color(0xFF10141C), basePrimary, 0.28f)
+                isLiquidGlass -> Color(0xFF0E1624)
                 isRegentGlass -> Color(0xFF161726)
                 else -> Color(0xFF2A211A)
             }
-            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.14f else if (isRegentGlass) 0.10f else 0.08f)
+            lerp(darkGlassBase, basePrimary, if (hasCustomBg) 0.14f else if (isLiquidGlass || isRegentGlass) 0.10f else 0.08f)
         } else {
             lerp(basePrimary, Color.Black, 0.62f)
         }
@@ -278,6 +286,7 @@ private fun buildColorScheme(
         val onSurf = if (isTranslucentInterior) {
             when {
                 hasCustomBg -> lerp(Color(0xFFF6F8FC), basePrimary, 0.05f)
+                isLiquidGlass -> Color(0xFFF8FBFF)
                 isRegentGlass -> Color(0xFFFAFAFF)
                 else -> Color(0xFFFAF6F1)
             }
@@ -287,6 +296,7 @@ private fun buildColorScheme(
         val onSurfVar = if (isTranslucentInterior) {
             when {
                 hasCustomBg -> lerp(Color(0xFFCDD5E1), basePrimary, 0.14f)
+                isLiquidGlass -> Color(0xFFBDD0E6)
                 isRegentGlass -> Color(0xFFC9C4DC)
                 else -> Color(0xFFDCD2C6)
             }
@@ -378,6 +388,7 @@ private fun buildColorScheme(
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
             when {
                 hasCustomBg -> lerp(Color(0xFFF7FAFD), basePrimary, 0.16f)
+                isLiquidGlass -> Color(0xFFF2F8FF)
                 isRegentGlass -> Color(0xFFF6F2FC)
                 else -> Color(0xFFFDF5EA)
             }
@@ -394,6 +405,7 @@ private fun buildColorScheme(
         val ink = if (isTranslucentInterior) {
             when {
                 hasCustomBg -> lerp(Color(0xFF11151B), basePrimary, 0.12f)
+                isLiquidGlass -> Color(0xFF0E1726)
                 isRegentGlass -> Color(0xFF151324)
                 else -> Color(0xFF1A1511)
             }
@@ -403,6 +415,7 @@ private fun buildColorScheme(
         val inkVar = if (isTranslucentInterior) {
             when {
                 hasCustomBg -> lerp(Color(0xFF424B57), basePrimary, 0.18f)
+                isLiquidGlass -> Color(0xFF3A4E66)
                 isRegentGlass -> Color(0xFF4B4466)
                 else -> Color(0xFF4F4338)
             }

@@ -469,6 +469,7 @@ val TOP_CONTENT_GAP_1MM_DP: Dp = 6.dp
  * floating top capsule and glides smoothly underneath it while scrolling.
  */
 val LocalFloatingTopBarClearance = compositionLocalOf { 84.dp }
+val LocalLiquidGlassTopNavActive = compositionLocalOf { false }
 
 /**
  * Full-screen layout with a genuinely floating, elevated frosted top boundary capsule layered
@@ -501,8 +502,11 @@ fun Android17UpwardDrawerLayout(
             !appearance.blurBackdropEnabled
         )
 
+    val isLiquidGlassTopNavActive = LocalLiquidGlassTopNavActive.current
     var floatingBarHeightPx by remember { mutableIntStateOf(0) }
-    val measuredBarHeightDp = if (floatingBarHeightPx > 0) {
+    val measuredBarHeightDp = if (isLiquidGlassTopNavActive) {
+        58.dp
+    } else if (floatingBarHeightPx > 0) {
         with(density) { floatingBarHeightPx.toDp() }
     } else {
         54.dp
@@ -552,6 +556,7 @@ fun Android17UpwardDrawerLayout(
             )
 
             // Layer 3: Genuinely floating elevated frosted top boundary capsule aligned to 16.dp screen grid
+            if (!isLiquidGlassTopNavActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -725,6 +730,7 @@ fun Android17UpwardDrawerLayout(
                         }
                     }
                 }
+            }
             }
         }
     }

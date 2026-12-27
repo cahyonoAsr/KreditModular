@@ -194,6 +194,9 @@ import com.bukukredit.bukukredit.service.SuperUserNotificationStateStore
 import com.bukukredit.bukukredit.ui.MainViewModel
 import com.bukukredit.bukukredit.ui.UiState
 import com.bukukredit.bukukredit.ui.components.FullScreenCoverOverlay
+import com.bukukredit.bukukredit.ui.components.LiquidGlassNavTabItem
+import com.bukukredit.bukukredit.ui.components.LiquidGlassTopMenuOverlay
+import com.bukukredit.bukukredit.ui.components.LiquidGlassTopNavigationBar
 import com.bukukredit.bukukredit.ui.components.RegentGlassSidebarLogic
 import com.bukukredit.bukukredit.ui.components.RegentGlassTopNavigationOverlay
 import com.bukukredit.bukukredit.ui.components.TopNavigationMenuOverlay
@@ -238,6 +241,7 @@ import com.bukukredit.bukukredit.ui.theme.CrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.DisplayRefreshCoordinator
 import com.bukukredit.bukukredit.ui.theme.LocalBadDebtCount
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
+import com.bukukredit.bukukredit.ui.theme.LocalLiquidGlassTopNavActive
 import com.bukukredit.bukukredit.ui.theme.LocalOpenBadDebtRegistry
 import com.bukukredit.bukukredit.ui.theme.LocalOpenTopNavigation
 import com.bukukredit.bukukredit.ui.theme.LocalScreenSecurityEnabled
@@ -2360,6 +2364,7 @@ fun BukuKreditWorkspace(
             val topCurvedClearance = topCurvedBoundaryClearanceFor(statusBarTopDp)
 
             val isRegentGlassNuance = appearance.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
+            val isLiquidGlassNuance = appearance.nuanceStyle == AppNuanceStyle.LIQUID_GLASS
             val topNavigationHandler: (() -> Unit)? = if (isTopNavModuleEnabled) {
                 {
                     playAppSound(SoundEvent.NAVIGATION)
@@ -2384,7 +2389,8 @@ fun BukuKreditWorkspace(
                 LocalTopCurvedBoundaryClearance provides topCurvedClearance,
                 LocalOpenTopNavigation provides topNavigationHandler,
                 LocalOpenBadDebtRegistry provides badDebtHandler,
-                LocalBadDebtCount provides (if (isBadDebtModuleEnabled) activeWorkspaceData?.totalBadDebtBadgeCount ?: 0 else 0)
+                LocalBadDebtCount provides (if (isBadDebtModuleEnabled) activeWorkspaceData?.totalBadDebtBadgeCount ?: 0 else 0),
+                LocalLiquidGlassTopNavActive provides (isLiquidGlassNuance && workspaceState is UiState.Success)
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -3158,13 +3164,6 @@ fun BukuKreditWorkspace(
                     }
                 }
 
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = if (showBottomNav) bottomOverlayClearance + 12.dp else navBarBottomDp + 12.dp)
-                )
-
                 val topNavData = (workspaceState as? UiState.Success)?.data
                 val activeCreditsCountForMenu = remember(topNavData?.credits) {
                     topNavData?.credits?.count { it.statusEnum() == CreditStatus.ACTIVE } ?: 0
@@ -3187,7 +3186,131 @@ fun BukuKreditWorkspace(
                     )
                 }
 
-                if (isRegentGlassNuance) {
+                if (isLiquidGlassNuance && workspaceState is UiState.Success) {
+                    val liquidTabs = remember(visibleTabs, isHutangMode) {
+                        visibleTabs.map { tab ->
+                            LiquidGlassNavTabItem(
+                                id = tab.name,
+                                label = tab.labelForMode(isHutangMode),
+                                selectedIcon = tab.selectedIcon,
+                                unselectedIcon = tab.unselectedIcon
+                            )
+                        }
+                    }
+                    LiquidGlassTopNavigationBar(
+                        tabs = liquidTabs,
+                        selectedTabId = currentTab.name,
+                        onSelectTab = { tabId ->
+                            visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
+                        },
+                        isDarkMode = isDarkModeSelected,
+                        badDebtCount = if (isBadDebtModuleEnabled) overdueCustomersCountForMenu else 0,
+                        onOpenMenu = topNavigationHandler,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (showBottomNav) bottomOverlayClearance + 12.dp else navBarBottomDp + 12.dp)
+                )
+
+                when {
+                    isLiquidGlassNuance -> {
+                        LiquidGlassTopMenuOverlay(
+                            visible = isTopNavModuleEnabled && showTopNavMenu,
+                            storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
+                            roleLabel = topNavData?.currentRole?.labelId ?: "Super User",
+                            appMode = activeAppMode,
+                            overdueCustomersCount = overdueCustomersCountForMenu,
+                            isDarkMode = isDarkModeSelected,
+                            hideBottomNavBar = appearance.hideBottomNavBar,
+                            canOpenRegionDivision = topNavData?.currentRole == WorkspaceRole.SUPER_USER &&
+                                isRegionDivisionModuleEnabled,
+                            canOpenSuperAdmin = topNavData?.isMasterGoogleOwner == true &&
+                                topNavData.currentRole == WorkspaceRole.SUPER_USER,
+                            canOpenSoundSettings = isSoundModuleEnabled,
+                            canToggleBottomNavBar = isBottomNavModuleEnabled,
+                            canOpenOverdueCustomers = isBadDebtModuleEnabled,
+                            canOpenCalculator = isCalculatorModuleEnabled && (topNavData?.permissions?.canUseCalculator != false),
+                            canOpenDailyRemittance = isDailyRemittanceModuleEnabled,
+                            canCustomizeAppearance = isAppearanceThemeModuleEnabled,
+                            onDismiss = { showTopNavMenu = false },
+                            onOpenOverdueCustomers = {
+                                if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
+                                    badDebtPreselectedCustomer = null
+                                    showBadDebtRegistryModal = true
+                                } else {
+                                    viewModel.postMessage("Modul Blacklist Kredit Macet sedang dinonaktifkan di Toko Modul & Fitur")
+                                }
+                            },
+                            onOpenCalculator = {
+                                if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_CALCULATOR) == false) {
+                                    viewModel.postMessage("Modul Kalkulator Cicilan sedang dinonaktifkan di Toko Modul & Fitur")
+                                } else if (topNavData?.permissions?.canUseCalculator == true) {
+                                    showCalculatorSheet = true
+                                } else {
+                                    viewModel.postMessage("Kalkulator tidak tersedia untuk peran ini")
+                                }
+                            },
+                            onOpenDailyRemittance = {
+                                if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.DAILY_REMITTANCE) != false) {
+                                    showDailyRemittanceDialog = true
+                                } else {
+                                    viewModel.postMessage("Modul Setoran Harian sedang dinonaktifkan di Toko Modul & Fitur")
+                                }
+                            },
+                            onOpenRegionDivision = {
+                                regionDivisionInitialTab = RegionDivisionTab.OVERVIEW
+                                isRegionDivisionModeActive = true
+                            },
+                            onOpenSoundSettings = {
+                                showSoundSettingsModal = true
+                            },
+                            onPickGalleryBackground = {
+                                launchGalleryBackgroundPicker()
+                            },
+                            onSelectNuance = { selectedStyle ->
+                                coroutineScope.launch {
+                                    customizationStore.saveAppearance(
+                                        appearance.applyNuanceStyle(selectedStyle)
+                                    )
+                                    playAppSound(SoundEvent.NAVIGATION)
+                                    viewModel.postMessage("Nuansa ${selectedStyle.labelId} diaktifkan")
+                                }
+                            },
+                            onOpenSuperAdmin = {
+                                superAdminInitialTab = SuperAdminTab.OVERVIEW
+                                viewModel.setSuperAdminMode(true)
+                            },
+                            onToggleDarkMode = { dark ->
+                                coroutineScope.launch {
+                                    customizationStore.saveAppearance(
+                                        appearance.copy(
+                                            themeMode = if (dark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT
+                                        )
+                                    )
+                                    playAppSound(SoundEvent.NAVIGATION)
+                                }
+                            },
+                            onToggleHideBottomNavBar = { hide ->
+                                coroutineScope.launch {
+                                    customizationStore.saveAppearance(
+                                        appearance.copy(hideBottomNavBar = hide)
+                                    )
+                                    playAppSound(SoundEvent.NAVIGATION)
+                                    viewModel.postMessage(
+                                        if (hide) "Navigasi bawah disembunyikan — gunakan Navigasi Atas Liquid Glass"
+                                        else "Navigasi bawah ditampilkan kembali"
+                                    )
+                                }
+                            }
+                        )
+                    }
+
+                    isRegentGlassNuance -> {
                     RegentGlassTopNavigationOverlay(
                         visible = isTopNavModuleEnabled && showTopNavMenu,
                         storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
@@ -3263,6 +3386,15 @@ fun BukuKreditWorkspace(
                                 viewModel.postMessage("Nuansa Nova Studio diaktifkan")
                             }
                         },
+                        onSwitchToLiquidGlass = {
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.applyNuanceStyle(AppNuanceStyle.LIQUID_GLASS)
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                                viewModel.postMessage("Nuansa Liquid Glass diaktifkan")
+                            }
+                        },
                         onOpenSuperAdmin = {
                             superAdminInitialTab = SuperAdminTab.OVERVIEW
                             viewModel.setSuperAdminMode(true)
@@ -3290,7 +3422,9 @@ fun BukuKreditWorkspace(
                             }
                         }
                     )
-                } else {
+                    }
+
+                    else -> {
                     BackHandler(enabled = showTopNavMenu) {
                         showTopNavMenu = false
                     }
@@ -3367,6 +3501,15 @@ fun BukuKreditWorkspace(
                                 viewModel.postMessage("Nuansa Regent Glass diaktifkan")
                             }
                         },
+                        onSwitchToLiquidGlass = {
+                            coroutineScope.launch {
+                                customizationStore.saveAppearance(
+                                    appearance.applyNuanceStyle(AppNuanceStyle.LIQUID_GLASS)
+                                )
+                                playAppSound(SoundEvent.NAVIGATION)
+                                viewModel.postMessage("Nuansa Liquid Glass diaktifkan")
+                            }
+                        },
                         onOpenSuperAdmin = {
                             superAdminInitialTab = SuperAdminTab.OVERVIEW
                             viewModel.setSuperAdminMode(true)
@@ -3394,6 +3537,7 @@ fun BukuKreditWorkspace(
                             }
                         }
                     )
+                    }
                 }
 
                 if (isSoundModuleEnabled && showSoundSettingsModal) {

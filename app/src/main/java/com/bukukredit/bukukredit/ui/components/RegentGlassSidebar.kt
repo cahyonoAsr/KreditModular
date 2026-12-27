@@ -163,6 +163,7 @@ fun RegentGlassTopNavigationOverlay(
     onOpenSoundSettings: () -> Unit,
     onPickGalleryBackground: () -> Unit,
     onSwitchToNovaStudio: () -> Unit,
+    onSwitchToLiquidGlass: (() -> Unit)? = null,
     onOpenSuperAdmin: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleHideBottomNavBar: (Boolean) -> Unit
@@ -353,6 +354,19 @@ fun RegentGlassTopNavigationOverlay(
                         }
                     )
                 )
+                if (onSwitchToLiquidGlass != null) {
+                    add(
+                        RegentSubShortcutItem(
+                            id = "SWITCH_LIQUID",
+                            label = "Nuansa Liquid Glass",
+                            dotColor = Color(0xFF0A84FF),
+                            onClick = {
+                                onSwitchToLiquidGlass()
+                                onDismiss()
+                            }
+                        )
+                    )
+                }
             }
         }
     }

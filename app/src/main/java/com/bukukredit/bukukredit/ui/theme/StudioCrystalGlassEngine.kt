@@ -670,6 +670,7 @@ object StudioWallpaperManager {
                 AppNuanceStyle.REGENT_GLASS_SIDEBAR ->
                     context?.let { decodeBundledRegentBackdrop(it.applicationContext, isDark) }
                         ?: synthesizeRegentStudioWallpaper(isDark)
+                AppNuanceStyle.LIQUID_GLASS -> synthesizeLiquidGlassWallpaper(isDark)
                 AppNuanceStyle.NOVA_STUDIO -> synthesizeNovaStudioWallpaper(isDark)
             }
             isCustom = false
@@ -677,6 +678,7 @@ object StudioWallpaperManager {
 
         val resolvedSharp = sharpBitmap ?: when (nuanceStyle) {
             AppNuanceStyle.REGENT_GLASS_SIDEBAR -> synthesizeRegentStudioWallpaper(isDark)
+            AppNuanceStyle.LIQUID_GLASS -> synthesizeLiquidGlassWallpaper(isDark)
             AppNuanceStyle.NOVA_STUDIO -> synthesizeNovaStudioWallpaper(isDark)
         }
         val blurred = buildFastBlurredCompanion(resolvedSharp)
@@ -699,6 +701,9 @@ object StudioWallpaperManager {
                 lerp(Color(0xFFF9FBFD), primaryTone, 0.16f)
             }
             Triple(tint, primaryTone, secondaryTone)
+        } else if (nuanceStyle == AppNuanceStyle.LIQUID_GLASS) {
+            val tint = if (isDark) Color(0xFF0C1524) else Color(0xFFF4F9FF)
+            Triple(tint, Color(0xFF0A84FF), Color(0xFF38BDF8))
         } else if (nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR) {
             val tint = if (isDark) Color(0xFF0E101A) else Color(0xFFF3F1F7)
             Triple(tint, Color(0xFF8B5CF6), Color(0xFFEC4899))
@@ -719,6 +724,97 @@ object StudioWallpaperManager {
         cachedKey = key
         cachedState = state
         state
+    }
+
+    /**
+     * Synthesizes a luminous Apple Liquid Glass aquatic caustic canvas (crisp glacial pearl-sky
+     * caustics in Light Mode; deep sapphire-cyan liquid obsidian in Dark Mode) so refractive
+     * glass capsules and floating cards radiate clear aquatic depth.
+     */
+    private fun synthesizeLiquidGlassWallpaper(isDark: Boolean): Bitmap {
+        val w = 540
+        val h = 1140
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // 1) Base crystalline aquatic sky / deep liquid obsidian gradient
+        paint.shader = LinearGradient(
+            0f,
+            0f,
+            w.toFloat(),
+            h.toFloat(),
+            if (isDark) {
+                intArrayOf(0xFF060B16.toInt(), 0xFF0B162C.toInt(), 0xFF0D2038.toInt(), 0xFF060A14.toInt())
+            } else {
+                intArrayOf(0xFFEAF3FD.toInt(), 0xFFDCEBFB.toInt(), 0xFFE6F1FC.toInt(), 0xFFD7E6F8.toInt())
+            },
+            floatArrayOf(0f, 0.34f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 2) Top-left luminous liquid cyan caustic bloom (shines right behind the floating top Liquid Glass pill)
+        paint.shader = RadialGradient(
+            w * 0.22f,
+            h * 0.10f,
+            w * 0.78f,
+            if (isDark) {
+                intArrayOf(0xB80EA5E9.toInt(), 0x520284C7, 0x00000000)
+            } else {
+                intArrayOf(0xC87DD3FC.toInt(), 0x5838BDF8, 0x00FFFFFF)
+            },
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 3) Upper-right electric azure-indigo refraction wave
+        paint.shader = RadialGradient(
+            w * 0.84f,
+            h * 0.18f,
+            w * 0.68f,
+            if (isDark) {
+                intArrayOf(0xA46366F1.toInt(), 0x423B82F6, 0x00000000)
+            } else {
+                intArrayOf(0xA6A5B4FC.toInt(), 0x4860A5FA, 0x00FFFFFF)
+            },
+            floatArrayOf(0f, 0.48f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 4) Center flowing aqua-turquoise water lens ribbon
+        paint.shader = RadialGradient(
+            w * 0.54f,
+            h * 0.52f,
+            w * 0.74f,
+            if (isDark) {
+                intArrayOf(0x7806B6D4, 0x300284C7, 0x00000000)
+            } else {
+                intArrayOf(0x8A67E8F9.toInt(), 0x3893C5FD, 0x00FFFFFF)
+            },
+            floatArrayOf(0f, 0.50f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 5) Lower-left delicate glacial pearl-white specular mist
+        paint.shader = RadialGradient(
+            w * 0.16f,
+            h * 0.82f,
+            w * 0.64f,
+            if (isDark) {
+                intArrayOf(0x5A38BDF8, 0x221E3A8A, 0x00000000)
+            } else {
+                intArrayOf(0xCCFFFFFF.toInt(), 0x55BAE6FD, 0x00FFFFFF)
+            },
+            floatArrayOf(0f, 0.50f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        return bmp
     }
 
     /**
@@ -1204,6 +1300,7 @@ private class CrystalGlassBlurNode(
         }
 
         val isRegent = state.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
+        val isLiquid = state.nuanceStyle == AppNuanceStyle.LIQUID_GLASS
         if (
             cachedGlazeBrush == null ||
             lastBrushW != w ||
@@ -1215,13 +1312,15 @@ private class CrystalGlassBlurNode(
             lastBrushAlpha != resolvedAlpha
         ) {
             val topHighlight = when {
+                isLiquid && isDark -> Color.White.copy(alpha = 0.22f)
+                isLiquid -> Color.White.copy(alpha = 0.72f)
                 isRegent && isDark -> Color.White.copy(alpha = 0.14f)
                 isRegent -> Color.White.copy(alpha = 0.28f)
                 isDark -> Color.White.copy(alpha = 0.14f)
                 else -> Color.White.copy(alpha = 0.64f)
             }
-            val bodyTint = resolvedTint.copy(alpha = resolvedAlpha)
-            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + if (isRegent) 0.08f else 0.08f).coerceAtMost(0.90f))
+            val bodyTint = resolvedTint.copy(alpha = if (isLiquid) (resolvedAlpha * 0.84f).coerceIn(0.14f, 0.76f) else resolvedAlpha)
+            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + if (isLiquid) 0.04f else 0.08f).coerceAtMost(0.90f))
             cachedGlazeBrush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to topHighlight,
@@ -1237,7 +1336,23 @@ private class CrystalGlassBlurNode(
                 Color.White
             }
             cachedRimBrush = Brush.linearGradient(
-                colorStops = if (isRegent) {
+                colorStops = if (isLiquid) {
+                    if (isDark) {
+                        arrayOf(
+                            0.0f to Color.White.copy(alpha = 0.72f),
+                            0.24f to Color(0xFFBAE6FD).copy(alpha = 0.28f),
+                            0.65f to Color.White.copy(alpha = 0.16f),
+                            1.0f to Color.White.copy(alpha = 0.56f)
+                        )
+                    } else {
+                        arrayOf(
+                            0.0f to Color.White.copy(alpha = 0.96f),
+                            0.26f to Color(0xFFE0F2FE).copy(alpha = 0.60f),
+                            0.66f to Color.White.copy(alpha = 0.42f),
+                            1.0f to Color.White.copy(alpha = 0.92f)
+                        )
+                    }
+                } else if (isRegent) {
                     if (isDark) {
                         arrayOf(
                             0.0f to Color.White.copy(alpha = 0.56f),

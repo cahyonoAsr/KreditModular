@@ -345,6 +345,14 @@ fun NuanceStyleSelectorGrid(
                     .testTag("settings_nuance_regent_glass")
             )
         }
+        NuancePreviewCard(
+            style = AppNuanceStyle.LIQUID_GLASS,
+            selected = selectedNuance == AppNuanceStyle.LIQUID_GLASS,
+            onClick = { onSelectNuance(AppNuanceStyle.LIQUID_GLASS) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_nuance_liquid_glass")
+        )
     }
 }
 
@@ -356,11 +364,12 @@ private fun NuancePreviewCard(
     modifier: Modifier = Modifier
 ) {
     val isRegent = style == AppNuanceStyle.REGENT_GLASS_SIDEBAR
+    val isLiquid = style == AppNuanceStyle.LIQUID_GLASS
     val borderBrush = if (selected) {
-        if (isRegent) {
-            Brush.linearGradient(RegentGlassSidebarLogic.CTA_GRADIENT_COLORS)
-        } else {
-            Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))
+        when {
+            isLiquid -> Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF38BDF8), Color(0xFF6366F1)))
+            isRegent -> Brush.linearGradient(RegentGlassSidebarLogic.CTA_GRADIENT_COLORS)
+            else -> Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))
         }
     } else {
         Brush.linearGradient(
@@ -395,8 +404,16 @@ private fun NuancePreviewCard(
                     .height(66.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        if (isRegent) {
-                            Brush.linearGradient(
+                        when {
+                            isLiquid -> Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF0B1F3A),
+                                    Color(0xFF0284C7),
+                                    Color(0xFF38BDF8),
+                                    Color(0xFF1E3A8A)
+                                )
+                            )
+                            isRegent -> Brush.linearGradient(
                                 listOf(
                                     Color(0xFF1A1C2C),
                                     Color(0xFF4C1D95),
@@ -404,8 +421,7 @@ private fun NuancePreviewCard(
                                     Color(0xFF3E2723)
                                 )
                             )
-                        } else {
-                            Brush.linearGradient(
+                            else -> Brush.linearGradient(
                                 listOf(
                                     Color(0xFFEBD9C1),
                                     Color(0xFFD9B892),
@@ -416,12 +432,69 @@ private fun NuancePreviewCard(
                     )
                     .border(
                         width = 0.8.dp,
-                        color = Color.White.copy(alpha = if (isRegent) 0.35f else 0.55f),
+                        color = Color.White.copy(alpha = if (isLiquid || isRegent) 0.42f else 0.55f),
                         shape = RoundedCornerShape(12.dp)
                     )
                     .padding(6.dp)
             ) {
-                if (isRegent) {
+                if (isLiquid) {
+                    // Miniature Apple Liquid Glass floating top stadium capsule + circular orb silhouette
+                    Column(
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f))
+                                    .border(1.1.dp, Color.White.copy(alpha = 0.86f), CircleShape)
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(26.dp)
+                                        .height(18.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.72f))
+                                        .border(0.8.dp, Color.White, CircleShape)
+                                )
+                                repeat(4) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .border(1.dp, Color.White.copy(alpha = 0.82f), CircleShape)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.24f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.82f), CircleShape)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        )
+                    }
+                } else if (isRegent) {
                     // Miniature Regent Glass Top Navigation silhouette (floating top glass card + glowing violet-magenta CTA)
                     Column(
                         modifier = Modifier.fillMaxWidth().fillMaxHeight(),

@@ -143,6 +143,7 @@ fun TopNavigationMenuOverlay(
     onPickGalleryBackground: () -> Unit,
     onResetDefaultAppearance: () -> Unit,
     onSwitchToRegentGlass: (() -> Unit)? = null,
+    onSwitchToLiquidGlass: (() -> Unit)? = null,
     onOpenSuperAdmin: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onToggleHideBottomNavBar: (Boolean) -> Unit
@@ -283,6 +284,7 @@ fun TopNavigationMenuOverlay(
         onPickGalleryBackground,
         onResetDefaultAppearance,
         onSwitchToRegentGlass,
+        onSwitchToLiquidGlass,
         onOpenSuperAdmin,
         onDismiss
     ) {
@@ -369,6 +371,20 @@ fun TopNavigationMenuOverlay(
                             icon = Icons.Rounded.AutoAwesome,
                             onClick = {
                                 onSwitchToRegentGlass()
+                                onDismiss()
+                            }
+                        )
+                    )
+                }
+                if (onSwitchToLiquidGlass != null) {
+                    add(
+                        TopNavMenuItemSpec(
+                            id = "LIQUID_GLASS_NUANCE",
+                            section = "WORKSPACE",
+                            label = "Nuansa Liquid Glass",
+                            icon = Icons.Rounded.AutoAwesome,
+                            onClick = {
+                                onSwitchToLiquidGlass()
                                 onDismiss()
                             }
                         )

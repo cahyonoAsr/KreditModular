@@ -1230,12 +1230,14 @@ fun SettingsScreen(
                 appearancePrefs.themeMode == AppThemeMode.AURORA_GLASS
             val hasCustomBg = appearancePrefs.customBackgroundImagePath.isNotBlank()
             val isRegentSelected = appearancePrefs.nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR
+            val isLiquidSelected = appearancePrefs.nuanceStyle == AppNuanceStyle.LIQUID_GLASS
             CollapsibleSettingsDropdownCard(
                 title = "Tampilan Kaca Kristal & Nuansa",
                 subtitle = buildString {
                     append(
                         when {
                             hasCustomBg -> "Foto galeri aktif • ${appearancePrefs.nuanceStyle.labelId}"
+                            isLiquidSelected -> "Nuansa Liquid Glass aktif"
                             isRegentSelected -> "Nuansa Regent Glass aktif"
                             else -> "Nuansa Nova Studio default"
                         }
@@ -1252,6 +1254,7 @@ fun SettingsScreen(
                 icon = Icons.Rounded.Palette,
                 badgeText = when {
                     hasCustomBg -> "Galeri"
+                    isLiquidSelected -> "Liquid"
                     isRegentSelected -> "Regent"
                     else -> "Nova"
                 },
