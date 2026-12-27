@@ -365,7 +365,7 @@ fun TopNavigationMenuOverlay(
                         TopNavMenuItemSpec(
                             id = "REGENT_GLASS_NUANCE",
                             section = "WORKSPACE",
-                            label = "Nuansa Regent Glass Sidebar",
+                            label = "Nuansa Regent Glass",
                             icon = Icons.Rounded.AutoAwesome,
                             onClick = {
                                 onSwitchToRegentGlass()

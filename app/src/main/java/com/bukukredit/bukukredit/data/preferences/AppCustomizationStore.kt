@@ -495,7 +495,7 @@ enum class AppNuanceStyle(
     val subtitleId: String
 ) {
     NOVA_STUDIO("Nova Studio", "Kaca kristal hangat dengan navigasi atas"),
-    REGENT_GLASS_SIDEBAR("Regent Glass", "Kaca buram studio + sidebar melayang")
+    REGENT_GLASS_SIDEBAR("Regent Glass", "Kaca buram studio dengan navigasi atas")
 }
 
 data class AppAppearancePreferences(

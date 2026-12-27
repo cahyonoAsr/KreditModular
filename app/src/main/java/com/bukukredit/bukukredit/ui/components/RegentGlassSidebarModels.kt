@@ -422,72 +422,81 @@ private fun NuancePreviewCard(
                     .padding(6.dp)
             ) {
                 if (isRegent) {
-                    // Miniature Regent Glass Sidebar silhouette
-                    Row(
+                    // Miniature Regent Glass Top Navigation silhouette (floating top glass card + glowing violet-magenta CTA)
+                    Column(
                         modifier = Modifier.fillMaxWidth().fillMaxHeight(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
-                                .width(18.dp)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color.White.copy(alpha = 0.24f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(9.dp))
-                                .padding(vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween
+                                .fillMaxWidth()
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF141524).copy(alpha = 0.56f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.68f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
                                     .background(Color.White)
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color.White.copy(alpha = 0.55f))
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.42f))
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFEC4899))
                             )
                         }
                         Column(
                             modifier = Modifier
+                                .fillMaxWidth(0.92f)
                                 .weight(1f)
-                                .fillMaxHeight()
                                 .clip(RoundedCornerShape(9.dp))
-                                .background(Color(0xFF131422).copy(alpha = 0.60f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
-                                .padding(6.dp),
+                                .background(Color(0xFF131422).copy(alpha = 0.58f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.50f), RoundedCornerShape(9.dp))
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(0.75f)
-                                    .height(7.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.36f))
-                            )
-                            Box(
-                                modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(10.dp)
+                                    .height(9.dp)
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(
                                         Brush.horizontalGradient(RegentGlassSidebarLogic.CTA_GRADIENT_COLORS)
                                     )
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF38BDF8)))
-                                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF34D399)))
-                                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFFB923C)))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF38BDF8)))
+                                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF34D399)))
+                                    Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFFB923C)))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(14.dp)
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.horizontalGradient(RegentGlassSidebarLogic.CTA_GRADIENT_COLORS)
+                                        )
+                                )
                             }
                         }
                     }

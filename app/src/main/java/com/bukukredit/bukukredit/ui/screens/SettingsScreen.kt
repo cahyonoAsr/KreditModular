@@ -1236,7 +1236,7 @@ fun SettingsScreen(
                     append(
                         when {
                             hasCustomBg -> "Foto galeri aktif • ${appearancePrefs.nuanceStyle.labelId}"
-                            isRegentSelected -> "Nuansa Regent Glass Sidebar aktif"
+                            isRegentSelected -> "Nuansa Regent Glass aktif"
                             else -> "Nuansa Nova Studio default"
                         }
                     )

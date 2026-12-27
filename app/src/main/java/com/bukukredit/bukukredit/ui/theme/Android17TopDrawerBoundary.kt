@@ -674,31 +674,34 @@ fun Android17UpwardDrawerLayout(
                     }
 
                     if (openTopNavigation != null) {
-                        val navBtnBg = if (crystalState.isCustomPhoto) {
-                            lerp(
+                        val isRegentTopNav = appearance.nuanceStyle ==
+                            com.bukukredit.bukukredit.data.preferences.AppNuanceStyle.REGENT_GLASS_SIDEBAR &&
+                            !crystalState.isCustomPhoto
+                        val navBtnBg = when {
+                            crystalState.isCustomPhoto -> lerp(
                                 MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f),
                                 MaterialTheme.colorScheme.primary,
                                 if (isDarkSurface) 0.24f else 0.12f
                             ).copy(alpha = 0.92f)
-                        } else if (isDarkSurface) {
-                            Color(0xFF2B3137).copy(alpha = 0.90f)
-                        } else {
-                            Color(0xFFFAF6EE).copy(alpha = 0.94f)
+                            isRegentTopNav && isDarkSurface -> Color(0xFF141524).copy(alpha = 0.88f)
+                            isRegentTopNav -> Color.White.copy(alpha = 0.92f)
+                            isDarkSurface -> Color(0xFF2B3137).copy(alpha = 0.90f)
+                            else -> Color(0xFFFAF6EE).copy(alpha = 0.94f)
                         }
-                        val navBtnBorder = if (crystalState.isCustomPhoto) {
-                            lerp(Color.White, MaterialTheme.colorScheme.primary, 0.26f)
+                        val navBtnBorder = when {
+                            crystalState.isCustomPhoto -> lerp(Color.White, MaterialTheme.colorScheme.primary, 0.26f)
                                 .copy(alpha = if (isDarkSurface) 0.36f else 0.82f)
-                        } else if (isDarkSurface) {
-                            Color.White.copy(alpha = 0.24f)
-                        } else {
-                            Color.White.copy(alpha = 0.78f)
+                            isRegentTopNav && isDarkSurface -> Color(0xFFA855F7).copy(alpha = 0.62f)
+                            isRegentTopNav -> Color(0xFF7C3AED).copy(alpha = 0.36f)
+                            isDarkSurface -> Color.White.copy(alpha = 0.24f)
+                            else -> Color.White.copy(alpha = 0.78f)
                         }
-                        val navBtnTint = if (crystalState.isCustomPhoto) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else if (isDarkSurface) {
-                            Color(0xFFF3F5F7)
-                        } else {
-                            Color(0xFF202224)
+                        val navBtnTint = when {
+                            crystalState.isCustomPhoto -> MaterialTheme.colorScheme.onSurface
+                            isRegentTopNav && isDarkSurface -> Color.White
+                            isRegentTopNav -> Color(0xFF6D28D9)
+                            isDarkSurface -> Color(0xFFF3F5F7)
+                            else -> Color(0xFF202224)
                         }
                         IconButton(
                             onClick = { openTopNavigation() },

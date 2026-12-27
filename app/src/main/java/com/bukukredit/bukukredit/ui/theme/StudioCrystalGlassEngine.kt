@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.bukukredit.bukukredit.R
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
 import com.bukukredit.bukukredit.data.preferences.AppColorPalette
 import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
@@ -610,6 +611,39 @@ object StudioWallpaperManager {
         cachedState = null
     }
 
+    private fun decodeBundledRegentBackdrop(context: Context, isDark: Boolean): Bitmap? {
+        val resId = if (isDark) {
+            R.drawable.img_regent_studio_night_1798388453552
+        } else {
+            R.drawable.img_regent_studio_day_1798388452445
+        }
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, resId, bounds)
+            val sample = computeSampleSize(bounds.outWidth, bounds.outHeight)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return@runCatching null
+            val maxSide = max(decoded.width, decoded.height)
+            if (maxSide > MAX_SHARP_SIDE_PX && decoded.width > 0 && decoded.height > 0) {
+                val scale = MAX_SHARP_SIDE_PX.toFloat() / maxSide.toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (decoded.width * scale).roundToInt().coerceAtLeast(1),
+                    (decoded.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                ).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+        }.getOrNull()
+    }
+
     /**
      * Loads (or synthesizes) the sharp full-screen wallpaper AND its lightweight pre-blurred
      * companion bitmap used exclusively behind floating buttons, cards, popups, top bar, and bottom dock.
@@ -617,10 +651,12 @@ object StudioWallpaperManager {
     suspend fun loadBackdropState(
         customImagePath: String,
         isDark: Boolean,
-        nuanceStyle: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO
+        nuanceStyle: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO,
+        context: Context? = null
     ): CrystalBackdropState = withContext(Dispatchers.Default) {
         val cleanPath = customImagePath.trim()
-        val key = "$cleanPath|$isDark|${nuanceStyle.name}"
+        val hasCtx = context != null
+        val key = "$cleanPath|$isDark|${nuanceStyle.name}|$hasCtx"
         cachedState?.takeIf { cachedKey == key }?.let { return@withContext it }
 
         val sharpBitmap: Bitmap?
@@ -631,7 +667,9 @@ object StudioWallpaperManager {
             isCustom = sharpBitmap != null
         } else {
             sharpBitmap = when (nuanceStyle) {
-                AppNuanceStyle.REGENT_GLASS_SIDEBAR -> synthesizeRegentStudioWallpaper(isDark)
+                AppNuanceStyle.REGENT_GLASS_SIDEBAR ->
+                    context?.let { decodeBundledRegentBackdrop(it.applicationContext, isDark) }
+                        ?: synthesizeRegentStudioWallpaper(isDark)
                 AppNuanceStyle.NOVA_STUDIO -> synthesizeNovaStudioWallpaper(isDark)
             }
             isCustom = false
@@ -662,7 +700,7 @@ object StudioWallpaperManager {
             }
             Triple(tint, primaryTone, secondaryTone)
         } else if (nuanceStyle == AppNuanceStyle.REGENT_GLASS_SIDEBAR) {
-            val tint = if (isDark) Color(0xFF121320) else Color(0xFFF5F1FA)
+            val tint = if (isDark) Color(0xFF0E101A) else Color(0xFFF3F1F7)
             Triple(tint, Color(0xFF8B5CF6), Color(0xFFEC4899))
         } else {
             Triple(Color.Unspecified, Color.Unspecified, Color.Unspecified)
@@ -1177,24 +1215,24 @@ private class CrystalGlassBlurNode(
             lastBrushAlpha != resolvedAlpha
         ) {
             val topHighlight = when {
-                isRegent && isDark -> Color.White.copy(alpha = 0.16f)
-                isRegent -> Color.White.copy(alpha = 0.48f)
+                isRegent && isDark -> Color.White.copy(alpha = 0.14f)
+                isRegent -> Color.White.copy(alpha = 0.28f)
                 isDark -> Color.White.copy(alpha = 0.14f)
                 else -> Color.White.copy(alpha = 0.64f)
             }
             val bodyTint = resolvedTint.copy(alpha = resolvedAlpha)
-            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + if (isRegent) 0.10f else 0.08f).coerceAtMost(0.90f))
+            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + if (isRegent) 0.08f else 0.08f).coerceAtMost(0.90f))
             cachedGlazeBrush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to topHighlight,
-                    0.18f to bodyTint,
+                    0.14f to bodyTint,
                     1.0f to bottomTint
                 ),
                 startY = 0f,
                 endY = h
             )
             val rimAccent = if (resolvedAccent != Color.Unspecified) {
-                lerp(Color.White, resolvedAccent, if (isDark) 0.42f else 0.32f)
+                lerp(Color.White, resolvedAccent, if (isDark) 0.34f else 0.22f)
             } else {
                 Color.White
             }
@@ -1203,16 +1241,16 @@ private class CrystalGlassBlurNode(
                     if (isDark) {
                         arrayOf(
                             0.0f to Color.White.copy(alpha = 0.56f),
-                            0.30f to Color.White.copy(alpha = 0.22f),
-                            0.68f to rimAccent.copy(alpha = 0.28f),
-                            1.0f to Color.White.copy(alpha = 0.42f)
+                            0.28f to Color.White.copy(alpha = 0.20f),
+                            0.68f to rimAccent.copy(alpha = 0.20f),
+                            1.0f to Color.White.copy(alpha = 0.40f)
                         )
                     } else {
                         arrayOf(
-                            0.0f to Color.White.copy(alpha = 0.88f),
-                            0.32f to Color.White.copy(alpha = 0.44f),
-                            0.70f to rimAccent.copy(alpha = 0.34f),
-                            1.0f to Color.White.copy(alpha = 0.72f)
+                            0.0f to Color.White.copy(alpha = 0.80f),
+                            0.28f to Color.White.copy(alpha = 0.32f),
+                            0.68f to Color.White.copy(alpha = 0.24f),
+                            1.0f to Color.White.copy(alpha = 0.62f)
                         )
                     }
                 } else if (isDark) {
@@ -1271,7 +1309,7 @@ private class CrystalGlassBlurNode(
                     srcSize = IntSize(sw, sh),
                     dstOffset = IntOffset.Zero,
                     dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                    filterQuality = FilterQuality.Low
+                    filterQuality = FilterQuality.Medium
                 )
             }
 
@@ -1282,9 +1320,9 @@ private class CrystalGlassBlurNode(
         // Foreground child content (100% razor-sharp text & icons — NEVER blurred!)
         drawContent()
 
-        // 3) Crisp Nova Studio Crystal Rim (thin luminous specular outline harmonized with wallpaper)
+        // 3) Crisp Crystal Specular Rim (thin luminous outline harmonized with wallpaper)
         if (drawCrystalRim) {
-            val strokePx = 1.15.dp.toPx()
+            val strokePx = if (isRegent) 1.25.dp.toPx() else 1.15.dp.toPx()
             val inset = strokePx * 0.5f
             cachedRimBrush?.let { rim ->
                 drawRoundRect(

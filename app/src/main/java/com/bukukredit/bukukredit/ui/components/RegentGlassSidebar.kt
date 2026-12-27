@@ -6,21 +6,23 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,24 +51,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -83,7 +84,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -92,13 +92,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
+import com.bukukredit.bukukredit.ui.theme.FLOATING_TOP_BAR_HORIZONTAL_MARGIN
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
 import com.bukukredit.bukukredit.ui.theme.topCurvedBoundaryClearanceFor
-import kotlinx.coroutines.delay
 
-private val RegentMotionEasing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
+private val RegentTopNavEasing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
+
+private enum class RegentTopNavPage {
+    MAIN,
+    ALERTS
+}
 
 private data class RegentNavItem(
     val id: String,
@@ -106,7 +111,6 @@ private data class RegentNavItem(
     val icon: ImageVector,
     val selected: Boolean = false,
     val badgeCount: Int = 0,
-    val isAlertBadge: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -118,18 +122,17 @@ private data class RegentSubShortcutItem(
 )
 
 /**
- * 100% Faithful Regent Studio Collapsible Floating Glass Sidebar:
- * - Tucked translucent edge handle (optional zero-obstruction mode)
- * - Collapsed slim floating frosted glass pill rail with floating glass tooltips & circular `>` expand badge
- * - Spring-morphed expanded frosted glass panel with Search (`⌘K`), `UTAMA` / `WORKSPACE`, active glass pill,
- *   frosted numeric badge, glowing pink unread badge, `Alat & Pintasan` colored-dot accordion, live glowing
- *   violet-magenta `Mode Malam` toggle switch, and profile footer
- * - In-panel horizontal slide drilldown (`Notifikasi & Macet`) with colored circular avatars and violet-magenta CTA
+ * 100% Video-Faithful Regent Studio Frosted Crystal Glass Top Navigation Overlay.
+ * Opens cleanly from the top navigation button (no persistent left sidebar rail), revealing
+ * the signature Regent Studio translucent frosted glass card (Day Frost & Night Obsidian Frost)
+ * with prism monogram badge, recessed search (`⌘K`), frosted active glass pill, numeric count badge,
+ * glowing coral-pink unread alert badge + smooth in-panel drilldown with violet-to-magenta CTA,
+ * colored-dot `Alat & Pintasan` accordion, glowing violet-magenta `Mode Malam` toggle switch,
+ * and obsidian profile footer.
  */
 @Composable
-fun RegentGlassSidebarOverlay(
-    panelMode: RegentSidebarPanelMode,
-    onPanelModeChange: (RegentSidebarPanelMode) -> Unit,
+fun RegentGlassTopNavigationOverlay(
+    visible: Boolean,
     storeName: String,
     actorName: String,
     roleLabel: String,
@@ -151,6 +154,7 @@ fun RegentGlassSidebarOverlay(
     canOpenCalculator: Boolean,
     canOpenDailyRemittance: Boolean,
     canCustomizeAppearance: Boolean,
+    onDismiss: () -> Unit,
     onSelectTab: (String) -> Unit,
     onOpenOverdueCustomers: () -> Unit,
     onOpenCalculator: () -> Unit,
@@ -168,35 +172,33 @@ fun RegentGlassSidebarOverlay(
     val useDarkGlass = isDarkMode || backdropState.isDark
     val statusTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBotPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val safeTopStart = topCurvedBoundaryClearanceFor(statusTopPad) + 64.dp
 
+    var currentPage by remember { mutableStateOf(RegentTopNavPage.MAIN) }
     var searchQuery by remember { mutableStateOf("") }
     var toolsAccordionExpanded by remember { mutableStateOf(true) }
-    var railTooltipLabel by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(railTooltipLabel) {
-        if (railTooltipLabel != null) {
-            delay(1500L)
-            railTooltipLabel = null
+    LaunchedEffect(visible) {
+        if (!visible) {
+            currentPage = RegentTopNavPage.MAIN
+            searchQuery = ""
         }
     }
 
-    val isExpanded = panelMode == RegentSidebarPanelMode.EXPANDED_MAIN ||
-        panelMode == RegentSidebarPanelMode.EXPANDED_ALERTS
-
-    BackHandler(enabled = isExpanded) {
-        onPanelModeChange(RegentGlassSidebarLogic.stepBack(panelMode))
+    BackHandler(enabled = visible) {
+        if (currentPage == RegentTopNavPage.ALERTS) {
+            currentPage = RegentTopNavPage.MAIN
+        } else {
+            onDismiss()
+        }
     }
 
-    // Faithful Regent Studio glass palette (Day Frost vs Night Obsidian Frost)
-    val glassTint = if (useDarkGlass) Color(0xFF10111D) else Color(0xFF2C2A3B)
-    val glassAlpha = if (useDarkGlass) 0.68f else 0.36f
+    // 100% Video-Matched Regent Glass Material (Day Frost vs Night Obsidian Frost)
+    val glassTint = if (useDarkGlass) Color(0xFF0A0B14) else Color(0xFF423D4A)
+    val glassAlpha = if (useDarkGlass) 0.56f else 0.24f
     val primaryText = Color.White
-    val secondaryText = Color.White.copy(alpha = if (useDarkGlass) 0.72f else 0.84f)
-    val sectionLabelColor = Color.White.copy(alpha = 0.62f)
-    val dividerColor = Color.White.copy(alpha = 0.14f)
-    val activePillBg = Color.White.copy(alpha = if (useDarkGlass) 0.15f else 0.24f)
-    val activePillBorder = Color.White.copy(alpha = if (useDarkGlass) 0.34f else 0.56f)
+    val secondaryText = Color.White.copy(alpha = if (useDarkGlass) 0.72f else 0.80f)
+    val sectionLabelColor = Color.White.copy(alpha = 0.56f)
+    val dividerColor = Color.White.copy(alpha = 0.16f)
 
     val effectiveAlertBadgeCount = remember(overdueCustomersCount, alertItems) {
         maxOf(overdueCustomersCount, alertItems.count { it.isUrgent })
@@ -215,11 +217,11 @@ fun RegentGlassSidebarOverlay(
                 RegentNavItem(
                     id = "DASHBOARD",
                     label = "Beranda",
-                    icon = Icons.Rounded.GridView,
+                    icon = Icons.Outlined.GridView,
                     selected = activeTabId == "DASHBOARD",
                     onClick = {
                         onSelectTab("DASHBOARD")
-                        onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                        onDismiss()
                     }
                 )
             )
@@ -228,12 +230,12 @@ fun RegentGlassSidebarOverlay(
                     RegentNavItem(
                         id = "CREDITS",
                         label = if (isHutang) "Hutang Piutang" else "Kredit",
-                        icon = if (isHutang) Icons.Rounded.AccountBalanceWallet else Icons.Rounded.CalendarToday,
+                        icon = if (isHutang) Icons.Outlined.AccountBalanceWallet else Icons.Outlined.CalendarToday,
                         selected = activeTabId == "CREDITS",
                         badgeCount = activeCreditsCount,
                         onClick = {
                             onSelectTab("CREDITS")
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -243,11 +245,11 @@ fun RegentGlassSidebarOverlay(
                     RegentNavItem(
                         id = "CATALOG",
                         label = if (isHutang) "Debitur & Paket" else "Data & Pelanggan",
-                        icon = Icons.Rounded.Layers,
+                        icon = Icons.Outlined.Layers,
                         selected = activeTabId == "CATALOG",
                         onClick = {
                             onSelectTab("CATALOG")
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -257,11 +259,11 @@ fun RegentGlassSidebarOverlay(
                     RegentNavItem(
                         id = "REPORTS",
                         label = "Laporan",
-                        icon = Icons.Rounded.BarChart,
+                        icon = Icons.Outlined.BarChart,
                         selected = activeTabId == "REPORTS",
                         onClick = {
                             onSelectTab("REPORTS")
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -282,10 +284,10 @@ fun RegentGlassSidebarOverlay(
                     RegentSubShortcutItem(
                         id = "CALCULATOR",
                         label = "Kalkulator Cicilan",
-                        dotColor = Color(0xFF38BDF8), // Cyan dot (matches Websites)
+                        dotColor = Color(0xFF38BDF8),
                         onClick = {
                             onOpenCalculator()
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -295,10 +297,10 @@ fun RegentGlassSidebarOverlay(
                     RegentSubShortcutItem(
                         id = "REMITTANCE",
                         label = "Setoran Harian",
-                        dotColor = Color(0xFF34D399), // Emerald dot (matches Apps)
+                        dotColor = Color(0xFF34D399),
                         onClick = {
                             onOpenDailyRemittance()
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -308,10 +310,10 @@ fun RegentGlassSidebarOverlay(
                     RegentSubShortcutItem(
                         id = "REGIONS",
                         label = "Pembagian Wilayah",
-                        dotColor = Color(0xFFFB923C), // Amber-Orange dot (matches Automations)
+                        dotColor = Color(0xFFFB923C),
                         onClick = {
                             onOpenRegionDivision()
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -323,7 +325,7 @@ fun RegentGlassSidebarOverlay(
                         dotColor = Color(0xFFFB923C),
                         onClick = {
                             onOpenSoundSettings()
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -336,7 +338,7 @@ fun RegentGlassSidebarOverlay(
                         dotColor = Color(0xFFA855F7),
                         onClick = {
                             onPickGalleryBackground()
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -347,7 +349,7 @@ fun RegentGlassSidebarOverlay(
                         dotColor = Color(0xFFF472B6),
                         onClick = {
                             onSwitchToNovaStudio()
-                            onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                            onDismiss()
                         }
                     )
                 )
@@ -365,533 +367,193 @@ fun RegentGlassSidebarOverlay(
         else toolShortcuts.filter { it.label.contains(normalizedQuery, ignoreCase = true) }
     }
 
-    val targetPanelWidth by animateDpAsState(
-        targetValue = when (panelMode) {
-            RegentSidebarPanelMode.TUCKED_EDGE -> 22.dp
-            RegentSidebarPanelMode.COLLAPSED_RAIL -> 58.dp
-            RegentSidebarPanelMode.EXPANDED_MAIN,
-            RegentSidebarPanelMode.EXPANDED_ALERTS -> 286.dp
-        },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
-        label = "regent_sidebar_width"
-    )
-    val targetCornerRadius by animateDpAsState(
-        targetValue = if (isExpanded) 28.dp else 30.dp,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
-        label = "regent_sidebar_corner"
-    )
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Scrim when expanded so tapping outside collapses smoothly back to the slim pill rail
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = fadeIn(tween(200, easing = RegentMotionEasing)),
-            exit = fadeOut(tween(160, easing = RegentMotionEasing))
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180, easing = RegentTopNavEasing)),
+        exit = fadeOut(tween(150, easing = RegentTopNavEasing))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (useDarkGlass) 0.30f else 0.14f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+                .testTag("regent_top_nav_scrim")
         ) {
-            Box(
+            AnimatedVisibility(
+                visible = visible,
+                enter = slideInVertically(tween(240, easing = RegentTopNavEasing)) { -it / 7 } +
+                    scaleIn(initialScale = 0.95f, animationSpec = tween(220, easing = RegentTopNavEasing)),
+                exit = slideOutVertically(tween(170, easing = RegentTopNavEasing)) { -it / 8 } +
+                    scaleOut(targetScale = 0.96f, animationSpec = tween(160, easing = RegentTopNavEasing)),
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (useDarkGlass) 0.42f else 0.24f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL) }
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        start = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
+                        end = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
+                        top = topCurvedBoundaryClearanceFor(statusTopPad),
+                        bottom = navBotPad + 14.dp
                     )
-                    .testTag("regent_sidebar_scrim")
-            )
-        }
-
-        // Tucked minimal edge handle for full-width unobstructed reading when user swipes rail left
-        if (panelMode == RegentSidebarPanelMode.TUCKED_EDGE) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 2.dp)
-                    .minimumInteractiveComponentSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onPanelModeChange(RegentGlassSidebarLogic.restoreFromEdge()) }
-                    )
-                    .testTag("regent_sidebar_edge_restore"),
-                contentAlignment = Alignment.CenterStart
             ) {
                 Box(
                     modifier = Modifier
-                        .width(14.dp)
-                        .height(74.dp)
-                        .shadow(8.dp, RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp), clip = false)
-                        .clip(RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFF7C3AED).copy(alpha = 0.85f),
-                                    Color(0xFFEC4899).copy(alpha = 0.85f)
-                                )
-                            )
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.60f),
-                            shape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
-                        ),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .widthIn(max = 342.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Tampilkan Regent Glass Sidebar",
-                        tint = Color.White,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
-            }
-            return@Box
-        }
-
-        // Main Floating Glass Capsule / Expanded Sidebar Container
-        Box(
-            modifier = Modifier
-                .align(if (isExpanded) Alignment.CenterStart else Alignment.CenterStart)
-                .padding(
-                    start = if (isExpanded) 14.dp else 10.dp,
-                    top = safeTopStart.coerceAtLeast(statusTopPad + 68.dp),
-                    bottom = navBotPad + 86.dp
-                )
-        ) {
-            // Outer glass panel with real blurred backdrop slice + specular white rim
-            Box(
-                modifier = Modifier
-                    .width(targetPanelWidth)
-                    .widthIn(max = 304.dp)
-                    .shadow(
-                        elevation = if (isExpanded) 20.dp else 14.dp,
-                        shape = RoundedCornerShape(targetCornerRadius),
-                        ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.56f else 0.28f),
-                        spotColor = Color(0xFF7C3AED).copy(alpha = if (useDarkGlass) 0.28f else 0.16f),
-                        clip = false
-                    )
-                    .crystalGlassBackdrop(
-                        cornerRadiusDp = targetCornerRadius,
-                        tintColor = glassTint,
-                        tintAlpha = glassAlpha,
-                        drawCrystalRim = true
-                    )
-                    .then(
-                        if (!isExpanded) {
-                            Modifier.pointerInput(panelMode) {
-                                detectHorizontalDragGestures { _, dragAmount ->
-                                    if (dragAmount < -22f) {
-                                        onPanelModeChange(RegentGlassSidebarLogic.tuckToEdge())
-                                    } else if (dragAmount > 22f) {
-                                        onPanelModeChange(RegentSidebarPanelMode.EXPANDED_MAIN)
-                                    }
-                                }
-                            }
-                        } else {
-                            Modifier.clickable(
+                    // Main Regent Studio Frosted Crystal Glass Container
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(
+                                elevation = 24.dp,
+                                shape = RoundedCornerShape(30.dp),
+                                ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.62f else 0.32f),
+                                spotColor = Color(0xFF7C3AED).copy(alpha = if (useDarkGlass) 0.30f else 0.18f),
+                                clip = false
+                            )
+                            .crystalGlassBackdrop(
+                                cornerRadiusDp = 30.dp,
+                                tintColor = glassTint,
+                                tintAlpha = glassAlpha,
+                                drawCrystalRim = true
+                            )
+                            .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = {}
                             )
-                        }
-                    )
-                    .testTag("regent_sidebar_container")
-            ) {
-                AnimatedContent(
-                    targetState = panelMode,
-                    transitionSpec = {
-                        when {
-                            targetState == RegentSidebarPanelMode.EXPANDED_ALERTS &&
-                                initialState == RegentSidebarPanelMode.EXPANDED_MAIN -> {
-                                (slideInHorizontally(tween(240, easing = RegentMotionEasing)) { it / 3 } +
-                                    fadeIn(tween(220))) togetherWith
-                                    (slideOutHorizontally(tween(200, easing = RegentMotionEasing)) { -it / 4 } +
-                                        fadeOut(tween(160)))
-                            }
-                            targetState == RegentSidebarPanelMode.EXPANDED_MAIN &&
-                                initialState == RegentSidebarPanelMode.EXPANDED_ALERTS -> {
-                                (slideInHorizontally(tween(240, easing = RegentMotionEasing)) { -it / 3 } +
-                                    fadeIn(tween(220))) togetherWith
-                                    (slideOutHorizontally(tween(200, easing = RegentMotionEasing)) { it / 4 } +
-                                        fadeOut(tween(160)))
-                            }
-                            else -> {
-                                fadeIn(tween(220, easing = RegentMotionEasing)) togetherWith
-                                    fadeOut(tween(150, easing = RegentMotionEasing))
-                            }
-                        }.using(SizeTransform(clip = false))
-                    },
-                    label = "regent_sidebar_panel_morph"
-                ) { mode ->
-                    when (mode) {
-                        RegentSidebarPanelMode.COLLAPSED_RAIL -> {
-                            RegentCollapsedGlassRailContent(
-                                storeName = storeName,
-                                actorName = actorName,
-                                mainItems = mainItems,
-                                alertCount = effectiveAlertBadgeCount,
-                                activeTabId = activeTabId,
-                                isDarkMode = useDarkGlass,
-                                onExpandSearch = { onPanelModeChange(RegentSidebarPanelMode.EXPANDED_MAIN) },
-                                onSelectRailItem = { item ->
-                                    railTooltipLabel = item.label
-                                    item.onClick()
-                                },
-                                onOpenAlerts = {
-                                    railTooltipLabel = "Notifikasi"
-                                    onPanelModeChange(RegentSidebarPanelMode.EXPANDED_ALERTS)
-                                },
-                                onOpenTools = {
-                                    toolsAccordionExpanded = true
-                                    onPanelModeChange(RegentSidebarPanelMode.EXPANDED_MAIN)
-                                },
-                                onOpenSettings = {
-                                    railTooltipLabel = "Pengaturan"
-                                    onSelectTab("SETTINGS")
-                                },
-                                onToggleDarkMode = { onToggleDarkMode(!useDarkGlass) },
-                                onTuckRail = { onPanelModeChange(RegentGlassSidebarLogic.tuckToEdge()) }
-                            )
-                        }
-
-                        RegentSidebarPanelMode.EXPANDED_MAIN -> {
-                            RegentExpandedMainContent(
-                                storeName = storeName,
-                                actorName = actorName,
-                                roleLabel = roleLabel,
-                                workspaceSubtitle = if (isHutang) "Hutang Piutang" else "Kredit Workspace",
-                                searchQuery = searchQuery,
-                                onSearchQueryChange = { searchQuery = it },
-                                mainItems = filteredMain,
-                                toolShortcuts = filteredTools,
-                                toolsExpanded = toolsAccordionExpanded || normalizedQuery.isNotEmpty(),
-                                onToggleToolsExpanded = { toolsAccordionExpanded = !toolsAccordionExpanded },
-                                alertCount = effectiveAlertBadgeCount,
-                                canOpenAlerts = canOpenOverdueCustomers || alertItems.isNotEmpty(),
-                                onOpenAlerts = { onPanelModeChange(RegentSidebarPanelMode.EXPANDED_ALERTS) },
-                                activeTabId = activeTabId,
-                                canOpenSuperAdmin = canOpenSuperAdmin,
-                                canToggleBottomNavBar = canToggleBottomNavBar,
-                                hideBottomNavBar = hideBottomNavBar,
-                                isDarkMode = useDarkGlass,
-                                primaryText = primaryText,
-                                secondaryText = secondaryText,
-                                sectionLabelColor = sectionLabelColor,
-                                dividerColor = dividerColor,
-                                activePillBg = activePillBg,
-                                activePillBorder = activePillBorder,
-                                onOpenSettings = {
-                                    onSelectTab("SETTINGS")
-                                    onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
-                                },
-                                onOpenSuperAdmin = {
-                                    onOpenSuperAdmin()
-                                    onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
-                                },
-                                onToggleDarkMode = onToggleDarkMode,
-                                onToggleHideBottomNavBar = onToggleHideBottomNavBar
-                            )
-                        }
-
-                        RegentSidebarPanelMode.EXPANDED_ALERTS -> {
-                            RegentAlertsDrilldownContent(
-                                alertItems = alertItems,
-                                urgentCount = effectiveAlertBadgeCount,
-                                primaryText = primaryText,
-                                secondaryText = secondaryText,
-                                dividerColor = dividerColor,
-                                onBack = { onPanelModeChange(RegentSidebarPanelMode.EXPANDED_MAIN) },
-                                onClickAlert = { alert ->
-                                    if (alert.opensOverdueRegistry && canOpenOverdueCustomers) {
-                                        onOpenOverdueCustomers()
-                                    } else {
-                                        onSelectTab("CREDITS")
+                            .testTag("regent_top_nav_container")
+                    ) {
+                        AnimatedContent(
+                            targetState = currentPage,
+                            transitionSpec = {
+                                when {
+                                    targetState == RegentTopNavPage.ALERTS -> {
+                                        (slideInHorizontally(tween(250, easing = RegentTopNavEasing)) { it / 3 } +
+                                            fadeIn(tween(210))) togetherWith
+                                            (slideOutHorizontally(tween(200, easing = RegentTopNavEasing)) { -it / 4 } +
+                                                fadeOut(tween(150)))
                                     }
-                                    onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
-                                },
-                                onPrimaryCta = {
-                                    if (canOpenOverdueCustomers) {
-                                        onOpenOverdueCustomers()
-                                    } else {
-                                        onSelectTab("CREDITS")
+                                    else -> {
+                                        (slideInHorizontally(tween(250, easing = RegentTopNavEasing)) { -it / 3 } +
+                                            fadeIn(tween(210))) togetherWith
+                                            (slideOutHorizontally(tween(200, easing = RegentTopNavEasing)) { it / 4 } +
+                                                fadeOut(tween(150)))
                                     }
-                                    onPanelModeChange(RegentSidebarPanelMode.COLLAPSED_RAIL)
+                                }.using(SizeTransform(clip = false))
+                            },
+                            label = "regent_top_nav_page_morph"
+                        ) { page ->
+                            when (page) {
+                                RegentTopNavPage.MAIN -> {
+                                    RegentTopNavMainContent(
+                                        storeName = storeName,
+                                        actorName = actorName,
+                                        roleLabel = roleLabel,
+                                        workspaceSubtitle = if (isHutang) "Hutang Piutang" else "Kredit Workspace",
+                                        searchQuery = searchQuery,
+                                        onSearchQueryChange = { searchQuery = it },
+                                        mainItems = filteredMain,
+                                        toolShortcuts = filteredTools,
+                                        toolsExpanded = toolsAccordionExpanded || normalizedQuery.isNotEmpty(),
+                                        onToggleToolsExpanded = { toolsAccordionExpanded = !toolsAccordionExpanded },
+                                        alertCount = effectiveAlertBadgeCount,
+                                        canOpenAlerts = canOpenOverdueCustomers || alertItems.isNotEmpty(),
+                                        onOpenAlerts = { currentPage = RegentTopNavPage.ALERTS },
+                                        activeTabId = activeTabId,
+                                        canOpenSuperAdmin = canOpenSuperAdmin,
+                                        canToggleBottomNavBar = canToggleBottomNavBar,
+                                        hideBottomNavBar = hideBottomNavBar,
+                                        useDarkGlass = useDarkGlass,
+                                        primaryText = primaryText,
+                                        secondaryText = secondaryText,
+                                        sectionLabelColor = sectionLabelColor,
+                                        dividerColor = dividerColor,
+                                        onOpenSettings = {
+                                            onSelectTab("SETTINGS")
+                                            onDismiss()
+                                        },
+                                        onOpenSuperAdmin = {
+                                            onOpenSuperAdmin()
+                                            onDismiss()
+                                        },
+                                        onToggleDarkMode = onToggleDarkMode,
+                                        onToggleHideBottomNavBar = onToggleHideBottomNavBar
+                                    )
                                 }
+
+                                RegentTopNavPage.ALERTS -> {
+                                    RegentTopNavAlertsContent(
+                                        alertItems = alertItems,
+                                        urgentCount = effectiveAlertBadgeCount,
+                                        primaryText = primaryText,
+                                        secondaryText = secondaryText,
+                                        dividerColor = dividerColor,
+                                        onBack = { currentPage = RegentTopNavPage.MAIN },
+                                        onClickAlert = { alert ->
+                                            if (alert.opensOverdueRegistry && canOpenOverdueCustomers) {
+                                                onOpenOverdueCustomers()
+                                            } else {
+                                                onSelectTab("CREDITS")
+                                            }
+                                            onDismiss()
+                                        },
+                                        onPrimaryCta = {
+                                            if (canOpenOverdueCustomers) {
+                                                onOpenOverdueCustomers()
+                                            } else {
+                                                onSelectTab("CREDITS")
+                                            }
+                                            onDismiss()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Iconic Circular White Rim Close Button (`<`) perched on the upper-right glass rim
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 12.dp, y = 16.dp)
+                            .minimumInteractiveComponentSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onDismiss
+                            )
+                            .testTag("regent_top_nav_close_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .shadow(8.dp, CircleShape, clip = false)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.94f))
+                                .border(1.dp, Color.White, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "Tutup navigasi atas Regent Glass",
+                                tint = Color(0xFF1A1829),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-
-                        RegentSidebarPanelMode.TUCKED_EDGE -> Unit
                     }
                 }
             }
-
-            // Iconic circular docked rim chevron button (`>` when collapsed, `<` when expanded)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 22.dp, y = 10.dp)
-                    .minimumInteractiveComponentSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { onPanelModeChange(RegentGlassSidebarLogic.toggleExpandCollapse(panelMode)) }
-                    )
-                    .testTag("regent_sidebar_toggle_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .shadow(6.dp, CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.92f))
-                        .border(1.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isExpanded) {
-                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft
-                        } else {
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight
-                        },
-                        contentDescription = if (isExpanded) "Ciutkan sidebar" else "Perluas sidebar",
-                        tint = Color(0xFF1A1829),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Floating Frosted Glass Tooltip Pill when tapping icons on collapsed rail (frames 00:01, 00:02, 00:14)
-            AnimatedVisibility(
-                visible = !isExpanded && railTooltipLabel != null,
-                enter = fadeIn(tween(140)) + slideInHorizontally(tween(180)) { -it / 3 },
-                exit = fadeOut(tween(180)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 128.dp, y = 92.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .shadow(8.dp, RoundedCornerShape(12.dp), clip = false)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1A1B2C).copy(alpha = 0.78f))
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = railTooltipLabel.orEmpty(),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun RegentCollapsedGlassRailContent(
-    storeName: String,
-    actorName: String,
-    mainItems: List<RegentNavItem>,
-    alertCount: Int,
-    activeTabId: String,
-    isDarkMode: Boolean,
-    onExpandSearch: () -> Unit,
-    onSelectRailItem: (RegentNavItem) -> Unit,
-    onOpenAlerts: () -> Unit,
-    onOpenTools: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onToggleDarkMode: () -> Unit,
-    onTuckRail: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        // Brand circular monogram emblem
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onExpandSearch
-                )
-                .testTag("regent_rail_brand"),
-            contentAlignment = Alignment.Center
-        ) {
-            RegentBrandMonogramBadge(letter = storeName, sizeDp = 36.dp)
-        }
-
-        // Search icon
-        RegentRailIconSlot(
-            icon = Icons.Rounded.Search,
-            contentDescription = "Cari menu",
-            selected = false,
-            testTag = "regent_rail_search",
-            onClick = onExpandSearch
-        )
-
-        // Primary navigation tabs
-        mainItems.forEach { item ->
-            RegentRailIconSlot(
-                icon = item.icon,
-                contentDescription = item.label,
-                selected = item.selected,
-                testTag = "regent_rail_${item.id.lowercase()}",
-                onClick = { onSelectRailItem(item) }
-            )
-        }
-
-        // Notifications / Messages drilldown icon with glowing magenta dot
-        RegentRailIconSlot(
-            icon = Icons.Rounded.ChatBubbleOutline,
-            contentDescription = "Notifikasi & Macet",
-            selected = false,
-            showPinkDot = alertCount > 0,
-            testTag = "regent_rail_alerts",
-            onClick = onOpenAlerts
-        )
-
-        // Tools / Projects icon
-        RegentRailIconSlot(
-            icon = Icons.Rounded.FolderOpen,
-            contentDescription = "Alat & Pintasan",
-            selected = false,
-            testTag = "regent_rail_tools",
-            onClick = onOpenTools
-        )
-
-        // Settings icon
-        RegentRailIconSlot(
-            icon = Icons.Rounded.Tune,
-            contentDescription = "Pengaturan",
-            selected = activeTabId == "SETTINGS",
-            testTag = "regent_rail_settings",
-            onClick = onOpenSettings
-        )
-
-        // Quick Night Mode icon
-        RegentRailIconSlot(
-            icon = if (isDarkMode) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-            contentDescription = "Mode Malam",
-            selected = false,
-            tintOverride = if (isDarkMode) Color(0xFFF472B6) else Color.White.copy(alpha = 0.90f),
-            testTag = "regent_rail_night_mode",
-            onClick = onToggleDarkMode
-        )
-
-        // Subtle tuck-to-edge button so user can hide rail with one tap whenever desired
-        RegentRailIconSlot(
-            icon = Icons.Rounded.VisibilityOff,
-            contentDescription = "Sembunyikan ke tepi",
-            selected = false,
-            tintOverride = Color.White.copy(alpha = 0.62f),
-            testTag = "regent_rail_tuck",
-            onClick = onTuckRail
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        // Bottom circular user avatar pill (matches dark circle `A` with white rim in frames 00:01 & 00:13)
-        Box(
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onExpandSearch
-                )
-                .testTag("regent_rail_avatar"),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF141524).copy(alpha = 0.85f))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = RegentGlassSidebarLogic.extractInitial(actorName.ifBlank { storeName }, "A"),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RegentRailIconSlot(
-    icon: ImageVector,
-    contentDescription: String,
-    selected: Boolean,
-    showPinkDot: Boolean = false,
-    tintOverride: Color? = null,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .testTag(testTag),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .then(
-                    if (selected) {
-                        Modifier
-                            .background(Color.White.copy(alpha = 0.24f))
-                            .border(1.dp, Color.White.copy(alpha = 0.56f), RoundedCornerShape(12.dp))
-                    } else {
-                        Modifier
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tintOverride ?: if (selected) Color.White else Color.White.copy(alpha = 0.86f),
-                modifier = Modifier.size(20.dp)
-            )
-            if (showPinkDot) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 6.dp)
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFFEC4899), Color(0xFFF43F5E)))
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RegentExpandedMainContent(
+private fun RegentTopNavMainContent(
     storeName: String,
     actorName: String,
     roleLabel: String,
@@ -909,13 +571,11 @@ private fun RegentExpandedMainContent(
     canOpenSuperAdmin: Boolean,
     canToggleBottomNavBar: Boolean,
     hideBottomNavBar: Boolean,
-    isDarkMode: Boolean,
+    useDarkGlass: Boolean,
     primaryText: Color,
     secondaryText: Color,
     sectionLabelColor: Color,
     dividerColor: Color,
-    activePillBg: Color,
-    activePillBorder: Color,
     onOpenSettings: () -> Unit,
     onOpenSuperAdmin: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -934,10 +594,10 @@ private fun RegentExpandedMainContent(
                 state = rememberScrollState(),
                 flingBehavior = rememberSmoothVerticalFlingBehavior()
             )
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1) Store Brand Header (Regent Studio style)
+        // 1) Store Brand Header (`Regent Studio / Client workspace`)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -945,12 +605,12 @@ private fun RegentExpandedMainContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            RegentBrandMonogramBadge(letter = storeName, sizeDp = 38.dp)
+            RegentBrandMonogramBadge(letter = storeName, sizeDp = 40.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = storeName.ifBlank { "BukuKredit" },
                     color = primaryText,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -958,27 +618,28 @@ private fun RegentExpandedMainContent(
                 Text(
                     text = workspaceSubtitle,
                     color = secondaryText,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // 2) Frosted Search Pill (`Search workspace` + `⌘K` badge)
+        // 2) Recessed Dark-Frosted Search Pill (`Cari menu...` + `⌘K` keycap)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 2.dp)
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(Color.Black.copy(alpha = if (useDarkGlass) 0.28f else 0.16f))
+                .border(0.9.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 13.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.Search,
+                imageVector = Icons.Outlined.Search,
                 contentDescription = null,
                 tint = secondaryText,
                 modifier = Modifier.size(18.dp)
@@ -987,8 +648,8 @@ private fun RegentExpandedMainContent(
                 if (searchQuery.isEmpty()) {
                     Text(
                         text = "Cari menu...",
-                        color = secondaryText.copy(alpha = 0.80f),
-                        fontSize = 13.sp,
+                        color = secondaryText.copy(alpha = 0.78f),
+                        fontSize = 13.5.sp,
                         maxLines = 1
                     )
                 }
@@ -996,11 +657,11 @@ private fun RegentExpandedMainContent(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
                     singleLine = true,
-                    textStyle = TextStyle(color = primaryText, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    textStyle = TextStyle(color = primaryText, fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
                     cursorBrush = SolidColor(Color(0xFFEC4899)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("regent_sidebar_search_input")
+                        .testTag("regent_top_nav_search_input")
                 )
             }
             if (searchQuery.isNotEmpty()) {
@@ -1008,7 +669,7 @@ private fun RegentExpandedMainContent(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clickable { onSearchQueryChange("") }
-                        .testTag("regent_sidebar_search_clear"),
+                        .testTag("regent_top_nav_search_clear"),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1022,8 +683,8 @@ private fun RegentExpandedMainContent(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(7.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .border(0.7.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(7.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(7.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -1036,28 +697,27 @@ private fun RegentExpandedMainContent(
             }
         }
 
-        // 3) UTAMA section
+        // 3) UTAMA (`MAIN`) Section
         if (mainItems.isNotEmpty()) {
             Text(
                 text = "UTAMA",
                 color = sectionLabelColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp,
-                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.4.sp,
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp)
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 mainItems.forEach { item ->
-                    RegentExpandedNavRow(
+                    RegentTopNavRow(
                         label = item.label,
                         icon = item.icon,
                         selected = item.selected,
                         badgeCount = item.badgeCount,
                         isPinkAlertBadge = false,
+                        useDarkGlass = useDarkGlass,
                         primaryText = primaryText,
                         secondaryText = secondaryText,
-                        activePillBg = activePillBg,
-                        activePillBorder = activePillBorder,
                         testTag = "regent_nav_${item.id.lowercase()}",
                         onClick = item.onClick
                     )
@@ -1065,34 +725,33 @@ private fun RegentExpandedMainContent(
             }
         }
 
-        // 4) WORKSPACE section
+        // 4) WORKSPACE Section
         Text(
             text = "WORKSPACE",
             color = sectionLabelColor,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.2.sp,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 1.4.sp,
             modifier = Modifier.padding(top = 6.dp, start = 4.dp)
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (canOpenAlerts) {
-                RegentExpandedNavRow(
+                RegentTopNavRow(
                     label = "Notifikasi & Macet",
-                    icon = Icons.Rounded.ChatBubbleOutline,
+                    icon = Icons.Outlined.ChatBubbleOutline,
                     selected = false,
                     badgeCount = alertCount,
                     isPinkAlertBadge = alertCount > 0,
+                    useDarkGlass = useDarkGlass,
                     primaryText = primaryText,
                     secondaryText = secondaryText,
-                    activePillBg = activePillBg,
-                    activePillBorder = activePillBorder,
                     testTag = "regent_nav_alerts",
                     onClick = onOpenAlerts
                 )
             }
 
-            // Expandable Accordion (`Alat & Pintasan` matching `Projects` with colored dots)
+            // Expandable Accordion (`Alat & Pintasan` matching `Projects` with colored status dots)
             if (toolShortcuts.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -1100,21 +759,21 @@ private fun RegentExpandedMainContent(
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable(onClick = onToggleToolsExpanded)
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                         .testTag("regent_nav_tools_accordion"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
+                        imageVector = Icons.Outlined.FolderOpen,
                         contentDescription = null,
                         tint = secondaryText,
                         modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = "Alat & Pintasan",
-                        color = primaryText.copy(alpha = 0.92f),
-                        fontSize = 13.5.sp,
+                        color = primaryText.copy(alpha = 0.94f),
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
@@ -1132,13 +791,13 @@ private fun RegentExpandedMainContent(
 
                 AnimatedVisibility(
                     visible = toolsExpanded,
-                    enter = expandVertically(tween(220, easing = RegentMotionEasing)) + fadeIn(tween(180)),
-                    exit = shrinkVertically(tween(180, easing = RegentMotionEasing)) + fadeOut(tween(140))
+                    enter = expandVertically(tween(220, easing = RegentTopNavEasing)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = RegentTopNavEasing)) + fadeOut(tween(140))
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 22.dp, bottom = 2.dp),
+                            .padding(start = 26.dp, bottom = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         toolShortcuts.forEach { shortcut ->
@@ -1151,18 +810,25 @@ private fun RegentExpandedMainContent(
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
                                     .testTag("regent_shortcut_${shortcut.id.lowercase()}"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
+                                        .shadow(
+                                            elevation = 4.dp,
+                                            shape = CircleShape,
+                                            ambientColor = shortcut.dotColor,
+                                            spotColor = shortcut.dotColor,
+                                            clip = false
+                                        )
                                         .clip(CircleShape)
                                         .background(shortcut.dotColor)
                                 )
                                 Text(
                                     text = shortcut.label,
                                     color = secondaryText,
-                                    fontSize = 13.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -1173,31 +839,29 @@ private fun RegentExpandedMainContent(
                 }
             }
 
-            RegentExpandedNavRow(
+            RegentTopNavRow(
                 label = "Akun & Pengaturan",
-                icon = Icons.Rounded.Tune,
+                icon = Icons.Outlined.Tune,
                 selected = activeTabId == "SETTINGS",
                 badgeCount = 0,
                 isPinkAlertBadge = false,
+                useDarkGlass = useDarkGlass,
                 primaryText = primaryText,
                 secondaryText = secondaryText,
-                activePillBg = activePillBg,
-                activePillBorder = activePillBorder,
                 testTag = "regent_nav_settings",
                 onClick = onOpenSettings
             )
 
             if (canOpenSuperAdmin) {
-                RegentExpandedNavRow(
+                RegentTopNavRow(
                     label = "Mode Super Admin",
-                    icon = Icons.Rounded.AdminPanelSettings,
+                    icon = Icons.Outlined.AdminPanelSettings,
                     selected = false,
                     badgeCount = 0,
                     isPinkAlertBadge = false,
+                    useDarkGlass = useDarkGlass,
                     primaryText = primaryText,
                     secondaryText = secondaryText,
-                    activePillBg = activePillBg,
-                    activePillBorder = activePillBorder,
                     testTag = "regent_nav_super_admin",
                     onClick = onOpenSuperAdmin
                 )
@@ -1206,34 +870,34 @@ private fun RegentExpandedMainContent(
 
         HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 2.dp))
 
-        // 5) Inline Mode Malam Row with glowing Violet-to-Magenta Switch (frames 00:11–00:12)
+        // 5) Inline `Mode Malam` (`Night mode`) Row with Signature Glowing Violet-to-Magenta Switch
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .clickable { onToggleDarkMode(!isDarkMode) }
-                .padding(start = 10.dp, end = 2.dp)
+                .clickable { onToggleDarkMode(!useDarkGlass) }
+                .padding(start = 12.dp, end = 2.dp)
                 .testTag("regent_night_mode_row"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.DarkMode,
+                imageVector = Icons.Outlined.DarkMode,
                 contentDescription = null,
-                tint = if (isDarkMode) Color(0xFFF472B6) else secondaryText,
+                tint = if (useDarkGlass) Color(0xFFF472B6) else secondaryText,
                 modifier = Modifier.size(19.dp)
             )
             Text(
                 text = "Mode Malam",
                 color = primaryText,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f)
             )
             RegentNightModeSwitch(
-                checked = isDarkMode,
-                useDarkGlass = isDarkMode,
+                checked = useDarkGlass,
+                useDarkGlass = useDarkGlass,
                 onCheckedChange = onToggleDarkMode,
                 modifier = Modifier.testTag("regent_night_mode_switch")
             )
@@ -1246,50 +910,57 @@ private fun RegentExpandedMainContent(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onToggleHideBottomNavBar(!hideBottomNavBar) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(start = 12.dp, end = 2.dp)
                     .testTag("regent_toggle_bottom_nav_row"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.VisibilityOff,
+                    imageVector = Icons.Outlined.VisibilityOff,
                     contentDescription = null,
                     tint = secondaryText,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 Text(
-                    text = if (hideBottomNavBar) "Tampilkan Dock Bawah" else "Sembunyikan Dock Bawah",
-                    color = secondaryText,
-                    fontSize = 12.5.sp,
+                    text = "Sembunyikan Navigasi Bawah",
+                    color = primaryText.copy(alpha = 0.90f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
+                )
+                RegentNightModeSwitch(
+                    checked = hideBottomNavBar,
+                    useDarkGlass = useDarkGlass,
+                    onCheckedChange = onToggleHideBottomNavBar,
+                    modifier = Modifier.testTag("regent_hide_bottom_nav_switch")
                 )
             }
         }
 
         HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 2.dp))
 
-        // 6) Profile Footer (matches `Ava Patel / Founder` in frames 00:04–00:12)
+        // 6) Profile Footer (`Ava Patel / Founder` style)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF141524).copy(alpha = 0.85f))
-                    .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                    .background(Color(0xFF0E101C).copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.38f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = RegentGlassSidebarLogic.extractInitial(actorName.ifBlank { storeName }, "A"),
                     color = Color.White,
-                    fontSize = 14.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -1297,7 +968,7 @@ private fun RegentExpandedMainContent(
                 Text(
                     text = actorName.ifBlank { storeName.ifBlank { "Pemilik Toko" } },
                     color = primaryText,
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1305,7 +976,7 @@ private fun RegentExpandedMainContent(
                 Text(
                     text = roleLabel.ifBlank { "Super User" },
                     color = secondaryText,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1315,19 +986,36 @@ private fun RegentExpandedMainContent(
 }
 
 @Composable
-private fun RegentExpandedNavRow(
+private fun RegentTopNavRow(
     label: String,
     icon: ImageVector,
     selected: Boolean,
     badgeCount: Int,
     isPinkAlertBadge: Boolean,
+    useDarkGlass: Boolean,
     primaryText: Color,
     secondaryText: Color,
-    activePillBg: Color,
-    activePillBorder: Color,
     testTag: String,
     onClick: () -> Unit
 ) {
+    val activePillBgBrush = remember(useDarkGlass) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (useDarkGlass) 0.19f else 0.28f),
+                Color.White.copy(alpha = if (useDarkGlass) 0.10f else 0.15f)
+            )
+        )
+    }
+    val activePillRimBrush = remember(useDarkGlass) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = if (useDarkGlass) 0.48f else 0.68f),
+                Color.White.copy(alpha = if (useDarkGlass) 0.18f else 0.26f),
+                Color.White.copy(alpha = if (useDarkGlass) 0.34f else 0.48f)
+            )
+        )
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1336,14 +1024,14 @@ private fun RegentExpandedNavRow(
             .then(
                 if (selected) {
                     Modifier
-                        .background(activePillBg)
-                        .border(1.dp, activePillBorder, RoundedCornerShape(14.dp))
+                        .background(activePillBgBrush)
+                        .border(1.dp, activePillRimBrush, RoundedCornerShape(14.dp))
                 } else {
                     Modifier
                 }
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1356,8 +1044,8 @@ private fun RegentExpandedNavRow(
         )
         Text(
             text = label,
-            color = if (selected) primaryText else primaryText.copy(alpha = 0.90f),
-            fontSize = 13.5.sp,
+            color = if (selected) primaryText else primaryText.copy(alpha = 0.92f),
+            fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1366,19 +1054,31 @@ private fun RegentExpandedNavRow(
         if (badgeCount > 0) {
             Box(
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .defaultMinSize(minWidth = 24.dp, minHeight = 22.dp)
                     .then(
                         if (isPinkAlertBadge) {
-                            Modifier.background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFFEC4899), Color(0xFFF43F5E))
+                            Modifier
+                                .shadow(
+                                    elevation = 8.dp,
+                                    shape = CircleShape,
+                                    ambientColor = Color(0xFFFF3B8B),
+                                    spotColor = Color(0xFFFF3B8B),
+                                    clip = false
                                 )
-                            )
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFFF3B8B), Color(0xFFFF5C77))
+                                    )
+                                )
                         } else {
-                            Modifier.background(Color.White.copy(alpha = 0.16f))
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.18f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.26f), CircleShape)
                         }
                     )
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1393,10 +1093,10 @@ private fun RegentExpandedNavRow(
 }
 
 /**
- * 100% Faithful In-Panel Drilldown View (`Messages` -> `Notifikasi & Macet`, frames 00:06–00:07).
+ * 100% Video-Faithful In-Panel Drilldown View (`Messages` -> `Notifikasi & Macet`, frames 00:06–00:07).
  */
 @Composable
-private fun RegentAlertsDrilldownContent(
+private fun RegentTopNavAlertsContent(
     alertItems: List<RegentSidebarAlertItem>,
     urgentCount: Int,
     primaryText: Color,
@@ -1413,14 +1113,14 @@ private fun RegentAlertsDrilldownContent(
                 state = rememberScrollState(),
                 flingBehavior = rememberSmoothVerticalFlingBehavior()
             )
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header with `<` circular back button + Title + Status subtitle
+        // Header with frosted circular `<` back button + Title + Status subtitle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 18.dp),
+                .padding(end = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1433,7 +1133,7 @@ private fun RegentAlertsDrilldownContent(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
                         .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape),
@@ -1451,14 +1151,14 @@ private fun RegentAlertsDrilldownContent(
                 Text(
                     text = "Notifikasi",
                     color = primaryText,
-                    fontSize = 16.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
                 Text(
-                    text = if (urgentCount > 0) "$urgentCount perlu perhatian" else "Semua aman terkendali",
+                    text = if (urgentCount > 0) "$urgentCount belum ditangani" else "Semua aman terkendali",
                     color = secondaryText,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 1
                 )
             }
@@ -1470,27 +1170,27 @@ private fun RegentAlertsDrilldownContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 22.dp, horizontal = 8.dp),
+                    .padding(vertical = 24.dp, horizontal = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.CheckCircleOutline,
+                    imageVector = Icons.Outlined.CheckCircle,
                     contentDescription = null,
                     tint = Color(0xFF34D399),
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(36.dp)
                 )
                 Text(
                     text = "Tidak ada tagihan mendesak",
                     color = primaryText,
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = "Semua cicilan dan jatuh tempo terpantau aman saat ini.",
                     color = secondaryText,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1500,26 +1200,26 @@ private fun RegentAlertsDrilldownContent(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 54.dp)
+                            .heightIn(min = 56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable { onClickAlert(item) }
                             .padding(horizontal = 6.dp, vertical = 8.dp)
                             .testTag("regent_alert_item_${item.id}"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(Color(item.avatarColorHex))
-                                .border(1.dp, Color.White.copy(alpha = 0.42f), CircleShape),
+                                .border(1.dp, Color.White.copy(alpha = 0.36f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = RegentGlassSidebarLogic.extractInitial(item.title, "P"),
                                 color = Color.White,
-                                fontSize = 13.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1532,7 +1232,7 @@ private fun RegentAlertsDrilldownContent(
                                 Text(
                                     text = item.title,
                                     color = primaryText,
-                                    fontSize = 13.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1542,14 +1242,14 @@ private fun RegentAlertsDrilldownContent(
                                 Text(
                                     text = item.timeTag,
                                     color = secondaryText.copy(alpha = 0.85f),
-                                    fontSize = 10.5.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1
                                 )
                             }
                             Text(
                                 text = item.subtitle,
                                 color = secondaryText,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1558,8 +1258,9 @@ private fun RegentAlertsDrilldownContent(
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
+                                    .shadow(4.dp, CircleShape, ambientColor = Color(0xFFFF3B8B), spotColor = Color(0xFFFF3B8B), clip = false)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFEC4899))
+                                    .background(Color(0xFFFF3B8B))
                             )
                         }
                     }
@@ -1567,24 +1268,28 @@ private fun RegentAlertsDrilldownContent(
             }
         }
 
-        // Signature Glowing Violet-to-Magenta Gradient CTA Button (matches `+ New message` in frames 00:06–00:07)
+        // Signature Glowing Violet-to-Magenta Gradient CTA Button (`+ New message` style)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
                 .shadow(
-                    elevation = 12.dp,
-                    shape = RoundedCornerShape(14.dp),
+                    elevation = 14.dp,
+                    shape = RoundedCornerShape(16.dp),
                     ambientColor = Color(0xFF7C3AED),
                     spotColor = Color(0xFFEC4899),
                     clip = false
                 )
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.horizontalGradient(RegentGlassSidebarLogic.CTA_GRADIENT_COLORS))
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xFF6D5DF6), Color(0xFFA855F7), Color(0xFFEC4899))
+                    )
+                )
                 .border(
                     width = 1.dp,
                     color = Color.White.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp)
                 )
                 .clickable(onClick = onPrimaryCta)
                 .testTag("regent_alerts_primary_cta"),
@@ -1593,15 +1298,15 @@ private fun RegentAlertsDrilldownContent(
             Text(
                 text = "+ Kelola Tagihan Macet",
                 color = Color.White,
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
         }
 
         Text(
             text = "Semua tagihan, satu ketukan",
-            color = secondaryText.copy(alpha = 0.78f),
-            fontSize = 11.sp,
+            color = secondaryText.copy(alpha = 0.72f),
+            fontSize = 11.5.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth()
         )
