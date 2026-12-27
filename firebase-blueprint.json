@@ -481,6 +481,7 @@
         "remainingBalance": { "type": "integer" },
         "startDateMillis": { "type": "integer" },
         "nextDueDateMillis": { "type": "integer" },
+        "finalDueDateMillis": { "type": "integer" },
         "status": { "type": "string", "enum": ["ACTIVE", "PAID_OFF"] },
         "handoverPhotoBase64": { "type": "string" },
         "agreementTemplateId": { "type": "string" },
@@ -492,6 +493,10 @@
         "witness2Name": { "type": "string" },
         "witness2SignatureBase64": { "type": "string" },
         "agreementSignedAtMillis": { "type": "integer" },
+        "latePenaltyEnabled": { "type": "boolean", "description": "Whether automatic 10% late penalty applies after final due date." },
+        "latePenaltyPercent": { "type": "integer", "description": "Automatic late penalty percentage (default 10)." },
+        "latePenaltyAmount": { "type": "integer", "description": "Calculated late penalty amount in Rupiah added to remaining balance." },
+        "latePenaltyAppliedAtMillis": { "type": "integer", "description": "Epoch millis when automatic late penalty was applied (0 if not yet applied)." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

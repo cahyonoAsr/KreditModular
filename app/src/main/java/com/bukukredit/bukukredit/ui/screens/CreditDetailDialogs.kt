@@ -77,6 +77,7 @@ import com.bukukredit.bukukredit.data.model.EntryType
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.util.rememberDecodedImageBitmap
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
+import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
 import com.bukukredit.bukukredit.data.model.PaymentMethod
 import com.bukukredit.bukukredit.data.model.RegionCatalog
 import com.bukukredit.bukukredit.data.model.RegionItem
@@ -102,7 +103,15 @@ fun PayInstallmentDialog(
     onConfirm: (amount: Long, method: PaymentMethod, notes: String) -> Unit
 ) {
     val isHutang = credit.isHutang()
-    val defaultDue = credit.installmentAmount.coerceAtMost(credit.remainingBalance)
+    val pendingPenaltyCalc = remember(credit) { LatePenaltyEngine.evaluate(credit) }
+    val effectiveRemaining = pendingPenaltyCalc?.newRemainingBalance ?: credit.remainingBalance
+    val defaultDue = if (pendingPenaltyCalc != null) {
+        LatePenaltyEngine.suggestedNextPaymentAmount(
+            LatePenaltyEngine.applyToContract(credit, pendingPenaltyCalc)
+        )
+    } else {
+        LatePenaltyEngine.suggestedNextPaymentAmount(credit)
+    }
     val effectiveInitialAmount = initialAmount
         ?.takeIf { it > 0L }
         ?: defaultDue
@@ -124,13 +133,65 @@ fun PayInstallmentDialog(
                 )
                 Text(
                     text = if (isHutang) {
-                        "Angsuran ke-${credit.paidInstallments + 1} dari ${credit.totalInstallments} • Sisa Hutang ${FormatUtils.formatRupiah(credit.remainingBalance)}"
+                        "Angsuran ke-${credit.paidInstallments + 1} dari ${credit.totalInstallments} • Sisa Hutang ${FormatUtils.formatRupiah(effectiveRemaining)}"
                     } else {
-                        "Cicilan ke-${credit.paidInstallments + 1} dari ${credit.totalInstallments} • Sisa ${FormatUtils.formatRupiah(credit.remainingBalance)}"
+                        "Cicilan ke-${credit.paidInstallments + 1} dari ${credit.totalInstallments} • Sisa ${FormatUtils.formatRupiah(effectiveRemaining)}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (credit.hasAppliedLatePenalty()) {
+                    Surface(
+                        color = LedgerTokens.OutflowBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pay_dialog_late_penalty_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Termasuk Denda Otomatis ${credit.latePenaltyPercent}% (+${FormatUtils.formatRupiah(credit.latePenaltyAmount)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = LedgerTokens.OutflowRed
+                            )
+                            Text(
+                                text = "Diterapkan ${FormatUtils.formatDate(credit.latePenaltyAppliedAtMillis)} karena melewati jatuh tempo akhir & sudah ditambahkan ke sisa cicilan.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else if (pendingPenaltyCalc != null) {
+                    Surface(
+                        color = LedgerTokens.OutflowBg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pay_dialog_pending_penalty_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Denda Otomatis ${pendingPenaltyCalc.penaltyPercent}% (+${FormatUtils.formatRupiah(pendingPenaltyCalc.penaltyAmount)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = LedgerTokens.OutflowRed
+                            )
+                            Text(
+                                text = "Kontrak melewati jatuh tempo akhir (${FormatUtils.formatDate(pendingPenaltyCalc.finalDueDateMillis)}). Denda otomatis ditambahkan ke total sisa menjadi ${FormatUtils.formatRupiah(pendingPenaltyCalc.newRemainingBalance)}.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = amountText,
@@ -145,7 +206,7 @@ fun PayInstallmentDialog(
                     TextButton(onClick = { amountText = defaultDue.toString() }) {
                         Text(if (isHutang) "1x Angsuran" else "1x Cicilan")
                     }
-                    TextButton(onClick = { amountText = credit.remainingBalance.toString() }) {
+                    TextButton(onClick = { amountText = effectiveRemaining.toString() }) {
                         Text("Lunasi Semua")
                     }
                 }
@@ -306,7 +367,8 @@ fun CreditDetailDialog(
             principalFinanced = credit.principalFinanced,
             installmentAmount = credit.installmentAmount,
             paidInstallments = credit.paidInstallments,
-            isPaidOff = credit.statusEnum() == CreditStatus.PAID_OFF
+            isPaidOff = credit.statusEnum() == CreditStatus.PAID_OFF,
+            remainingBalanceOverride = credit.remainingBalance
         )
     }
 
@@ -429,6 +491,51 @@ fun CreditDetailDialog(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Automatic 10% Late Penalty Status Card
+                val finalDueMillis = credit.effectiveFinalDueDateMillis()
+                if (credit.hasAppliedLatePenalty()) {
+                    Surface(
+                        color = LedgerTokens.OutflowBg,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, LedgerTokens.OutflowRed.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("credit_detail_late_penalty_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Denda Keterlambatan Otomatis (${credit.latePenaltyPercent}%)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = LedgerTokens.OutflowRed
+                            )
+                            Text(
+                                text = "+${FormatUtils.formatRupiah(credit.latePenaltyAmount)} otomatis ditambahkan ke cicilan pada ${FormatUtils.formatDate(credit.latePenaltyAppliedAtMillis)} karena belum lunas melewati jatuh tempo akhir (${FormatUtils.formatDate(finalDueMillis)}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                } else if (credit.statusEnum() != CreditStatus.PAID_OFF && credit.latePenaltyEnabled && finalDueMillis > 0L) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("credit_detail_penalty_policy_note")
+                    ) {
+                        Text(
+                            text = "Ketentuan Denda Otomatis ${credit.latePenaltyPercent}%: jika belum lunas melewati ${FormatUtils.formatDate(finalDueMillis)}, denda otomatis ditambahkan ke sisa cicilan.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
                     }
                 }
 

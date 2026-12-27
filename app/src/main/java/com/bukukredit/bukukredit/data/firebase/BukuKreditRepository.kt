@@ -16,6 +16,7 @@ import com.bukukredit.bukukredit.data.model.DailyRemittance
 import com.bukukredit.bukukredit.data.model.EntryType
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
+import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
 import com.bukukredit.bukukredit.data.model.PaymentMethod
 import com.bukukredit.bukukredit.data.model.ProductItem
 import com.bukukredit.bukukredit.data.model.RegionCatalog
@@ -1876,6 +1877,10 @@ class BukuKreditRepository(
                     "witness2Name" to witness2Name.trim().take(80),
                     "witness2SignatureBase64" to safeW2Sig,
                     "agreementSignedAtMillis" to signedAt,
+                    "latePenaltyEnabled" to true,
+                    "latePenaltyPercent" to LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+                    "latePenaltyAmount" to 0L,
+                    "latePenaltyAppliedAtMillis" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -2004,13 +2009,59 @@ class BukuKreditRepository(
                 witness1SignatureBase64 = safeW1Sig,
                 witness2Name = witness2Name.trim(),
                 witness2SignatureBase64 = safeW2Sig,
-                agreementSignedAtMillis = signedAt
+                agreementSignedAtMillis = signedAt,
+                latePenaltyEnabled = true,
+                latePenaltyPercent = LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+                latePenaltyAmount = 0L,
+                latePenaltyAppliedAtMillis = 0L
             )
             Result.success(CreatedCreditResult(createdContract, dpReceipt))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Applies the automatic 10% late penalty once when an active contract has not been
+     * paid off past its final due date, adding the penalty directly into the installment balance.
+     * Strictly idempotent and compliant with SUPER_USER, USER, and COLEKTOR Firestore rules.
+     */
+    suspend fun applyAutomaticLatePenalty(
+        userId: String,
+        credit: CreditContract,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<CreditContract> {
+        val path = "users/$userId/credits/${credit.id}"
+        return try {
+            requireSignedInUid()
+            require(userId.isNotBlank() && credit.id.isNotBlank())
+            val calc = LatePenaltyEngine.evaluate(credit, nowMillis)
+                ?: return Result.success(credit)
+
+            val updates = mapOf<String, Any>(
+                "totalPrice" to calc.newTotalPrice,
+                "principalFinanced" to calc.newPrincipalFinanced,
+                "totalInstallments" to calc.newTotalInstallments,
+                "installmentAmount" to calc.newInstallmentAmount,
+                "remainingBalance" to calc.newRemainingBalance,
+                "latePenaltyEnabled" to true,
+                "latePenaltyPercent" to calc.penaltyPercent,
+                "latePenaltyAmount" to calc.penaltyAmount,
+                "latePenaltyAppliedAtMillis" to calc.appliedAtMillis,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(userId).collection("credits").document(credit.id)
+                .update(updates)
+                .awaitOfflineSafe()
+
+            Result.success(LatePenaltyEngine.applyToContract(credit, calc))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -2033,29 +2084,37 @@ class BukuKreditRepository(
             require(credit.statusEnum() != CreditStatus.PAID_OFF) { "Kredit ini sudah lunas." }
             require(amountPaid > 0L) { "Nominal pembayaran harus lebih dari Rp 0." }
 
-            val effectiveAmount = amountPaid.coerceAtMost(credit.remainingBalance.coerceAtLeast(1L))
-            val newPaidAmount = credit.paidInstallmentsAmount + effectiveAmount
-            val newRemaining = (credit.remainingBalance - effectiveAmount).coerceAtLeast(0L)
-            val newPaidCount = (credit.paidInstallments + 1L).coerceAtMost(credit.totalInstallments)
+            // Defensive automatic 10% late penalty check before recording payment so
+            // payments made right after the final due date automatically include the penalty.
+            val effectiveCredit = if (LatePenaltyEngine.isEligibleForAutoLatePenalty(credit)) {
+                applyAutomaticLatePenalty(userId, credit).getOrDefault(credit)
+            } else {
+                credit
+            }
+
+            val effectiveAmount = amountPaid.coerceAtMost(effectiveCredit.remainingBalance.coerceAtLeast(1L))
+            val newPaidAmount = effectiveCredit.paidInstallmentsAmount + effectiveAmount
+            val newRemaining = (effectiveCredit.remainingBalance - effectiveAmount).coerceAtLeast(0L)
+            val newPaidCount = (effectiveCredit.paidInstallments + 1L).coerceAtMost(effectiveCredit.totalInstallments)
             val newStatus = if (newRemaining == 0L) CreditStatus.PAID_OFF else CreditStatus.ACTIVE
             val nextDue = if (newStatus == CreditStatus.PAID_OFF) {
-                credit.nextDueDateMillis
+                effectiveCredit.nextDueDateMillis
             } else {
-                val baseDue = maxOf(credit.nextDueDateMillis, System.currentTimeMillis() - 86400000L)
-                computeNextDueDateMillis(baseDue, credit.frequencyEnum(), 1)
+                val baseDue = maxOf(effectiveCredit.nextDueDateMillis, System.currentTimeMillis() - 86400000L)
+                computeNextDueDateMillis(baseDue, effectiveCredit.frequencyEnum(), 1)
             }
 
             val userRef = db.collection("users").document(userId)
-            val creditRef = userRef.collection("credits").document(credit.id)
+            val creditRef = userRef.collection("credits").document(effectiveCredit.id)
             val paymentRef = userRef.collection("payments").document()
-            val creditMode = credit.appModeEnum()
-            val isHutang = credit.isHutang() || creditMode == AppOperatingMode.HUTANG_PIUTANG
+            val creditMode = effectiveCredit.appModeEnum()
+            val isHutang = effectiveCredit.isHutang() || creditMode == AppOperatingMode.HUTANG_PIUTANG
             val receiptNo = FormatUtils.generateReceiptNumber(if (isHutang) "HP" else "KW")
             val paidAt = System.currentTimeMillis()
             val cleanNotes = notes.trim().take(200)
-            val resolvedFinalDue = credit.effectiveFinalDueDateMillis()
-            val effectiveOwner = credit.ownerAccountId.ifBlank { ownerAccountId }
-            val effectiveRegion = RegionCatalog.normalizeCode(credit.regionCode)
+            val resolvedFinalDue = effectiveCredit.effectiveFinalDueDateMillis()
+            val effectiveOwner = effectiveCredit.ownerAccountId.ifBlank { ownerAccountId }
+            val effectiveRegion = RegionCatalog.normalizeCode(effectiveCredit.regionCode)
 
             val batch = db.batch()
             batch.update(
@@ -2079,14 +2138,14 @@ class BukuKreditRepository(
                     "receiptNumber" to receiptNo,
                     "entryType" to EntryType.INSTALLMENT.name,
                     "direction" to CashDirection.IN.name,
-                    "creditId" to credit.id,
-                    "customerId" to credit.customerId,
-                    "customerName" to credit.customerName.take(80),
-                    "customerGoogleEmail" to credit.customerGoogleEmail.trim().lowercase().take(120),
-                    "customerGoogleUid" to credit.customerGoogleUid.trim().take(128),
-                    "productName" to credit.productName.take(100),
+                    "creditId" to effectiveCredit.id,
+                    "customerId" to effectiveCredit.customerId,
+                    "customerName" to effectiveCredit.customerName.take(80),
+                    "customerGoogleEmail" to effectiveCredit.customerGoogleEmail.trim().lowercase().take(120),
+                    "customerGoogleUid" to effectiveCredit.customerGoogleUid.trim().take(128),
+                    "productName" to effectiveCredit.productName.take(100),
                     "installmentNumber" to newPaidCount,
-                    "totalInstallments" to credit.totalInstallments,
+                    "totalInstallments" to effectiveCredit.totalInstallments,
                     "amount" to effectiveAmount,
                     "remainingAfterPayment" to newRemaining,
                     "paymentMethod" to paymentMethod.name,
@@ -2113,14 +2172,14 @@ class BukuKreditRepository(
                     receiptNumber = receiptNo,
                     entryType = EntryType.INSTALLMENT.name,
                     direction = CashDirection.IN.name,
-                    creditId = credit.id,
-                    customerId = credit.customerId,
-                    customerName = credit.customerName,
-                    customerGoogleEmail = credit.customerGoogleEmail.trim().lowercase(),
-                    customerGoogleUid = credit.customerGoogleUid.trim(),
-                    productName = credit.productName,
+                    creditId = effectiveCredit.id,
+                    customerId = effectiveCredit.customerId,
+                    customerName = effectiveCredit.customerName,
+                    customerGoogleEmail = effectiveCredit.customerGoogleEmail.trim().lowercase(),
+                    customerGoogleUid = effectiveCredit.customerGoogleUid.trim(),
+                    productName = effectiveCredit.productName,
                     installmentNumber = newPaidCount,
-                    totalInstallments = credit.totalInstallments,
+                    totalInstallments = effectiveCredit.totalInstallments,
                     amount = effectiveAmount,
                     remainingAfterPayment = newRemaining,
                     paymentMethod = paymentMethod.name,
@@ -3153,6 +3212,10 @@ class BukuKreditRepository(
                 put("witness2Name", cr.witness2Name)
                 put("witness2SignatureBase64", cr.witness2SignatureBase64)
                 put("agreementSignedAtMillis", cr.agreementSignedAtMillis)
+                put("latePenaltyEnabled", cr.latePenaltyEnabled)
+                put("latePenaltyPercent", cr.latePenaltyPercent)
+                put("latePenaltyAmount", cr.latePenaltyAmount)
+                put("latePenaltyAppliedAtMillis", cr.latePenaltyAppliedAtMillis)
             })
         }
         root.put("credits", credArr)

@@ -3508,3 +3508,118 @@ test("31. AppModules BEHAVIOR_HOTFIX, FEATURE_BUNDLE & permanent uninstall FEATU
   await assertSucceeds(masterDb.collection("appModules").doc("fitur_audit_lapangan").delete());
   await assertSucceeds(masterDb.collection("appModules").doc("feature_credit_calculator__role_colektor").delete());
 });
+
+test("Automatic 10% late penalty: create defaults, one-time application by SUPER_USER/USER/COLEKTOR, reject tamper & double apply", async () => {
+  const now = new Date(Date.now() - 5000);
+  await seedWorkspaceAndMembers(now);
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true }).firestore();
+  const userDb = testEnv.authenticatedContext(USER_UID, { email: USER_EMAIL, email_verified: true }).firestore();
+  const collectorDb = testEnv.authenticatedContext(COLLECTOR_UID, { email: COLLECTOR_EMAIL, email_verified: true }).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID, { email: OUTSIDER_EMAIL, email_verified: true }).firestore();
+
+  const creditsCol = (db) => db.collection("users").doc(OWNER_UID).collection("credits");
+
+  // 1. Create contract with late penalty defaults succeeds
+  await assertSucceeds(
+    creditsCol(ownerDb).doc("cred_penalty_user").set({
+      ...sampleCredit(OWNER_UID, now),
+      finalDueDateMillis: Date.now() - 86400000 * 2,
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 0,
+      latePenaltyAppliedAtMillis: 0,
+    })
+  );
+  await assertSucceeds(
+    creditsCol(ownerDb).doc("cred_penalty_col").set({
+      ...sampleCredit(OWNER_UID, now),
+      finalDueDateMillis: Date.now() - 86400000 * 2,
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 0,
+      latePenaltyAppliedAtMillis: 0,
+    })
+  );
+
+  // 2. Tampered penalty math by COLEKTOR (remainingBalance mismatch) must fail
+  await assertFails(
+    creditsCol(collectorDb).doc("cred_penalty_col").update({
+      totalPrice: 3900000,
+      principalFinanced: 3300000,
+      totalInstallments: 10,
+      installmentAmount: 330000,
+      remainingBalance: 3500000, // tampered! expected 3300000
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 300000,
+      latePenaltyAppliedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 3. Valid one-time 10% late penalty update by COLEKTOR succeeds
+  await assertSucceeds(
+    creditsCol(collectorDb).doc("cred_penalty_col").update({
+      totalPrice: 3900000,
+      principalFinanced: 3300000,
+      totalInstallments: 10,
+      installmentAmount: 330000,
+      remainingBalance: 3300000,
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 300000,
+      latePenaltyAppliedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 4. Re-applying a second late penalty by COLEKTOR must fail (idempotent!)
+  await assertFails(
+    creditsCol(collectorDb).doc("cred_penalty_col").update({
+      totalPrice: 4230000,
+      principalFinanced: 3630000,
+      totalInstallments: 10,
+      installmentAmount: 363000,
+      remainingBalance: 3630000,
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 330000,
+      latePenaltyAppliedAtMillis: Date.now() - 200,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  // 5. Valid one-time 10% late penalty update by USER succeeds
+  await assertSucceeds(
+    creditsCol(userDb).doc("cred_penalty_user").update({
+      totalPrice: 3900000,
+      principalFinanced: 3300000,
+      totalInstallments: 10,
+      installmentAmount: 330000,
+      remainingBalance: 3300000,
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 300000,
+      latePenaltyAppliedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 6. Outsider cannot apply late penalty
+  await assertFails(
+    creditsCol(outsiderDb).doc("cred_1").update({
+      totalPrice: 3900000,
+      principalFinanced: 3300000,
+      totalInstallments: 10,
+      installmentAmount: 330000,
+      remainingBalance: 3300000,
+      latePenaltyEnabled: true,
+      latePenaltyPercent: 10,
+      latePenaltyAmount: 300000,
+      latePenaltyAppliedAtMillis: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+

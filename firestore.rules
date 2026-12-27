@@ -648,7 +648,37 @@ service cloud.firestore {
              (!('witness1SignatureBase64' in data) || (data.witness1SignatureBase64 is string && data.witness1SignatureBase64.size() <= 120000)) &&
              (!('witness2Name' in data) || (data.witness2Name is string && data.witness2Name.size() <= 80)) &&
              (!('witness2SignatureBase64' in data) || (data.witness2SignatureBase64 is string && data.witness2SignatureBase64.size() <= 120000)) &&
-             (!('agreementSignedAtMillis' in data) || (data.agreementSignedAtMillis is int && data.agreementSignedAtMillis >= 0));
+             (!('agreementSignedAtMillis' in data) || (data.agreementSignedAtMillis is int && data.agreementSignedAtMillis >= 0)) &&
+             (!('latePenaltyEnabled' in data) || data.latePenaltyEnabled is bool) &&
+             (!('latePenaltyPercent' in data) || (data.latePenaltyPercent is int && data.latePenaltyPercent >= 0 && data.latePenaltyPercent <= 100)) &&
+             (!('latePenaltyAmount' in data) || (data.latePenaltyAmount is int && data.latePenaltyAmount >= 0)) &&
+             (!('latePenaltyAppliedAtMillis' in data) || (data.latePenaltyAppliedAtMillis is int && data.latePenaltyAppliedAtMillis >= 0));
+    }
+
+    function isValidAutoLatePenaltyUpdate() {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return existing().status == 'ACTIVE' &&
+             existing().remainingBalance > 0 &&
+             existing().get('latePenaltyEnabled', true) == true &&
+             existing().get('latePenaltyAppliedAtMillis', 0) == 0 &&
+             existing().get('latePenaltyAmount', 0) == 0 &&
+             changed.hasOnly([
+               'totalPrice', 'principalFinanced', 'totalInstallments', 'installmentAmount',
+               'remainingBalance', 'latePenaltyEnabled', 'latePenaltyPercent',
+               'latePenaltyAmount', 'latePenaltyAppliedAtMillis', 'updatedAt'
+             ]) &&
+             incoming().latePenaltyEnabled == true &&
+             incoming().latePenaltyPercent is int && incoming().latePenaltyPercent >= 1 && incoming().latePenaltyPercent <= 100 &&
+             incoming().latePenaltyAmount is int && incoming().latePenaltyAmount > 0 && incoming().latePenaltyAmount <= existing().remainingBalance &&
+             incoming().latePenaltyAppliedAtMillis is int && incoming().latePenaltyAppliedAtMillis > 0 &&
+             incoming().remainingBalance == existing().remainingBalance + incoming().latePenaltyAmount &&
+             incoming().principalFinanced == existing().principalFinanced + incoming().latePenaltyAmount &&
+             incoming().totalPrice == existing().totalPrice + incoming().latePenaltyAmount &&
+             incoming().totalInstallments >= existing().totalInstallments &&
+             incoming().totalInstallments <= existing().totalInstallments + 1 &&
+             incoming().paidInstallments == existing().paidInstallments &&
+             incoming().paidInstallmentsAmount == existing().paidInstallmentsAmount &&
+             incoming().status == 'ACTIVE';
     }
 
     function canUpdateCreditFields(userId) {
@@ -671,12 +701,15 @@ service cloud.firestore {
               'customerSignatureBase64', 'firstPartySignatureBase64',
               'witness1Name', 'witness1SignatureBase64',
               'witness2Name', 'witness2SignatureBase64',
-              'agreementSignedAtMillis', 'updatedAt'
+              'agreementSignedAtMillis',
+              'latePenaltyEnabled', 'latePenaltyPercent', 'latePenaltyAmount', 'latePenaltyAppliedAtMillis',
+              'updatedAt'
             ])
           )
         : (
             role == 'USER'
               ? (
+                  isValidAutoLatePenaltyUpdate() ||
                   (
                     // Payment progression or cancellation (never financial terms)
                     changed.hasOnly([
@@ -706,16 +739,21 @@ service cloud.firestore {
                 )
               : (
                   role == 'COLEKTOR' &&
-                  existing().status != 'PAID_OFF' &&
-                  changed.hasOnly([
-                    'paidInstallments', 'paidInstallmentsAmount', 'remainingBalance',
-                    'nextDueDateMillis', 'status', 'updatedAt'
-                  ]) &&
-                  incoming().remainingBalance <= existing().remainingBalance &&
-                  incoming().paidInstallments >= existing().paidInstallments &&
-                  incoming().paidInstallmentsAmount >= existing().paidInstallmentsAmount &&
-                  (incoming().paidInstallmentsAmount - existing().paidInstallmentsAmount) == (existing().remainingBalance - incoming().remainingBalance) &&
-                  (incoming().status == 'PAID_OFF') == (incoming().remainingBalance == 0)
+                  (
+                    isValidAutoLatePenaltyUpdate() ||
+                    (
+                      existing().status != 'PAID_OFF' &&
+                      changed.hasOnly([
+                        'paidInstallments', 'paidInstallmentsAmount', 'remainingBalance',
+                        'nextDueDateMillis', 'status', 'updatedAt'
+                      ]) &&
+                      incoming().remainingBalance <= existing().remainingBalance &&
+                      incoming().paidInstallments >= existing().paidInstallments &&
+                      incoming().paidInstallmentsAmount >= existing().paidInstallmentsAmount &&
+                      (incoming().paidInstallmentsAmount - existing().paidInstallmentsAmount) == (existing().remainingBalance - incoming().remainingBalance) &&
+                      (incoming().status == 'PAID_OFF') == (incoming().remainingBalance == 0)
+                    )
+                  )
                 )
           );
     }
@@ -2255,7 +2293,9 @@ service cloud.firestore {
                            'customerSignatureBase64', 'firstPartySignatureBase64',
                            'witness1Name', 'witness1SignatureBase64',
                            'witness2Name', 'witness2SignatureBase64',
-                           'agreementSignedAtMillis', 'createdAt', 'updatedAt'
+                           'agreementSignedAtMillis',
+                           'latePenaltyEnabled', 'latePenaltyPercent', 'latePenaltyAmount', 'latePenaltyAppliedAtMillis',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&

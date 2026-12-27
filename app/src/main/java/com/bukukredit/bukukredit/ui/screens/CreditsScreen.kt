@@ -1012,14 +1012,37 @@ private fun CreditContractCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (!isPaidOff && row.finalDueFormatted.isNotBlank()) {
+                        val pastFinalDue = credit.isOverduePastFinalDue()
                         Text(
-                            text = "Harus Lunas: ${row.finalDueFormatted}",
+                            text = if (pastFinalDue) {
+                                "Harus Lunas: ${row.finalDueFormatted} • Lewat Tempo"
+                            } else {
+                                "Harus Lunas: ${row.finalDueFormatted}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (pastFinalDue) LedgerTokens.OutflowRed else MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (credit.hasAppliedLatePenalty()) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Surface(
+                            color = LedgerTokens.OutflowBg,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.testTag("credit_late_penalty_badge_${credit.id}")
+                        ) {
+                            Text(
+                                text = "+Denda Otomatis ${credit.latePenaltyPercent}% (${FormatUtils.formatRupiah(credit.latePenaltyAmount)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = LedgerTokens.OutflowRed,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))

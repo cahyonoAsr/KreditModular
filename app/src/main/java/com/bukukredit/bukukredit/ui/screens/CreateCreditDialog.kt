@@ -397,7 +397,8 @@ fun CreateCreditDialog(
                 totalInstallments = tenorVal,
                 startDateMillis = startDateMillis,
                 firstDueDateMillis = firstDueDateMillis,
-                finalDueDateMillis = finalDueDateMillis
+                finalDueDateMillis = finalDueDateMillis,
+                isHutang = isHutang
             )
         )
     }
@@ -496,7 +497,8 @@ fun CreateCreditDialog(
                 totalInstallments = tenorVal,
                 startDateMillis = startDateMillis,
                 firstDueDateMillis = firstDueDateMillis,
-                finalDueDateMillis = finalDueDateMillis
+                finalDueDateMillis = finalDueDateMillis,
+                isHutang = isHutang
             )
         }
     }
@@ -1248,6 +1250,12 @@ fun CreateCreditDialog(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Denda Otomatis 10%: jika belum lunas melewati ${FormatUtils.formatDate(finalDueDateMillis)}, denda 10% otomatis ditambahkan ke sisa cicilan & tercantum di perjanjian.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                            modifier = Modifier.testTag("create_credit_auto_penalty_notice")
                         )
                     }
                 }

@@ -929,6 +929,15 @@ fun DigitalReceiptPaperCard(
                         inkColor = paperInk
                     )
                 }
+                if (relatedCredit.latePenaltyAmount > 0L) {
+                    ReceiptRow(
+                        label = "Denda Telat (${relatedCredit.latePenaltyPercent}%)",
+                        value = FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount),
+                        fontFamily = fontFam(ReceiptElementId.PRINCIPAL),
+                        fontSize = fontSp(ReceiptElementId.PRINCIPAL),
+                        inkColor = LedgerTokens.OutflowRed
+                    )
+                }
                 if (visible(ReceiptElementId.INSTALLMENT_AMOUNT)) {
                     ReceiptRow(
                         label = "Angsuran",

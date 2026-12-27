@@ -69,7 +69,11 @@ data class HomeWidgetCreditRow(
     val startDateMillis: Long = 0L,
     val nextDueDateMillis: Long = 0L,
     val finalDueDateMillis: Long = 0L,
-    val status: String = CreditStatus.ACTIVE.name
+    val status: String = CreditStatus.ACTIVE.name,
+    val latePenaltyEnabled: Boolean = true,
+    val latePenaltyPercent: Long = 10L,
+    val latePenaltyAmount: Long = 0L,
+    val latePenaltyAppliedAtMillis: Long = 0L
 ) {
     fun isHutang(): Boolean =
         ContractType.fromRaw(contractType) == ContractType.HUTANG ||
@@ -127,7 +131,11 @@ data class HomeWidgetCreditRow(
             startDateMillis = startDateMillis,
             nextDueDateMillis = nextDueDateMillis,
             finalDueDateMillis = finalDueDateMillis,
-            status = status
+            status = status,
+            latePenaltyEnabled = latePenaltyEnabled,
+            latePenaltyPercent = latePenaltyPercent,
+            latePenaltyAmount = latePenaltyAmount,
+            latePenaltyAppliedAtMillis = latePenaltyAppliedAtMillis
         )
     }
 }
@@ -225,7 +233,10 @@ data class WidgetReceiptRecord(
     val storeAddress: String = "",
     val receiptFooterNote: String = WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER,
     val printerMessage: String = "",
-    val printedSuccessfully: Boolean = false
+    val printedSuccessfully: Boolean = false,
+    val latePenaltyPercent: Long = 10L,
+    val latePenaltyAmount: Long = 0L,
+    val latePenaltyAppliedAtMillis: Long = 0L
 ) {
     fun isHutang(): Boolean =
         ContractType.fromRaw(contractType) == ContractType.HUTANG ||
@@ -306,7 +317,10 @@ data class WidgetReceiptRecord(
             remainingBalance = remainingAfterPayment,
             nextDueDateMillis = nextDueDateMillis,
             finalDueDateMillis = finalDueDateMillis,
-            status = if (remainingAfterPayment == 0L) CreditStatus.PAID_OFF.name else CreditStatus.ACTIVE.name
+            status = if (remainingAfterPayment == 0L) CreditStatus.PAID_OFF.name else CreditStatus.ACTIVE.name,
+            latePenaltyPercent = latePenaltyPercent,
+            latePenaltyAmount = latePenaltyAmount,
+            latePenaltyAppliedAtMillis = latePenaltyAppliedAtMillis
         )
     }
 
@@ -361,7 +375,10 @@ data class WidgetReceiptRecord(
                 storeAddress = storeAddress,
                 receiptFooterNote = receiptFooterNote.ifBlank { WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER },
                 printerMessage = printerMessage,
-                printedSuccessfully = printedSuccessfully
+                printedSuccessfully = printedSuccessfully,
+                latePenaltyPercent = credit.latePenaltyPercent,
+                latePenaltyAmount = credit.latePenaltyAmount,
+                latePenaltyAppliedAtMillis = credit.latePenaltyAppliedAtMillis
             )
         }
     }
@@ -504,7 +521,11 @@ object HomePaymentWidgetStore {
                     startDateMillis = credit.startDateMillis,
                     nextDueDateMillis = credit.nextDueDateMillis,
                     finalDueDateMillis = credit.finalDueDateMillis,
-                    status = credit.status
+                    status = credit.status,
+                    latePenaltyEnabled = credit.latePenaltyEnabled,
+                    latePenaltyPercent = credit.latePenaltyPercent,
+                    latePenaltyAmount = credit.latePenaltyAmount,
+                    latePenaltyAppliedAtMillis = credit.latePenaltyAppliedAtMillis
                 ) to credit
             }
             .sortedWith(
@@ -750,6 +771,10 @@ object HomePaymentWidgetStore {
                         put("nextMs", row.nextDueDateMillis)
                         put("finalMs", row.finalDueDateMillis)
                         put("status", row.status)
+                        put("lpEn", row.latePenaltyEnabled)
+                        put("lpPct", row.latePenaltyPercent)
+                        put("lpAmt", row.latePenaltyAmount)
+                        put("lpAt", row.latePenaltyAppliedAtMillis)
                     }
                 )
             }
@@ -803,7 +828,11 @@ object HomePaymentWidgetStore {
                             startDateMillis = obj.optLong("startMs", 0L),
                             nextDueDateMillis = obj.optLong("nextMs", 0L),
                             finalDueDateMillis = obj.optLong("finalMs", 0L),
-                            status = obj.optString("status", CreditStatus.ACTIVE.name)
+                            status = obj.optString("status", CreditStatus.ACTIVE.name),
+                            latePenaltyEnabled = obj.optBoolean("lpEn", true),
+                            latePenaltyPercent = obj.optLong("lpPct", 10L),
+                            latePenaltyAmount = obj.optLong("lpAmt", 0L),
+                            latePenaltyAppliedAtMillis = obj.optLong("lpAt", 0L)
                         )
                     )
                 }
@@ -919,6 +948,9 @@ object HomePaymentWidgetStore {
         put("footer", rec.receiptFooterNote)
         put("pMsg", rec.printerMessage)
         put("pOk", rec.printedSuccessfully)
+        put("lpPct", rec.latePenaltyPercent)
+        put("lpAmt", rec.latePenaltyAmount)
+        put("lpAt", rec.latePenaltyAppliedAtMillis)
     }.toString()
 
     private fun deserializeReceiptRecord(raw: String): WidgetReceiptRecord? = runCatching {
@@ -962,7 +994,10 @@ object HomePaymentWidgetStore {
             storeAddress = o.optString("storeAddr", ""),
             receiptFooterNote = o.optString("footer", WidgetWorkspaceContext.DEFAULT_WIDGET_RECEIPT_FOOTER),
             printerMessage = o.optString("pMsg", ""),
-            printedSuccessfully = o.optBoolean("pOk", false)
+            printedSuccessfully = o.optBoolean("pOk", false),
+            latePenaltyPercent = o.optLong("lpPct", 10L),
+            latePenaltyAmount = o.optLong("lpAmt", 0L),
+            latePenaltyAppliedAtMillis = o.optLong("lpAt", 0L)
         )
     }.getOrNull()
 

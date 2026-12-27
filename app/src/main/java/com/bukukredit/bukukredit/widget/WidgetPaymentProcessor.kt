@@ -11,6 +11,7 @@ import com.bukukredit.bukukredit.data.firebase.configureAppCheck
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.CashflowEntry
 import com.bukukredit.bukukredit.data.model.CreditContract
+import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.UserProfile
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
@@ -193,12 +194,15 @@ object WidgetPaymentProcessor {
 
         val hydratedCtx = hydrateStoreProfileFromFirestore(appCtx, db, wsCtx.copy(workspaceId = targetUserId))
         val profile = hydratedCtx.toReceiptProfile()
-        val postPayContract = contract.copy(
-            paidInstallments = entry.installmentNumber.coerceAtMost(contract.totalInstallments.coerceAtLeast(1L)),
-            paidInstallmentsAmount = contract.paidInstallmentsAmount + entry.amount,
+        val baseContractAfterPenalty = LatePenaltyEngine.evaluate(contract)?.let { calc ->
+            LatePenaltyEngine.applyToContract(contract, calc)
+        } ?: contract
+        val postPayContract = baseContractAfterPenalty.copy(
+            paidInstallments = entry.installmentNumber.coerceAtMost(baseContractAfterPenalty.totalInstallments.coerceAtLeast(1L)),
+            paidInstallmentsAmount = baseContractAfterPenalty.paidInstallmentsAmount + entry.amount,
             remainingBalance = entry.remainingAfterPayment,
-            nextDueDateMillis = entry.nextDueDateMillis.takeIf { it > 0L } ?: contract.nextDueDateMillis,
-            finalDueDateMillis = entry.finalDueDateMillis.takeIf { it > 0L } ?: contract.effectiveFinalDueDateMillis()
+            nextDueDateMillis = entry.nextDueDateMillis.takeIf { it > 0L } ?: baseContractAfterPenalty.nextDueDateMillis,
+            finalDueDateMillis = entry.finalDueDateMillis.takeIf { it > 0L } ?: baseContractAfterPenalty.effectiveFinalDueDateMillis()
         )
 
         val (printedOk, printerStatusMsg) = if (printAfterPay) {

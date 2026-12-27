@@ -223,6 +223,11 @@ object ThermalReceiptFormatter {
                     "${if (isHutang) "Pokok Piutng" else "Pokok Kredit"} : ${FormatUtils.formatRupiah(relatedCredit.principalFinanced)}"
                 )
             }
+            if (relatedCredit.latePenaltyAmount > 0L) {
+                sb.appendLine(
+                    "Denda ${relatedCredit.latePenaltyPercent}%   : ${FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)}"
+                )
+            }
             if (receiptPrefs.isElementVisible(ReceiptElementId.INSTALLMENT_AMOUNT)) {
                 sb.appendLine(
                     "Angsuran     : ${FormatUtils.formatRupiah(relatedCredit.installmentAmount)} / ${relatedCredit.frequencyEnum().unitLabel}"
@@ -450,6 +455,12 @@ object ThermalReceiptFormatter {
                 twoCol(
                     if (isHutang) "Pokok Piutang" else "Pokok Kredit",
                     FormatUtils.formatRupiah(relatedCredit.principalFinanced)
+                )
+            }
+            if (relatedCredit.latePenaltyAmount > 0L) {
+                twoCol(
+                    "Denda Telat (${relatedCredit.latePenaltyPercent}%)",
+                    FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)
                 )
             }
             if (prefs.isElementVisible(ReceiptElementId.INSTALLMENT_AMOUNT)) {

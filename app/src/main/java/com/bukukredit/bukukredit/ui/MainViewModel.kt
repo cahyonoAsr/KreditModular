@@ -36,6 +36,7 @@ import com.bukukredit.bukukredit.data.model.InstallmentFrequency
 import com.bukukredit.bukukredit.data.model.InstalledWorkspaceModule
 import com.bukukredit.bukukredit.data.model.InviteStatus
 import com.bukukredit.bukukredit.data.model.JoinedWorkspace
+import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
 import com.bukukredit.bukukredit.data.model.ModuleSourceType
 import com.bukukredit.bukukredit.data.model.ModuleTargetScope
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
@@ -713,6 +714,7 @@ class MainViewModel(
         )
 
     private val autoAcceptedInviteIds = mutableSetOf<String>()
+    private val autoLatePenaltyInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val autoMaterializedRequestIds = mutableSetOf<String>()
 
     @Volatile
@@ -1096,6 +1098,36 @@ class MainViewModel(
                                 repository.setManualOfflineMode(false)
                                 repository.syncPendingWritesNow().onSuccess {
                                     _lastSyncedAtMillis.value = System.currentTimeMillis()
+                                }
+                            }
+                        }
+                    }
+                }
+                // Automatic 10% late penalty engine for contracts unpaid past final due date
+                val wsId = data.activeWorkspaceId
+                if (wsId.isNotBlank() && data.credits.isNotEmpty()) {
+                    val nowMillis = System.currentTimeMillis()
+                    val dueForPenalty = LatePenaltyEngine.findEligibleCredits(data.credits, nowMillis)
+                        .filter { (credit, _) ->
+                            autoLatePenaltyInFlight.add("$wsId|${credit.id}")
+                        }
+                    if (dueForPenalty.isNotEmpty()) {
+                        launch(Dispatchers.IO) {
+                            val applied = mutableListOf<Pair<CreditContract, Long>>()
+                            for ((credit, calc) in dueForPenalty) {
+                                val res = repository.applyAutomaticLatePenalty(wsId, credit, nowMillis)
+                                if (res.isSuccess) {
+                                    applied.add(credit to calc.penaltyAmount)
+                                } else {
+                                    autoLatePenaltyInFlight.remove("$wsId|${credit.id}")
+                                }
+                            }
+                            if (applied.isNotEmpty()) {
+                                _snackbarMessage.value = if (applied.size == 1) {
+                                    val (cr, amt) = applied.first()
+                                    "Denda otomatis 10% (+${FormatUtils.formatRupiah(amt)}) ditambahkan ke cicilan ${cr.customerName}."
+                                } else {
+                                    "Denda otomatis 10% ditambahkan ke ${applied.size} kontrak yang lewat tanggal jatuh tempo akhir."
                                 }
                             }
                         }
@@ -3195,10 +3227,12 @@ class MainViewModel(
         notes: String,
         onPaid: (CashflowEntry) -> Unit = {}
     ) {
+        val projectedRemaining = LatePenaltyEngine.evaluate(credit)?.newRemainingBalance
+            ?: credit.remainingBalance
         AppIntelligenceGuardian.validateTransactionAmount(
             actionLabel = "pembayaran cicilan",
             amount = amountPaid,
-            maxReferenceAmount = credit.remainingBalance.takeIf { it > 0L }
+            maxReferenceAmount = projectedRemaining.takeIf { it > 0L }
         )?.let { errMsg ->
             emitSound(SoundEvent.WARNING_ERROR)
             _snackbarMessage.value = errMsg

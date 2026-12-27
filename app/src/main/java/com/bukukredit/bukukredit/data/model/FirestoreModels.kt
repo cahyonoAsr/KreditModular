@@ -872,6 +872,10 @@ data class CreditContract(
     val witness2Name: String = "",
     val witness2SignatureBase64: String = "",
     val agreementSignedAtMillis: Long = 0L,
+    val latePenaltyEnabled: Boolean = true,
+    val latePenaltyPercent: Long = LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+    val latePenaltyAmount: Long = 0L,
+    val latePenaltyAppliedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -915,6 +919,11 @@ data class CreditContract(
         }
         return if (steps <= 0L) anchor else computeNextDueDateMillis(anchor, frequencyEnum(), steps.toInt())
     }
+
+    fun hasAppliedLatePenalty(): Boolean = latePenaltyAmount > 0L && latePenaltyAppliedAtMillis > 0L
+
+    fun isOverduePastFinalDue(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        LatePenaltyEngine.isPastFinalDueDate(this, nowMillis)
 }
 
 @Keep
@@ -1297,7 +1306,8 @@ fun generateInstallmentSchedule(
     principalFinanced: Long,
     installmentAmount: Long,
     paidInstallments: Long = 0L,
-    isPaidOff: Boolean = false
+    isPaidOff: Boolean = false,
+    remainingBalanceOverride: Long? = null
 ): List<InstallmentScheduleItem> {
     if (totalInstallments <= 0L || anchorDueDateMillis <= 0L) return emptyList()
     val safePaid = paidInstallments.coerceIn(0L, totalInstallments)
@@ -1307,17 +1317,46 @@ fun generateInstallmentSchedule(
         (safePaid + 1L).coerceAtMost(totalInstallments)
     }
 
-    var remaining = principalFinanced.coerceAtLeast(0L)
     val perInstallment = installmentAmount.coerceAtLeast(0L)
     val items = ArrayList<InstallmentScheduleItem>(totalInstallments.toInt().coerceAtMost(3650))
 
+    val useSplitRemaining = remainingBalanceOverride != null && !isPaidOff && safePaid > 0L && safePaid < totalInstallments
+    var remaining = principalFinanced.coerceAtLeast(0L)
+    var unpaidRemaining = (remainingBalanceOverride ?: principalFinanced).coerceAtLeast(0L)
+    var paidRemaining = if (useSplitRemaining) {
+        (principalFinanced - unpaidRemaining).coerceAtLeast(0L)
+    } else {
+        0L
+    }
+
     for (i in 1L..totalInstallments) {
-        val amount = when {
-            remaining <= 0L -> 0L
-            i == totalInstallments -> remaining
-            else -> perInstallment.coerceAtMost(remaining)
+        val amount = if (useSplitRemaining) {
+            if (i <= safePaid) {
+                val paidAmt = when {
+                    paidRemaining <= 0L -> 0L
+                    i == safePaid -> paidRemaining
+                    else -> perInstallment.coerceAtMost(paidRemaining)
+                }
+                paidRemaining = (paidRemaining - paidAmt).coerceAtLeast(0L)
+                paidAmt
+            } else {
+                val dueAmt = when {
+                    unpaidRemaining <= 0L -> 0L
+                    i == totalInstallments -> unpaidRemaining
+                    else -> perInstallment.coerceAtMost(unpaidRemaining)
+                }
+                unpaidRemaining = (unpaidRemaining - dueAmt).coerceAtLeast(0L)
+                dueAmt
+            }
+        } else {
+            val stdAmt = when {
+                remaining <= 0L -> 0L
+                i == totalInstallments -> remaining
+                else -> perInstallment.coerceAtMost(remaining)
+            }
+            remaining = (remaining - stdAmt).coerceAtLeast(0L)
+            stdAmt
         }
-        remaining = (remaining - amount).coerceAtLeast(0L)
 
         val stepOffset = (i - anchorIndex).toInt()
         val dueDateMillis = if (stepOffset == 0) {

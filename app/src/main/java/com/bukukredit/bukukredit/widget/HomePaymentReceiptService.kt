@@ -239,6 +239,12 @@ object WidgetReceiptPreviewBuilder {
                     value = FormatUtils.formatRupiah(relatedCredit.principalFinanced)
                 )
             }
+            if (relatedCredit.latePenaltyAmount > 0L) {
+                lines += WidgetReceiptPreviewLine.KeyValueRow(
+                    label = "Denda Telat (${relatedCredit.latePenaltyPercent}%)",
+                    value = FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)
+                )
+            }
             if (visible(ReceiptElementId.INSTALLMENT_AMOUNT)) {
                 lines += WidgetReceiptPreviewLine.KeyValueRow(
                     label = "Angsuran",

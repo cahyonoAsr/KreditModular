@@ -232,7 +232,11 @@ object BackupRestoreSanitizer {
                 "witness1SignatureBase64" to obj.optCleanString("witness1SignatureBase64").take(120_000),
                 "witness2Name" to obj.optCleanString("witness2Name").take(80),
                 "witness2SignatureBase64" to obj.optCleanString("witness2SignatureBase64").take(120_000),
-                "agreementSignedAtMillis" to obj.optLong("agreementSignedAtMillis", 0L).coerceAtLeast(0L)
+                "agreementSignedAtMillis" to obj.optLong("agreementSignedAtMillis", 0L).coerceAtLeast(0L),
+                "latePenaltyEnabled" to obj.optBoolean("latePenaltyEnabled", true),
+                "latePenaltyPercent" to obj.optLong("latePenaltyPercent", 10L).coerceIn(0L, 100L),
+                "latePenaltyAmount" to obj.optLong("latePenaltyAmount", 0L).coerceAtLeast(0L),
+                "latePenaltyAppliedAtMillis" to obj.optLong("latePenaltyAppliedAtMillis", 0L).coerceAtLeast(0L)
             )
             obj.optCleanString("customerGoogleEmail").take(120).takeIf { it.isNotBlank() }?.let {
                 fields["customerGoogleEmail"] = it

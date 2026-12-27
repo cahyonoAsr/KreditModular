@@ -67,6 +67,7 @@ import com.bukukredit.bukukredit.data.model.Customer
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
 import com.bukukredit.bukukredit.data.model.UserProfile
+import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
 import com.bukukredit.bukukredit.data.model.computeDefaultFinalDueDateMillis
 import com.bukukredit.bukukredit.service.CreditAgreementPdfGenerator
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
@@ -111,7 +112,10 @@ object CreditAgreementHelper {
                 PASAL 2 — HAK KEPEMILIKAN & LARANGAN PEMINDAHTANGANAN
                 Selama angsuran belum dilunasi seluruhnya, hak milik yuridis atas barang tetap berada pada PIHAK PERTAMA. PIHAK KEDUA dilarang keras menjual, menggadaikan, menyewakan, atau memindahtangankan barang kepada pihak ketiga tanpa persetujuan tertulis dari PIHAK PERTAMA (Pasal 372 KUHP tentang Penggelapan).
 
-                PASAL 3 — WANPRESTASI & PENYELESAIAN SENGKETA
+                PASAL 3 — DENDA KETERLAMBATAN OTOMATIS ({{DENDA_PERSEN}})
+                {{DENDA_KETENTUAN}}
+
+                PASAL 4 — WANPRESTASI & PENYELESAIAN SENGKETA
                 Apabila PIHAK KEDUA lalai membayar angsuran sesuai jadwal, PIHAK PERTAMA berhak melakukan penagihan resmi dan/atau penarikan kembali unit secara musyawarah. Apabila tidak tercapai mufakat, kedua pihak memilih domisili hukum tetap di Kepaniteraan Pengadilan Negeri setempat.
 
                 Demikian perjanjian ini dibuat dengan itikad baik, disaksikan oleh para saksi, dan berlaku mengikat secara hukum sejak ditandatangani.
@@ -136,8 +140,9 @@ object CreditAgreementHelper {
                 KETENTUAN HUKUM YANG MENGIKAT:
                 1. PIHAK KEDUA bertanggung jawab penuh atas pemeliharaan dan keamanan barang sejak serah terima.
                 2. Kehilangan atau kerusakan barang tidak menghapus kewajiban pelunasan sisa angsuran.
-                3. Apabila PIHAK KEDUA menunggak melampaui 2 (dua) kali jadwal jatuh tempo berturut-turut, maka PIHAK KEDUA memberikan kuasa penuh kepada PIHAK PERTAMA untuk mengamankan/menarik barang objek kredit sebagai penyelesaian kewajiban tanpa tuntutan hukum balik, sesuai ketentuan Pasal 1338 KUHPerdata (Pacta Sunt Servanda).
-                4. Surat perjanjian ini sah sebagai alat bukti hukum di wilayah Negara Kesatuan Republik Indonesia.
+                3. Denda Keterlambatan Otomatis ({{DENDA_PERSEN}}): {{DENDA_KETENTUAN}}
+                4. Apabila PIHAK KEDUA menunggak melampaui 2 (dua) kali jadwal jatuh tempo berturut-turut, maka PIHAK KEDUA memberikan kuasa penuh kepada PIHAK PERTAMA untuk mengamankan/menarik barang objek kredit sebagai penyelesaian kewajiban tanpa tuntutan hukum balik, sesuai ketentuan Pasal 1338 KUHPerdata (Pacta Sunt Servanda).
+                5. Surat perjanjian ini sah sebagai alat bukti hukum di wilayah Negara Kesatuan Republik Indonesia.
             """.trimIndent()
         ),
         LegalAgreementTemplate(
@@ -158,6 +163,7 @@ object CreditAgreementHelper {
                 - Harga Total: {{HARGA_KREDIT}} | Uang Muka: {{DP}}
                 - Sisa Hutang Pokok: {{POKOK}}
                 - Jadwal Pelunasan: {{TENOR}}x {{POLA}} @ {{ANGSURAN}} per {{UNIT_POLA}} (Jatuh tempo awal: {{JATUH_TEMPO_1}}, Harus lunas: {{HARUS_LUNAS}})
+                - Denda Keterlambatan Otomatis ({{DENDA_PERSEN}}): {{DENDA_KETENTUAN}}
 
                 Saya berjanji melunasi seluruh kewajiban tersebut tepat waktu. Apabila di kemudian hari saya mengingkari janji (wanprestasi), saya bersedia bertanggung jawab secara perdata maupun pidana sesuai hukum yang berlaku di Indonesia, dan surat ini menjadi bukti autentik yang sah di hadapan hukum dengan disaksikan oleh 2 (dua) orang saksi.
 
@@ -190,7 +196,10 @@ object CreditAgreementHelper {
                 PASAL 2 — KEWAJIBAN PEMBAYARAN & BUKTI SAH
                 PIHAK KEDUA mengakui telah menerima dana pinjaman dari PIHAK PERTAMA dan berjanji membayar angsuran tepat waktu secara {{POLA}} sesuai jadwal di atas. Setiap pembayaran angsuran wajib disertai kwitansi/struk resmi dari PIHAK PERTAMA.
 
-                PASAL 3 — WANPRESTASI & PENYELESAIAN SENGKETA
+                PASAL 3 — DENDA KETERLAMBATAN OTOMATIS ({{DENDA_PERSEN}})
+                {{DENDA_KETENTUAN}}
+
+                PASAL 4 — WANPRESTASI & PENYELESAIAN SENGKETA
                 Apabila PIHAK KEDUA lalai memenuhi kewajiban pembayaran sesuai jadwal yang disepakati, PIHAK PERTAMA berhak melakukan penagihan resmi secara kekeluargaan maupun menempuh jalur hukum sesuai peraturan perundang-undangan yang berlaku di Republik Indonesia.
 
                 Demikian Surat Perjanjian Hutang Piutang ini dibuat dengan itikad baik, disaksikan oleh para saksi, dan berlaku mengikat secara hukum sejak ditandatangani.
@@ -221,7 +230,9 @@ object CreditAgreementHelper {
         "{{TENOR}}" to "Jumlah Cicilan",
         "{{TANGGAL}}" to "Tgl Akad",
         "{{JATUH_TEMPO_1}}" to "JT Pertama",
-        "{{HARUS_LUNAS}}" to "Harus Lunas"
+        "{{HARUS_LUNAS}}" to "Harus Lunas",
+        "{{DENDA_PERSEN}}" to "Denda Otomatis (%)",
+        "{{DENDA_KETENTUAN}}" to "Klausul Denda Otomatis"
     )
 
     fun renderAgreement(
@@ -240,15 +251,46 @@ object CreditAgreementHelper {
         totalInstallments: Long,
         startDateMillis: Long,
         firstDueDateMillis: Long,
-        finalDueDateMillis: Long = 0L
+        finalDueDateMillis: Long = 0L,
+        latePenaltyPercent: Long = LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+        includeAutoLatePenaltyClause: Boolean = true,
+        isHutang: Boolean = false
     ): String {
-        val base = templateOrNull?.takeIf { it.isNotBlank() } ?: DEFAULT_TEMPLATE
+        val rawBase = templateOrNull?.takeIf { it.isNotBlank() } ?: DEFAULT_TEMPLATE
         val resolvedFinalDue = if (finalDueDateMillis > 0L) {
             finalDueDateMillis
         } else {
             computeDefaultFinalDueDateMillis(firstDueDateMillis, frequency, totalInstallments)
         }
-        return base
+        val finalDueText = FormatUtils.formatDate(resolvedFinalDue)
+        val safePercent = latePenaltyPercent.takeIf { it in 1L..100L } ?: LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT
+        val autoPenaltyClause = LatePenaltyEngine.buildAutoPenaltyClauseText(
+            percent = safePercent,
+            finalDueFormatted = finalDueText,
+            isHutang = isHutang
+        )
+
+        // Automatically guarantee the 10% late penalty clause even for legacy custom store templates
+        val baseWithPenalty = if (
+            includeAutoLatePenaltyClause &&
+            !rawBase.contains("{{DENDA_KETENTUAN}}") &&
+            !rawBase.contains("{{DENDA_PERSEN}}") &&
+            !rawBase.contains("denda", ignoreCase = true)
+        ) {
+            val clauseBlock = "KETENTUAN DENDA KETERLAMBATAN OTOMATIS ($safePercent%)\n$autoPenaltyClause"
+            val trimmed = rawBase.trimEnd()
+            val closingAnchor = Regex("(?m)^(Demikian |Dibuat pada tanggal )").find(trimmed)
+            if (closingAnchor != null) {
+                val idx = closingAnchor.range.first
+                trimmed.substring(0, idx).trimEnd() + "\n\n" + clauseBlock + "\n\n" + trimmed.substring(idx)
+            } else {
+                "$trimmed\n\n$clauseBlock"
+            }
+        } else {
+            rawBase
+        }
+
+        return baseWithPenalty
             .replace("{{TOKO}}", storeName.ifBlank { "BukuKredit" })
             .replace("{{PELANGGAN}}", customerName.ifBlank { "Pelanggan" })
             .replace("{{NO_KTP}}", customerKtp.ifBlank { "-" })
@@ -264,7 +306,9 @@ object CreditAgreementHelper {
             .replace("{{TENOR}}", totalInstallments.toString())
             .replace("{{TANGGAL}}", FormatUtils.formatDate(startDateMillis))
             .replace("{{JATUH_TEMPO_1}}", FormatUtils.formatDate(firstDueDateMillis))
-            .replace("{{HARUS_LUNAS}}", FormatUtils.formatDate(resolvedFinalDue))
+            .replace("{{HARUS_LUNAS}}", finalDueText)
+            .replace("{{DENDA_PERSEN}}", "$safePercent%")
+            .replace("{{DENDA_KETENTUAN}}", autoPenaltyClause)
             .take(5500)
     }
 
@@ -291,7 +335,10 @@ object CreditAgreementHelper {
             totalInstallments = credit.totalInstallments,
             startDateMillis = credit.startDateMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
             firstDueDateMillis = credit.nextDueDateMillis,
-            finalDueDateMillis = credit.effectiveFinalDueDateMillis()
+            finalDueDateMillis = credit.effectiveFinalDueDateMillis(),
+            latePenaltyPercent = credit.latePenaltyPercent,
+            includeAutoLatePenaltyClause = credit.latePenaltyEnabled,
+            isHutang = credit.isHutang()
         )
     }
 }
