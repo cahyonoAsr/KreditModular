@@ -68,6 +68,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.bukukredit.bukukredit.data.preferences.AnimationPreset
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
+import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.CardStylePreset
 import com.bukukredit.bukukredit.data.preferences.FrameColorPreset
@@ -76,6 +77,7 @@ import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
 import com.bukukredit.bukukredit.data.preferences.NavBarSlideEffectPreset
 import com.bukukredit.bukukredit.data.preferences.NavBarStylePreset
 import com.bukukredit.bukukredit.data.preferences.NavIndicatorStylePreset
+import com.bukukredit.bukukredit.ui.components.LiquidGlassBottomNavBar
 
 @Immutable
 data class StyledNavTabSpec(
@@ -826,6 +828,13 @@ fun StyledBottomNavBar(
     baseContainerColor: Color = MaterialTheme.colorScheme.background,
     modifier: Modifier = Modifier
 ) {
+    if (appearance.nuanceStyle == AppNuanceStyle.LIQUID_GLASS) {
+        LiquidGlassBottomNavBar(
+            tabs = tabs,
+            modifier = modifier
+        )
+        return
+    }
     val colorScheme = MaterialTheme.colorScheme
     val shouldFloat = appearance.isAutoFloatingNavDock
     val isGlassNav = appearance.blurNavBarEnabled && (

@@ -4,18 +4,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,15 +19,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,29 +45,22 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.bukukredit.bukukredit.ui.theme.FLOATING_TOP_BAR_HORIZONTAL_MARGIN
+import androidx.compose.ui.unit.sp
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
-import com.bukukredit.bukukredit.ui.theme.topCurvedBoundaryClearanceFor
+import com.bukukredit.bukukredit.ui.theme.StyledNavTabSpec
+import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-@Immutable
-data class LiquidGlassNavTabItem(
-    val id: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-)
 
 object LiquidGlassTabMath {
     fun clampedIndexForPosition(xPx: Float, totalWidthPx: Float, tabCount: Int): Int {
@@ -92,43 +77,36 @@ object LiquidGlassTabMath {
 
     fun elasticStretchScaleX(deltaFraction: Float): Float {
         val magnitude = abs(deltaFraction).coerceIn(0f, 1.4f)
-        return (1f + magnitude * 0.13f).coerceIn(1f, 1.16f)
+        return (1f + magnitude * 0.14f).coerceIn(1f, 1.18f)
     }
 
     fun elasticStretchScaleY(deltaFraction: Float): Float {
         val magnitude = abs(deltaFraction).coerceIn(0f, 1.4f)
-        return (1f - magnitude * 0.05f).coerceIn(0.93f, 1f)
+        return (1f - magnitude * 0.055f).coerceIn(0.92f, 1f)
     }
 }
 
 /**
- * 100% Video-Faithful Apple Liquid Glass Floating Top Navigation Bar.
- * Renders a crystal-clear optical stadium capsule floating directly over scrollable app content,
- * featuring curved 3D meniscus edge refraction, luminous Fresnel specular rim, chromatic highlight,
- * crisp outlined->filled icons, and an elastic sliding liquid-droplet indicator supporting both
- * tap selection and continuous horizontal finger dragging, paired with a detached circular Liquid
- * Glass utility orb to open the quick workspace menu.
+ * 100% Video-Faithful Apple Liquid Glass Floating Bottom Navigation Bar.
+ * Matches every frame of the reference video:
+ * - Real 1.045x lens-magnified translucent optical glass capsule (`crystalGlassBackdrop`)
+ * - 3D thick-glass curved meniscus inner refraction bevel & luminous white Fresnel rim
+ * - Elastic sliding frosted liquid-droplet active pill supporting both tap & continuous finger scrub
+ * - Pure high-contrast outlined->filled icons with clean compact labels
  */
 @Composable
-fun LiquidGlassTopNavigationBar(
-    tabs: List<LiquidGlassNavTabItem>,
-    selectedTabId: String,
-    onSelectTab: (String) -> Unit,
-    isDarkMode: Boolean,
-    badDebtCount: Int,
-    onOpenMenu: (() -> Unit)?,
+fun LiquidGlassBottomNavBar(
+    tabs: List<StyledNavTabSpec>,
     modifier: Modifier = Modifier
 ) {
     if (tabs.isEmpty()) return
     val backdropState = LocalCrystalBackdropState.current
-    val useDarkGlass = isDarkMode || backdropState.isDark
+    val useDarkGlass = backdropState.isDark
     val isCustomPhoto = backdropState.isCustomPhoto
-    val useLightIconOnGlass = useDarkGlass || isCustomPhoto
-    val statusTopPad = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val safeTop = topCurvedBoundaryClearanceFor(statusTopPad)
+    val useLightIcon = useDarkGlass || isCustomPhoto
 
-    val selectedIndex = remember(tabs, selectedTabId) {
-        tabs.indexOfFirst { it.id == selectedTabId }.coerceAtLeast(0)
+    val selectedIndex = remember(tabs) {
+        tabs.indexOfFirst { it.selected }.coerceAtLeast(0)
     }
 
     var isScrubbing by remember { mutableStateOf(false) }
@@ -138,247 +116,203 @@ fun LiquidGlassTopNavigationBar(
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = if (isScrubbing) {
-            spring(dampingRatio = 0.85f, stiffness = 900f)
+            spring(dampingRatio = 0.84f, stiffness = 920f)
         } else {
-            spring(dampingRatio = 0.72f, stiffness = 360f)
+            spring(dampingRatio = 0.70f, stiffness = 360f)
         },
-        label = "liquid_glass_droplet_fraction"
+        label = "liquid_bottom_droplet_fraction"
     )
 
     val dropletVelocityDelta = animatedFraction - targetFraction
     val stretchX by animateFloatAsState(
-        targetValue = if (isScrubbing) 1.09f else LiquidGlassTabMath.elasticStretchScaleX(dropletVelocityDelta),
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-        label = "liquid_droplet_stretch_x"
+        targetValue = if (isScrubbing) 1.10f else LiquidGlassTabMath.elasticStretchScaleX(dropletVelocityDelta),
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
+        label = "liquid_bottom_droplet_stretch_x"
     )
     val stretchY by animateFloatAsState(
-        targetValue = if (isScrubbing) 1.04f else LiquidGlassTabMath.elasticStretchScaleY(dropletVelocityDelta),
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
-        label = "liquid_droplet_stretch_y"
+        targetValue = if (isScrubbing) 1.05f else LiquidGlassTabMath.elasticStretchScaleY(dropletVelocityDelta),
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
+        label = "liquid_bottom_droplet_stretch_y"
     )
 
-    val activeIconColor = if (useLightIconOnGlass) Color.White else Color(0xFF0E1726)
-    val inactiveIconColor = if (useLightIconOnGlass) {
+    val activeContentColor = if (useLightIcon) Color.White else Color(0xFF0E1726)
+    val inactiveContentColor = if (useLightIcon) {
         Color.White.copy(alpha = 0.86f)
     } else {
-        Color(0xFF1F2D42).copy(alpha = 0.78f)
+        Color(0xFF1F2D3D).copy(alpha = 0.84f)
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(
-                start = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
-                end = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
-                top = safeTop
-            ),
-        contentAlignment = Alignment.TopCenter
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 468.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .widthIn(max = 520.dp)
+                .height(64.dp)
+                .shadow(
+                    elevation = if (useDarkGlass) 18.dp else 12.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.56f else 0.18f),
+                    spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.62f else 0.22f),
+                    clip = false
+                )
+                .clip(CircleShape)
+                .crystalGlassBackdrop(
+                    cornerRadiusDp = 32.dp,
+                    tintColor = if (useDarkGlass) Color(0xFF080B12) else Color.White,
+                    tintAlpha = if (useDarkGlass) 0.44f else if (isCustomPhoto) 0.14f else 0.20f,
+                    drawCrystalRim = false
+                )
+                .testTag("liquid_glass_bottom_capsule")
         ) {
-            // 1) Primary Floating Apple Liquid Glass Stadium Capsule (5 crisp icons + sliding liquid droplet)
-            BoxWithConstraints(
+            val density = LocalDensity.current
+            val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val horizontalInsetDp = 5.dp
+            val horizontalInsetPx = with(density) { horizontalInsetDp.toPx() }
+            val usableWidthPx = (totalWidthPx - horizontalInsetPx * 2f).coerceAtLeast(1f)
+            val tabCount = tabs.size
+            val slotWidthPx = usableWidthPx / tabCount.toFloat()
+            val slotWidthDp = with(density) { slotWidthPx.toDp() }
+            val dropletXOffsetPx = (horizontalInsetPx + animatedFraction * slotWidthPx).roundToInt()
+
+            // Layer A: 100% Video Optical Liquid Glass Curved Meniscus & Pure-White Specular Rim
+            LiquidGlassOpticalCapsuleShell(
+                useDarkGlass = useDarkGlass,
+                isCustomPhoto = isCustomPhoto,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Layer B: Elastic Sliding Frosted Liquid-Droplet Active Indicator Pill
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(58.dp)
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset(dropletXOffsetPx, 0) }
+                    .width(slotWidthDp)
+                    .fillMaxHeight()
+                    .padding(vertical = 5.dp, horizontal = 1.5.dp)
+                    .graphicsLayer {
+                        scaleX = stretchX
+                        scaleY = stretchY
+                    }
                     .shadow(
-                        elevation = if (useDarkGlass) 16.dp else 10.dp,
+                        elevation = if (isScrubbing) 10.dp else 5.dp,
                         shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.44f else 0.16f),
-                        spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.50f else 0.20f),
+                        ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.36f else 0.14f),
+                        spotColor = Color.White.copy(alpha = if (useDarkGlass) 0.22f else 0.50f),
                         clip = false
                     )
                     .clip(CircleShape)
-                    .testTag("liquid_glass_top_capsule")
             ) {
-                val density = LocalDensity.current
-                val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                val tabCount = tabs.size
-                val horizontalInsetDp = 4.dp
-                val horizontalInsetPx = with(density) { horizontalInsetDp.toPx() }
-                val usableWidthPx = (totalWidthPx - horizontalInsetPx * 2f).coerceAtLeast(1f)
-                val slotWidthPx = usableWidthPx / tabCount.toFloat()
-                val slotWidthDp = with(density) { slotWidthPx.toDp() }
-
-                // Layer A: Crystal-Clear Optical Liquid Glass Shell with 3D Meniscus Refraction & Fresnel Rim
-                LiquidGlassOpticalShellCanvas(
+                LiquidGlassDropletPillCanvas(
                     useDarkGlass = useDarkGlass,
                     isCustomPhoto = isCustomPhoto,
+                    isElevated = isScrubbing,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
 
-                // Layer B: Elastic Sliding Glossy Liquid Droplet Indicator Pill
-                val dropletXOffsetPx = (horizontalInsetPx + animatedFraction * slotWidthPx).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset { IntOffset(dropletXOffsetPx, 0) }
-                        .width(slotWidthDp)
-                        .fillMaxHeight()
-                        .padding(vertical = 4.5.dp, horizontal = 1.5.dp)
-                        .graphicsLayer {
-                            scaleX = stretchX
-                            scaleY = stretchY
+            // Layer C: Interactive Tap + Continuous Horizontal Finger Scrubbing + Icons & Labels
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = horizontalInsetDp)
+                    .pointerInput(tabs, totalWidthPx) {
+                        detectTapGestures { offset ->
+                            val idx = LiquidGlassTabMath.clampedIndexForPosition(
+                                xPx = offset.x,
+                                totalWidthPx = usableWidthPx,
+                                tabCount = tabCount
+                            )
+                            tabs.getOrNull(idx)?.onClick?.invoke()
                         }
-                        .shadow(
-                            elevation = if (isScrubbing) 10.dp else 5.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.34f else 0.14f),
-                            spotColor = Color.White.copy(alpha = if (useDarkGlass) 0.18f else 0.45f),
-                            clip = false
-                        )
-                        .clip(CircleShape)
-                ) {
-                    LiquidGlassDropletCanvas(
-                        useDarkGlass = useDarkGlass,
-                        isCustomPhoto = isCustomPhoto,
-                        isElevated = isScrubbing,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // Layer C: Interactive Touch & Continuous Horizontal Drag/Scrub Overlay + Outlined->Filled Icons
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = horizontalInsetDp)
-                        .pointerInput(tabs, totalWidthPx) {
-                            detectTapGestures { offset ->
-                                val idx = LiquidGlassTabMath.clampedIndexForPosition(
-                                    xPx = offset.x,
+                    }
+                    .pointerInput(tabs, totalWidthPx) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                isScrubbing = true
+                                scrubFraction = LiquidGlassTabMath.clampedFractionForPosition(
+                                    xPx = startOffset.x,
                                     totalWidthPx = usableWidthPx,
                                     tabCount = tabCount
                                 )
-                                tabs.getOrNull(idx)?.let { onSelectTab(it.id) }
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val nextFrac = LiquidGlassTabMath.clampedFractionForPosition(
+                                    xPx = change.position.x,
+                                    totalWidthPx = usableWidthPx,
+                                    tabCount = tabCount
+                                )
+                                scrubFraction = nextFrac
+                                val hoveredIdx = nextFrac.roundToInt().coerceIn(0, tabCount - 1)
+                                val hoveredTab = tabs.getOrNull(hoveredIdx)
+                                if (hoveredTab != null && !hoveredTab.selected) {
+                                    hoveredTab.onClick()
+                                }
+                            },
+                            onDragEnd = {
+                                val finalIdx = scrubFraction.roundToInt().coerceIn(0, tabCount - 1)
+                                isScrubbing = false
+                                tabs.getOrNull(finalIdx)?.onClick?.invoke()
+                            },
+                            onDragCancel = {
+                                isScrubbing = false
                             }
-                        }
-                        .pointerInput(tabs, totalWidthPx) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { startOffset ->
-                                    isScrubbing = true
-                                    scrubFraction = LiquidGlassTabMath.clampedFractionForPosition(
-                                        xPx = startOffset.x,
-                                        totalWidthPx = usableWidthPx,
-                                        tabCount = tabCount
-                                    )
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val nextFrac = LiquidGlassTabMath.clampedFractionForPosition(
-                                        xPx = change.position.x,
-                                        totalWidthPx = usableWidthPx,
-                                        tabCount = tabCount
-                                    )
-                                    scrubFraction = nextFrac
-                                    val hoveredIdx = nextFrac.roundToInt().coerceIn(0, tabCount - 1)
-                                    val hoveredTab = tabs.getOrNull(hoveredIdx)
-                                    if (hoveredTab != null && hoveredTab.id != selectedTabId) {
-                                        onSelectTab(hoveredTab.id)
-                                    }
-                                },
-                                onDragEnd = {
-                                    val finalIdx = scrubFraction.roundToInt().coerceIn(0, tabCount - 1)
-                                    isScrubbing = false
-                                    tabs.getOrNull(finalIdx)?.let { onSelectTab(it.id) }
-                                },
-                                onDragCancel = {
-                                    isScrubbing = false
-                                }
-                            )
-                        },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val highlightedIndex = if (isScrubbing) {
-                        scrubFraction.roundToInt().coerceIn(0, tabCount - 1)
-                    } else {
-                        selectedIndex
-                    }
-                    tabs.forEachIndexed { idx, tab ->
-                        val isSelected = idx == highlightedIndex
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.10f else 1.0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = 420f
-                            ),
-                            label = "liquid_icon_scale_${tab.id}"
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .semantics {
-                                    contentDescription = tab.label
-                                    selected = isSelected
-                                }
-                                .testTag("liquid_top_nav_${tab.id.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label,
-                                tint = if (isSelected) activeIconColor else inactiveIconColor,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
-                            )
-                        }
-                    }
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val highlightedIndex = if (isScrubbing) {
+                    scrubFraction.roundToInt().coerceIn(0, tabCount - 1)
+                } else {
+                    selectedIndex
                 }
-            }
-
-            // 2) Detached Circular Liquid Glass Menu Orb (opens Liquid Glass Top Menu Overlay)
-            if (onOpenMenu != null) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .shadow(
-                            elevation = if (useDarkGlass) 14.dp else 10.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.42f else 0.16f),
-                            spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.48f else 0.20f),
-                            clip = false
-                        )
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                            onClick = onOpenMenu
-                        )
-                        .testTag("liquid_glass_top_menu_orb"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    LiquidGlassOpticalShellCanvas(
-                        useDarkGlass = useDarkGlass,
-                        isCustomPhoto = isCustomPhoto,
-                        modifier = Modifier.fillMaxSize()
+                tabs.forEachIndexed { idx, tab ->
+                    val isSelected = idx == highlightedIndex
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.08f else 1.0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = 440f
+                        ),
+                        label = "liquid_nav_icon_scale_${tab.id}"
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.GridView,
-                        contentDescription = "Buka Menu Liquid Glass",
-                        tint = activeIconColor,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    if (badDebtCount > 0) {
-                        Box(
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics {
+                                contentDescription = tab.label
+                                selected = isSelected
+                            }
+                            .testTag(tab.testTag.ifBlank { "main_nav_${tab.id.lowercase()}" }),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (isSelected) activeContentColor else inactiveContentColor,
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 10.dp, end = 10.dp)
-                                .size(9.dp)
-                                .shadow(4.dp, CircleShape, ambientColor = Color(0xFFFF3B5C), spotColor = Color(0xFFFF3B5C), clip = false)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF3B5C))
-                                .border(1.2.dp, Color.White, CircleShape)
+                                .size(23.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                        )
+                        Text(
+                            text = tab.label,
+                            color = if (isSelected) activeContentColor else inactiveContentColor.copy(alpha = 0.88f),
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -388,14 +322,14 @@ fun LiquidGlassTopNavigationBar(
 }
 
 /**
- * Multi-layer optical water-glass stadium shell matching the video's transparent liquid capsule:
- * - Ultra-clear translucent water body so live scrolling content shows directly behind the glass
- * - 3D thick-glass curved inner meniscus shadow + bright upper internal caustic bounce
- * - Subtle iridescent chromatic edge dispersion (icy cyan & soft pearl)
- * - Crisp luminous white Fresnel specular rim
+ * 100% Video-Accurate Optical Water-Glass Stadium Shell Overlay:
+ * - Thick 3D curved meniscus refraction shadow & caustic inner rim
+ * - Convex top specular dome reflection
+ * - Delicate chromatic edge dispersion
+ * - Razor-crisp diagonal pure-white Fresnel outer specular rim
  */
 @Composable
-private fun LiquidGlassOpticalShellCanvas(
+private fun LiquidGlassOpticalCapsuleShell(
     useDarkGlass: Boolean,
     isCustomPhoto: Boolean,
     modifier: Modifier = Modifier
@@ -415,34 +349,11 @@ private fun LiquidGlassOpticalShellCanvas(
         }
 
         clipPath(clipPath) {
-            // 1) Ultra-clear translucent liquid glass body (keeps scrolling content clearly visible!)
-            val bodyBrush = when {
-                useDarkGlass -> Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.22f),
-                    0.20f to Color(0xFF141C2A).copy(alpha = 0.30f),
-                    0.78f to Color(0xFF0E1522).copy(alpha = 0.36f),
-                    1.0f to Color.White.copy(alpha = 0.14f)
-                )
-                isCustomPhoto -> Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.34f),
-                    0.24f to Color(0xFF202630).copy(alpha = 0.16f),
-                    0.78f to Color(0xFF1C222C).copy(alpha = 0.20f),
-                    1.0f to Color.White.copy(alpha = 0.22f)
-                )
-                else -> Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.62f),
-                    0.22f to Color(0xFFD6E0EC).copy(alpha = 0.44f),
-                    0.78f to Color(0xFFC9D5E4).copy(alpha = 0.50f),
-                    1.0f to Color.White.copy(alpha = 0.52f)
-                )
-            }
-            drawRect(brush = bodyBrush)
-
-            // 2) Top curved gloss specular arc (convex water-lens surface reflection)
+            // 1) Convex top specular dome reflection (mirrors video's glossy top glass arc)
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = if (useDarkGlass) 0.28f else 0.52f),
-                    0.55f to Color.White.copy(alpha = if (useDarkGlass) 0.06f else 0.12f),
+                    0.0f to Color.White.copy(alpha = if (useDarkGlass) 0.24f else 0.54f),
+                    0.50f to Color.White.copy(alpha = if (useDarkGlass) 0.04f else 0.12f),
                     1.0f to Color.Transparent
                 ),
                 topLeft = Offset(w * 0.03f, 1.dp.toPx()),
@@ -450,15 +361,15 @@ private fun LiquidGlassOpticalShellCanvas(
                 cornerRadius = CornerRadius(r * 0.85f, r * 0.85f)
             )
 
-            // 3) 3D Curved Meniscus Inner Refraction Ring (gives authentic thick-glass optical edge)
-            val meniscusStrokePx = 3.2.dp.toPx()
-            val meniscusInset = 2.0.dp.toPx()
+            // 2) Thick 3D Curved Meniscus Inner Refraction Ring (authentic curved liquid lens edge)
+            val meniscusStrokePx = 3.6.dp.toPx()
+            val meniscusInset = 2.2.dp.toPx()
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = if (useDarkGlass) 0.34f else 0.72f),
-                    0.35f to Color(0xFF7DD3FC).copy(alpha = if (useDarkGlass) 0.16f else 0.20f),
-                    0.70f to Color.Black.copy(alpha = if (useDarkGlass) 0.32f else 0.10f),
-                    1.0f to Color.White.copy(alpha = if (useDarkGlass) 0.26f else 0.58f)
+                    0.0f to Color.White.copy(alpha = if (useDarkGlass) 0.36f else 0.82f),
+                    0.32f to Color(0xFF7DD3FC).copy(alpha = if (useDarkGlass) 0.14f else 0.18f),
+                    0.72f to Color.Black.copy(alpha = if (useDarkGlass) 0.46f else if (isCustomPhoto) 0.24f else 0.14f),
+                    1.0f to Color.White.copy(alpha = if (useDarkGlass) 0.28f else 0.66f)
                 ),
                 topLeft = Offset(meniscusInset, meniscusInset),
                 size = Size(
@@ -469,13 +380,13 @@ private fun LiquidGlassOpticalShellCanvas(
                 style = Stroke(width = meniscusStrokePx)
             )
 
-            // 4) Subtle Prismatic Chromatic Edge Dispersion (left cyan & right violet-white sheen)
+            // 3) Prismatic Chromatic Edge Dispersion (subtle left cyan / right violet-pearl tint)
             drawRoundRect(
                 brush = Brush.horizontalGradient(
-                    0.0f to Color(0xFF7DD3FC).copy(alpha = if (useDarkGlass) 0.24f else 0.26f),
-                    0.18f to Color.Transparent,
-                    0.82f to Color.Transparent,
-                    1.0f to Color(0xFFC4B5FD).copy(alpha = if (useDarkGlass) 0.22f else 0.24f)
+                    0.0f to Color(0xFF7DD3FC).copy(alpha = if (useDarkGlass) 0.20f else 0.22f),
+                    0.15f to Color.Transparent,
+                    0.85f to Color.Transparent,
+                    1.0f to Color(0xFFC4B5FD).copy(alpha = if (useDarkGlass) 0.18f else 0.20f)
                 ),
                 topLeft = Offset.Zero,
                 size = Size(w, h),
@@ -483,16 +394,16 @@ private fun LiquidGlassOpticalShellCanvas(
             )
         }
 
-        // 5) Razor-Sharp Luminous White Fresnel Outer Specular Rim
-        val rimStrokePx = 1.45.dp.toPx()
+        // 4) Razor-Crisp Luminous Pure-White Diagonal Fresnel Specular Rim
+        val rimStrokePx = 1.65.dp.toPx()
         val rimInset = rimStrokePx * 0.5f
         drawRoundRect(
             brush = Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = if (useDarkGlass) 0.86f else 0.98f),
-                0.22f to Color.White.copy(alpha = if (useDarkGlass) 0.42f else 0.64f),
-                0.50f to Color(0xFFE0F2FE).copy(alpha = if (useDarkGlass) 0.24f else 0.44f),
-                0.78f to Color.White.copy(alpha = if (useDarkGlass) 0.46f else 0.68f),
-                1.0f to Color.White.copy(alpha = if (useDarkGlass) 0.80f else 0.94f)
+                0.0f to Color.White.copy(alpha = if (useDarkGlass) 0.90f else 1.0f),
+                0.20f to Color.White.copy(alpha = if (useDarkGlass) 0.42f else 0.64f),
+                0.50f to Color(0xFFE0F2FE).copy(alpha = if (useDarkGlass) 0.22f else 0.42f),
+                0.80f to Color.White.copy(alpha = if (useDarkGlass) 0.46f else 0.68f),
+                1.0f to Color.White.copy(alpha = if (useDarkGlass) 0.86f else 0.96f)
             ),
             topLeft = Offset(rimInset, rimInset),
             size = Size((w - rimStrokePx).coerceAtLeast(0f), (h - rimStrokePx).coerceAtLeast(0f)),
@@ -503,10 +414,11 @@ private fun LiquidGlassOpticalShellCanvas(
 }
 
 /**
- * Glossy translucent Liquid Droplet Indicator pill that glides smoothly under the active tab.
+ * Pillowy translucent frosted Liquid Droplet active tab indicator matching the video's
+ * luminous floating white/silver pill in both dark mode (00:19–00:25) and light/photo mode (00:07–00:37).
  */
 @Composable
-private fun LiquidGlassDropletCanvas(
+private fun LiquidGlassDropletPillCanvas(
     useDarkGlass: Boolean,
     isCustomPhoto: Boolean,
     isElevated: Boolean,
@@ -520,15 +432,20 @@ private fun LiquidGlassDropletCanvas(
         val boost = if (isElevated) 0.10f else 0f
 
         val fillBrush = when {
-            useDarkGlass || isCustomPhoto -> Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = (0.40f + boost).coerceAtMost(0.60f)),
-                0.45f to Color.White.copy(alpha = (0.24f + boost).coerceAtMost(0.42f)),
-                1.0f to Color.White.copy(alpha = (0.30f + boost).coerceAtMost(0.48f))
+            useDarkGlass -> Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = (0.42f + boost).coerceAtMost(0.58f)),
+                0.48f to Color.White.copy(alpha = (0.28f + boost).coerceAtMost(0.44f)),
+                1.0f to Color.White.copy(alpha = (0.34f + boost).coerceAtMost(0.50f))
+            )
+            isCustomPhoto -> Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = (0.46f + boost).coerceAtMost(0.64f)),
+                0.50f to Color.White.copy(alpha = (0.28f + boost).coerceAtMost(0.46f)),
+                1.0f to Color.White.copy(alpha = (0.36f + boost).coerceAtMost(0.52f))
             )
             else -> Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.96f),
-                0.55f to Color.White.copy(alpha = 0.80f),
-                1.0f to Color(0xFFEAF3FF).copy(alpha = 0.90f)
+                0.0f to Color.White.copy(alpha = (0.86f + boost).coerceAtMost(0.96f)),
+                0.55f to Color.White.copy(alpha = (0.64f + boost).coerceAtMost(0.80f)),
+                1.0f to Color(0xFFEAF3FF).copy(alpha = (0.76f + boost).coerceAtMost(0.90f))
             )
         }
         drawRoundRect(
@@ -538,25 +455,25 @@ private fun LiquidGlassDropletCanvas(
             cornerRadius = CornerRadius(r, r)
         )
 
-        // Inner top convex highlight crescent
+        // Convex top specular dome gleam
         drawRoundRect(
             brush = Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.42f else 0.72f),
+                0.0f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.44f else 0.78f),
                 1.0f to Color.Transparent
             ),
             topLeft = Offset(w * 0.08f, 1.dp.toPx()),
-            size = Size(w * 0.84f, h * 0.42f),
+            size = Size(w * 0.84f, h * 0.40f),
             cornerRadius = CornerRadius(r * 0.8f, r * 0.8f)
         )
 
-        // Bright specular droplet rim
-        val strokePx = 1.2.dp.toPx()
+        // Crisp luminous white specular rim
+        val strokePx = 1.3.dp.toPx()
         val inset = strokePx * 0.5f
         drawRoundRect(
             brush = Brush.linearGradient(
-                0.0f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.90f else 1.0f),
-                0.45f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.34f else 0.55f),
-                1.0f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.72f else 0.92f)
+                0.0f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.92f else 1.0f),
+                0.46f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.36f else 0.58f),
+                1.0f to Color.White.copy(alpha = if (useDarkGlass || isCustomPhoto) 0.76f else 0.94f)
             ),
             topLeft = Offset(inset, inset),
             size = Size((w - strokePx).coerceAtLeast(0f), (h - strokePx).coerceAtLeast(0f)),

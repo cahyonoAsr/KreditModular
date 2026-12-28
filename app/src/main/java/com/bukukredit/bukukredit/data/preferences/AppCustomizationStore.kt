@@ -496,7 +496,7 @@ enum class AppNuanceStyle(
 ) {
     NOVA_STUDIO("Nova Studio", "Kaca kristal hangat dengan navigasi atas"),
     REGENT_GLASS_SIDEBAR("Regent Glass", "Kaca buram studio dengan navigasi atas"),
-    LIQUID_GLASS("Liquid Glass", "Kaca cair bening + kapsul navigasi atas")
+    LIQUID_GLASS("Liquid Glass", "Kaca cair bening optik dengan navigasi atas")
 }
 
 data class AppAppearancePreferences(
@@ -612,8 +612,7 @@ data class AppAppearancePreferences(
                 glassBorderAlpha = 0.32f,
                 blurCardsEnabled = true,
                 blurNavBarEnabled = true,
-                blurBackdropEnabled = false,
-                hideBottomNavBar = if (nuanceStyle == AppNuanceStyle.LIQUID_GLASS) false else hideBottomNavBar
+                blurBackdropEnabled = false
             )
             AppNuanceStyle.REGENT_GLASS_SIDEBAR -> copy(
                 nuanceStyle = AppNuanceStyle.REGENT_GLASS_SIDEBAR,
@@ -625,21 +624,22 @@ data class AppAppearancePreferences(
                 glassBorderAlpha = 0.42f,
                 blurCardsEnabled = true,
                 blurNavBarEnabled = true,
-                blurBackdropEnabled = false,
-                hideBottomNavBar = if (nuanceStyle == AppNuanceStyle.LIQUID_GLASS) false else hideBottomNavBar
+                blurBackdropEnabled = false
             )
             AppNuanceStyle.LIQUID_GLASS -> copy(
                 nuanceStyle = AppNuanceStyle.LIQUID_GLASS,
                 themeMode = if (preferDark) AppThemeMode.GLASS_DARK else AppThemeMode.GLASS_LIGHT,
                 colorPalette = if (hasCustomBg) colorPalette else AppColorPalette.LIQUID_CRYSTAL,
                 glassMaterialStyle = GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS,
-                glassSurfaceAlpha = 0.56f,
-                glassReflectionStrength = 0.88f,
-                glassBorderAlpha = 0.52f,
+                glassSurfaceAlpha = 0.24f,
+                glassReflectionStrength = 0.96f,
+                glassBorderAlpha = 0.72f,
                 blurCardsEnabled = true,
                 blurNavBarEnabled = true,
                 blurBackdropEnabled = false,
-                hideBottomNavBar = true
+                navBarStyle = NavBarStylePreset.FLOATING_PILL,
+                navDockSymmetrical = true,
+                navDockCurved = true
             )
         }
     }

@@ -37,17 +37,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -83,6 +93,15 @@ import com.bukukredit.bukukredit.ui.theme.topCurvedBoundaryClearanceFor
 
 private val LiquidMenuEasing = CubicBezierEasing(0.16f, 1.0f, 0.30f, 1.0f)
 
+private data class LiquidNavTabEntry(
+    val id: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val selected: Boolean,
+    val badgeCount: Int = 0
+)
+
 private data class LiquidQuickAction(
     val id: String,
     val label: String,
@@ -93,8 +112,9 @@ private data class LiquidQuickAction(
 )
 
 /**
- * Matching Apple Liquid Glass floating dropdown menu opened from the circular Liquid Glass
- * utility orb beside the primary top navigation capsule.
+ * Standard Top Navigation Dropdown Overlay styled 100% with Apple Liquid Glass optical refraction,
+ * curved 3D meniscus edge highlights, and frosted liquid-droplet active tab pills — identical in
+ * top-navigation workflow to Nova Studio and Regent Glass.
  */
 @Composable
 fun LiquidGlassTopMenuOverlay(
@@ -102,6 +122,8 @@ fun LiquidGlassTopMenuOverlay(
     storeName: String,
     roleLabel: String,
     appMode: AppOperatingMode,
+    activeTabId: String,
+    activeCreditsCount: Int,
     overdueCustomersCount: Int,
     isDarkMode: Boolean,
     hideBottomNavBar: Boolean,
@@ -109,11 +131,15 @@ fun LiquidGlassTopMenuOverlay(
     canOpenSuperAdmin: Boolean,
     canOpenSoundSettings: Boolean,
     canToggleBottomNavBar: Boolean,
+    showCreditsTab: Boolean,
+    showCatalogTab: Boolean,
+    showReportsTab: Boolean,
     canOpenOverdueCustomers: Boolean,
     canOpenCalculator: Boolean,
     canOpenDailyRemittance: Boolean,
     canCustomizeAppearance: Boolean,
     onDismiss: () -> Unit,
+    onSelectTab: (String) -> Unit,
     onOpenOverdueCustomers: () -> Unit,
     onOpenCalculator: () -> Unit,
     onOpenDailyRemittance: () -> Unit,
@@ -135,12 +161,70 @@ fun LiquidGlassTopMenuOverlay(
         onDismiss()
     }
 
-    val glassTint = if (useDarkGlass) Color(0xFF0A1424) else Color(0xFFF3F9FF)
-    val glassAlpha = if (useDarkGlass) 0.52f else 0.56f
+    val isHutangMode = appMode == AppOperatingMode.HUTANG_PIUTANG
+    val glassTint = if (useDarkGlass) Color(0xFF0A0F18) else Color.White
+    val glassAlpha = if (useDarkGlass) 0.42f else 0.24f
     val primaryText = if (useDarkGlass) Color(0xFFF8FBFF) else Color(0xFF0E1726)
-    val secondaryText = if (useDarkGlass) Color(0xFFBCD2E8) else Color(0xFF42546A)
-    val dividerColor = if (useDarkGlass) Color.White.copy(alpha = 0.14f) else Color(0xFF0E1726).copy(alpha = 0.10f)
+    val secondaryText = if (useDarkGlass) Color(0xFFD0E2F5) else Color(0xFF33465C)
+    val dividerColor = if (useDarkGlass) Color.White.copy(alpha = 0.16f) else Color(0xFF0E1726).copy(alpha = 0.10f)
     val accentBlue = if (useDarkGlass) Color(0xFF38BDF8) else Color(0xFF0A84FF)
+
+    val mainTabs = remember(activeTabId, activeCreditsCount, isHutangMode, showCreditsTab, showCatalogTab, showReportsTab) {
+        buildList {
+            add(
+                LiquidNavTabEntry(
+                    id = "DASHBOARD",
+                    label = "Beranda",
+                    selectedIcon = Icons.Rounded.Home,
+                    unselectedIcon = Icons.Outlined.Home,
+                    selected = activeTabId == "DASHBOARD"
+                )
+            )
+            if (showCreditsTab) {
+                add(
+                    LiquidNavTabEntry(
+                        id = "CREDITS",
+                        label = if (isHutangMode) "Piutang" else "Kredit",
+                        selectedIcon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                        unselectedIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                        selected = activeTabId == "CREDITS",
+                        badgeCount = activeCreditsCount
+                    )
+                )
+            }
+            if (showCatalogTab) {
+                add(
+                    LiquidNavTabEntry(
+                        id = "CATALOG",
+                        label = if (isHutangMode) "Debitur" else "Data",
+                        selectedIcon = Icons.Rounded.Inventory2,
+                        unselectedIcon = Icons.Outlined.Inventory2,
+                        selected = activeTabId == "CATALOG"
+                    )
+                )
+            }
+            if (showReportsTab) {
+                add(
+                    LiquidNavTabEntry(
+                        id = "REPORTS",
+                        label = "Laporan",
+                        selectedIcon = Icons.Rounded.Assessment,
+                        unselectedIcon = Icons.Outlined.Assessment,
+                        selected = activeTabId == "REPORTS"
+                    )
+                )
+            }
+            add(
+                LiquidNavTabEntry(
+                    id = "SETTINGS",
+                    label = "Akun & Pengaturan",
+                    selectedIcon = Icons.Rounded.Settings,
+                    unselectedIcon = Icons.Outlined.Settings,
+                    selected = activeTabId == "SETTINGS"
+                )
+            )
+        }
+    }
 
     val actions = remember(
         overdueCustomersCount,
@@ -250,6 +334,9 @@ fun LiquidGlassTopMenuOverlay(
     }
 
     val query = searchQuery.trim()
+    val filteredTabs = remember(mainTabs, query) {
+        if (query.isEmpty()) mainTabs else mainTabs.filter { it.label.contains(query, ignoreCase = true) }
+    }
     val filteredActions = remember(actions, query) {
         if (query.isEmpty()) actions else actions.filter { it.label.contains(query, ignoreCase = true) }
     }
@@ -262,7 +349,7 @@ fun LiquidGlassTopMenuOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = if (useDarkGlass) 0.34f else 0.16f))
+                .background(Color.Black.copy(alpha = if (useDarkGlass) 0.36f else 0.14f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -281,7 +368,7 @@ fun LiquidGlassTopMenuOverlay(
                     .padding(
                         start = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
                         end = FLOATING_TOP_BAR_HORIZONTAL_MARGIN,
-                        top = topCurvedBoundaryClearanceFor(statusTopPad) + 66.dp,
+                        top = topCurvedBoundaryClearanceFor(statusTopPad),
                         bottom = navBotPad + 14.dp
                     )
             ) {
@@ -289,70 +376,70 @@ fun LiquidGlassTopMenuOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
-                        .shadow(
-                            elevation = if (useDarkGlass) 20.dp else 14.dp,
-                            shape = RoundedCornerShape(30.dp),
-                            ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.54f else 0.18f),
-                            spotColor = accentBlue.copy(alpha = if (useDarkGlass) 0.24f else 0.16f),
-                            clip = false
-                        )
-                        .crystalGlassBackdrop(
-                            cornerRadiusDp = 30.dp,
-                            tintColor = glassTint,
-                            tintAlpha = glassAlpha,
-                            drawCrystalRim = true
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        )
                         .verticalScroll(
                             state = rememberScrollState(),
                             flingBehavior = rememberSmoothVerticalFlingBehavior()
-                        )
-                        .padding(horizontal = 18.dp, vertical = 16.dp)
-                        .testTag("liquid_menu_card"),
+                        ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Header row
+                    // Card 1: Floating Liquid Glass Store Header Pill (matches top bar structure)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(
+                                elevation = if (useDarkGlass) 18.dp else 12.dp,
+                                shape = RoundedCornerShape(28.dp),
+                                ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.52f else 0.18f),
+                                spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.58f else 0.22f),
+                                clip = false
+                            )
+                            .crystalGlassBackdrop(
+                                cornerRadiusDp = 28.dp,
+                                tintColor = glassTint,
+                                tintAlpha = glassAlpha,
+                                drawCrystalRim = true
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .background(
                                     Brush.linearGradient(
                                         listOf(Color(0xFF0A84FF), Color(0xFF38BDF8))
                                     )
                                 )
-                                .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                                .border(1.2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.WaterDrop,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = storeName.ifBlank { "BukuKredit" },
                                 color = primaryText,
-                                fontSize = 16.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$roleLabel • ${appMode.shortLabel}",
+                                text = "$roleLabel • ${appMode.shortLabel} • Liquid Glass",
                                 color = secondaryText,
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -360,249 +447,408 @@ fun LiquidGlassTopMenuOverlay(
                         Box(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (useDarkGlass) 0.20f else 0.58f))
+                                .border(1.1.dp, Color.White.copy(alpha = if (useDarkGlass) 0.62f else 0.96f), CircleShape)
                                 .clickable(onClick = onDismiss)
                                 .testTag("liquid_menu_close_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (useDarkGlass) Color.White.copy(alpha = 0.14f)
-                                        else Color.White.copy(alpha = 0.78f)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        Color.White.copy(alpha = if (useDarkGlass) 0.28f else 0.90f),
-                                        CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Tutup menu Liquid Glass",
-                                    tint = primaryText,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup Menu Navigasi",
+                                tint = primaryText,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
 
-                    // Search Pill
-                    Row(
+                    // Card 2: Main Crystal Liquid Glass Navigation & Workspace Panel
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (useDarkGlass) Color.White.copy(alpha = 0.10f)
-                                else Color.White.copy(alpha = 0.62f)
+                            .shadow(
+                                elevation = if (useDarkGlass) 20.dp else 14.dp,
+                                shape = RoundedCornerShape(30.dp),
+                                ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.54f else 0.18f),
+                                spotColor = accentBlue.copy(alpha = if (useDarkGlass) 0.24f else 0.16f),
+                                clip = false
                             )
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = if (useDarkGlass) 0.22f else 0.88f),
-                                CircleShape
+                            .crystalGlassBackdrop(
+                                cornerRadiusDp = 30.dp,
+                                tintColor = glassTint,
+                                tintAlpha = glassAlpha,
+                                drawCrystalRim = true
                             )
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("liquid_menu_card"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                            tint = secondaryText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = "Cari alat & menu...",
-                                    color = secondaryText.copy(alpha = 0.78f),
-                                    fontSize = 13.5.sp,
-                                    maxLines = 1
+                        // Liquid search pill
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (useDarkGlass) Color.White.copy(alpha = 0.14f)
+                                    else Color.White.copy(alpha = 0.52f)
+                                )
+                                .border(
+                                    1.1.dp,
+                                    Color.White.copy(alpha = if (useDarkGlass) 0.34f else 0.92f),
+                                    CircleShape
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = secondaryText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Cari menu atau fitur...",
+                                        color = secondaryText.copy(alpha = 0.85f),
+                                        fontSize = 13.5.sp
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = primaryText,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    cursorBrush = SolidColor(accentBlue),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("liquid_menu_search_input")
                                 )
                             }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = primaryText, fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
-                                cursorBrush = SolidColor(accentBlue),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("liquid_menu_search_input")
-                            )
                         }
-                    }
 
-                    // Quick Nuance Switch Pills (Nova / Regent / Liquid)
-                    if (canCustomizeAppearance) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
-                                AppNuanceStyle.NOVA_STUDIO to "Nova",
-                                AppNuanceStyle.REGENT_GLASS_SIDEBAR to "Regent",
-                                AppNuanceStyle.LIQUID_GLASS to "Liquid"
-                            ).forEach { (style, shortName) ->
-                                val isActive = style == AppNuanceStyle.LIQUID_GLASS
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isActive) {
-                                                accentBlue.copy(alpha = if (useDarkGlass) 0.28f else 0.16f)
-                                            } else if (useDarkGlass) {
-                                                Color.White.copy(alpha = 0.08f)
-                                            } else {
-                                                Color.White.copy(alpha = 0.56f)
-                                            }
-                                        )
-                                        .border(
-                                            width = if (isActive) 1.2.dp else 0.9.dp,
-                                            color = if (isActive) accentBlue else Color.White.copy(alpha = if (useDarkGlass) 0.22f else 0.85f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            if (!isActive) {
-                                                onSelectNuance(style)
+                        // UTAMA: Primary Navigation Tabs (with frosted Liquid-Droplet active pill!)
+                        if (filteredTabs.isNotEmpty()) {
+                            Text(
+                                text = "UTAMA",
+                                color = secondaryText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(start = 6.dp, top = 4.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                filteredTabs.forEach { tab ->
+                                    val dropletBg = if (tab.selected) {
+                                        if (useDarkGlass) Color.White.copy(alpha = 0.28f)
+                                        else Color.White.copy(alpha = 0.78f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                    val dropletBorder = if (tab.selected) {
+                                        Color.White.copy(alpha = if (useDarkGlass) 0.72f else 1.0f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(CircleShape)
+                                            .background(dropletBg)
+                                            .border(if (tab.selected) 1.2.dp else 0.dp, dropletBorder, CircleShape)
+                                            .clickable {
+                                                onSelectTab(tab.id)
                                                 onDismiss()
                                             }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                            .testTag("liquid_menu_tab_${tab.id.lowercase()}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (tab.selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = null,
+                                            tint = if (tab.selected) primaryText else secondaryText,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                        Text(
+                                            text = tab.label,
+                                            color = primaryText,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (tab.selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (tab.badgeCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (useDarkGlass) Color.White.copy(alpha = 0.24f)
+                                                        else Color(0xFF0A84FF).copy(alpha = 0.16f)
+                                                    )
+                                                    .border(
+                                                        0.8.dp,
+                                                        Color.White.copy(alpha = if (useDarkGlass) 0.45f else 0.80f),
+                                                        CircleShape
+                                                    )
+                                                    .padding(horizontal = 9.dp, vertical = 2.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (tab.badgeCount > 99) "99+" else tab.badgeCount.toString(),
+                                                    color = if (useDarkGlass) Color.White else Color(0xFF0A84FF),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
-                                        .testTag("liquid_menu_nuance_${style.name.lowercase()}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = shortName,
-                                        color = if (isActive) accentBlue else primaryText,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    HorizontalDivider(color = dividerColor)
-
-                    // Workspace Action Items
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        filteredActions.forEach { action ->
+                        // Nuance quick switcher pills
+                        if (canCustomizeAppearance && query.isEmpty()) {
+                            HorizontalDivider(color = dividerColor)
+                            Text(
+                                text = "NUANSA TAMPILAN",
+                                color = secondaryText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(start = 6.dp, top = 2.dp)
+                            )
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(onClick = action.onClick)
-                                    .padding(horizontal = 10.dp, vertical = 10.dp)
-                                    .testTag("liquid_menu_item_${action.id.lowercase()}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = action.icon,
-                                    contentDescription = null,
-                                    tint = if (action.isAlert) Color(0xFFFF3B5C) else accentBlue,
-                                    modifier = Modifier.size(20.dp)
+                                val nuances = listOf(
+                                    AppNuanceStyle.NOVA_STUDIO to "Nova",
+                                    AppNuanceStyle.REGENT_GLASS_SIDEBAR to "Regent",
+                                    AppNuanceStyle.LIQUID_GLASS to "Liquid"
                                 )
-                                Text(
-                                    text = action.label,
-                                    color = primaryText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (action.badgeCount > 0) {
+                                nuances.forEach { (style, shortLabel) ->
+                                    val isCurrent = style == AppNuanceStyle.LIQUID_GLASS
+                                    val chipBg = when {
+                                        isCurrent && useDarkGlass -> Color.White.copy(alpha = 0.30f)
+                                        isCurrent -> Color.White.copy(alpha = 0.84f)
+                                        useDarkGlass -> Color.White.copy(alpha = 0.10f)
+                                        else -> Color.White.copy(alpha = 0.34f)
+                                    }
+                                    val chipBorder = if (isCurrent) {
+                                        Color.White.copy(alpha = if (useDarkGlass) 0.82f else 1.0f)
+                                    } else {
+                                        Color.White.copy(alpha = if (useDarkGlass) 0.24f else 0.64f)
+                                    }
                                     Box(
                                         modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFFF3B5C))
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            .background(chipBg)
+                                            .border(if (isCurrent) 1.3.dp else 0.9.dp, chipBorder, CircleShape)
+                                            .clickable {
+                                                if (!isCurrent) {
+                                                    onSelectNuance(style)
+                                                }
+                                                onDismiss()
+                                            }
+                                            .testTag("liquid_menu_nuance_${style.name.lowercase()}"),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = if (action.badgeCount > 99) "99+" else action.badgeCount.toString(),
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
+                                            text = shortLabel,
+                                            color = if (isCurrent) primaryText else secondaryText,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                                            maxLines = 1
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        // WORKSPACE: Quick tools
+                        if (filteredActions.isNotEmpty()) {
+                            HorizontalDivider(color = dividerColor)
+                            Text(
+                                text = "WORKSPACE",
+                                color = secondaryText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(start = 6.dp, top = 2.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                filteredActions.forEach { action ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = action.onClick)
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("liquid_menu_action_${action.id.lowercase()}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (action.isAlert) Color(0xFFFF3B5C).copy(alpha = 0.22f)
+                                                    else Color.White.copy(alpha = if (useDarkGlass) 0.14f else 0.56f)
+                                                )
+                                                .border(
+                                                    0.9.dp,
+                                                    Color.White.copy(alpha = if (useDarkGlass) 0.34f else 0.88f),
+                                                    CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = action.icon,
+                                                contentDescription = null,
+                                                tint = if (action.isAlert) Color(0xFFFF3B5C) else primaryText,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = action.label,
+                                            color = primaryText,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (action.badgeCount > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFFF3B5C))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (action.badgeCount > 99) "99+" else action.badgeCount.toString(),
+                                                    color = Color.White,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    HorizontalDivider(color = dividerColor)
-
-                    // Night Mode & Hide Bottom Nav toggles
-                    Row(
+                    // Card 3: Floating Liquid Glass Bottom Controls Card (Mode Malam & Navigasi Bawah)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onToggleDarkMode(!useDarkGlass) }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .shadow(
+                                elevation = if (useDarkGlass) 18.dp else 12.dp,
+                                shape = RoundedCornerShape(26.dp),
+                                ambientColor = Color.Black.copy(alpha = if (useDarkGlass) 0.50f else 0.16f),
+                                spotColor = Color.Black.copy(alpha = if (useDarkGlass) 0.56f else 0.20f),
+                                clip = false
+                            )
+                            .crystalGlassBackdrop(
+                                cornerRadiusDp = 26.dp,
+                                tintColor = glassTint,
+                                tintAlpha = glassAlpha,
+                                drawCrystalRim = true
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DarkMode,
-                            contentDescription = null,
-                            tint = accentBlue,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = "Mode Malam",
-                            color = primaryText,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = useDarkGlass,
-                            onCheckedChange = onToggleDarkMode,
-                            modifier = Modifier.testTag("liquid_menu_dark_switch")
-                        )
-                    }
-
-                    if (canToggleBottomNavBar) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { onToggleHideBottomNavBar(!hideBottomNavBar) }
-                                .padding(horizontal = 8.dp),
+                                .clickable { onToggleDarkMode(!useDarkGlass) }
+                                .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.VisibilityOff,
+                                imageVector = Icons.Outlined.DarkMode,
                                 contentDescription = null,
-                                tint = secondaryText,
+                                tint = accentBlue,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Sembunyikan Navigasi Bawah",
+                                text = "Mode Malam",
                                 color = primaryText,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             Switch(
-                                checked = hideBottomNavBar,
-                                onCheckedChange = onToggleHideBottomNavBar,
-                                modifier = Modifier.testTag("liquid_menu_hide_bottom_switch")
+                                checked = useDarkGlass,
+                                onCheckedChange = onToggleDarkMode,
+                                modifier = Modifier.testTag("liquid_menu_dark_switch")
                             )
+                        }
+
+                        if (canToggleBottomNavBar) {
+                            HorizontalDivider(color = dividerColor)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onToggleHideBottomNavBar(!hideBottomNavBar) }
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = secondaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Sembunyikan Navigasi Bawah",
+                                    color = primaryText,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = hideBottomNavBar,
+                                    onCheckedChange = onToggleHideBottomNavBar,
+                                    modifier = Modifier.testTag("liquid_menu_hide_bottom_switch")
+                                )
+                            }
                         }
                     }
                 }

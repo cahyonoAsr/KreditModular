@@ -469,7 +469,6 @@ val TOP_CONTENT_GAP_1MM_DP: Dp = 6.dp
  * floating top capsule and glides smoothly underneath it while scrolling.
  */
 val LocalFloatingTopBarClearance = compositionLocalOf { 84.dp }
-val LocalLiquidGlassTopNavActive = compositionLocalOf { false }
 
 /**
  * Full-screen layout with a genuinely floating, elevated frosted top boundary capsule layered
@@ -502,11 +501,8 @@ fun Android17UpwardDrawerLayout(
             !appearance.blurBackdropEnabled
         )
 
-    val isLiquidGlassTopNavActive = LocalLiquidGlassTopNavActive.current
     var floatingBarHeightPx by remember { mutableIntStateOf(0) }
-    val measuredBarHeightDp = if (isLiquidGlassTopNavActive) {
-        58.dp
-    } else if (floatingBarHeightPx > 0) {
+    val measuredBarHeightDp = if (floatingBarHeightPx > 0) {
         with(density) { floatingBarHeightPx.toDp() }
     } else {
         54.dp
@@ -556,7 +552,6 @@ fun Android17UpwardDrawerLayout(
             )
 
             // Layer 3: Genuinely floating elevated frosted top boundary capsule aligned to 16.dp screen grid
-            if (!isLiquidGlassTopNavActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -682,7 +677,11 @@ fun Android17UpwardDrawerLayout(
                         val isRegentTopNav = appearance.nuanceStyle ==
                             com.bukukredit.bukukredit.data.preferences.AppNuanceStyle.REGENT_GLASS_SIDEBAR &&
                             !crystalState.isCustomPhoto
+                        val isLiquidTopNav = appearance.nuanceStyle ==
+                            com.bukukredit.bukukredit.data.preferences.AppNuanceStyle.LIQUID_GLASS
                         val navBtnBg = when {
+                            isLiquidTopNav && isDarkSurface -> Color.White.copy(alpha = 0.20f)
+                            isLiquidTopNav -> Color.White.copy(alpha = 0.42f)
                             crystalState.isCustomPhoto -> lerp(
                                 MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f),
                                 MaterialTheme.colorScheme.primary,
@@ -694,6 +693,7 @@ fun Android17UpwardDrawerLayout(
                             else -> Color(0xFFFAF6EE).copy(alpha = 0.94f)
                         }
                         val navBtnBorder = when {
+                            isLiquidTopNav -> Color.White.copy(alpha = if (isDarkSurface) 0.72f else 0.96f)
                             crystalState.isCustomPhoto -> lerp(Color.White, MaterialTheme.colorScheme.primary, 0.26f)
                                 .copy(alpha = if (isDarkSurface) 0.36f else 0.82f)
                             isRegentTopNav && isDarkSurface -> Color(0xFFA855F7).copy(alpha = 0.62f)
@@ -702,6 +702,8 @@ fun Android17UpwardDrawerLayout(
                             else -> Color.White.copy(alpha = 0.78f)
                         }
                         val navBtnTint = when {
+                            isLiquidTopNav && isDarkSurface -> Color.White
+                            isLiquidTopNav -> Color(0xFF0E1726)
                             crystalState.isCustomPhoto -> MaterialTheme.colorScheme.onSurface
                             isRegentTopNav && isDarkSurface -> Color.White
                             isRegentTopNav -> Color(0xFF6D28D9)
@@ -717,20 +719,19 @@ fun Android17UpwardDrawerLayout(
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(navBtnBg)
-                                    .border(width = 1.dp, color = navBtnBorder, shape = CircleShape),
+                                    .border(width = if (isLiquidTopNav) 1.3.dp else 1.dp, color = navBtnBorder, shape = CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.GridView,
                                     contentDescription = "Buka Navigasi Atas",
                                     tint = navBtnTint,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
                 }
-            }
             }
         }
     }

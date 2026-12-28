@@ -738,78 +738,94 @@ object StudioWallpaperManager {
         val canvas = AndroidCanvas(bmp)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        // 1) Base crystalline aquatic sky / deep liquid obsidian gradient
+        // 1) Base vivid crystal lagoon / deep sapphire liquid obsidian gradient (inspired by reference video clarity)
         paint.shader = LinearGradient(
             0f,
             0f,
             w.toFloat(),
             h.toFloat(),
             if (isDark) {
-                intArrayOf(0xFF060B16.toInt(), 0xFF0B162C.toInt(), 0xFF0D2038.toInt(), 0xFF060A14.toInt())
+                intArrayOf(0xFF040812.toInt(), 0xFF071426.toInt(), 0xFF0B2239.toInt(), 0xFF050A14.toInt())
             } else {
-                intArrayOf(0xFFEAF3FD.toInt(), 0xFFDCEBFB.toInt(), 0xFFE6F1FC.toInt(), 0xFFD7E6F8.toInt())
+                intArrayOf(0xFFD6ECFD.toInt(), 0xFFBCE1FA.toInt(), 0xFFCFEBF7.toInt(), 0xFFE2F1FC.toInt())
             },
             floatArrayOf(0f, 0.34f, 0.68f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
 
-        // 2) Top-left luminous liquid cyan caustic bloom (shines right behind the floating top Liquid Glass pill)
+        // 2) Upper-left luminous turquoise-cyan lagoon refraction light
         paint.shader = RadialGradient(
-            w * 0.22f,
-            h * 0.10f,
+            w * 0.20f,
+            h * 0.14f,
             w * 0.78f,
             if (isDark) {
-                intArrayOf(0xB80EA5E9.toInt(), 0x520284C7, 0x00000000)
+                intArrayOf(0xCC0EA5E9.toInt(), 0x5E0284C7, 0x00000000)
             } else {
-                intArrayOf(0xC87DD3FC.toInt(), 0x5838BDF8, 0x00FFFFFF)
+                intArrayOf(0xD838BDF8.toInt(), 0x6C7DD3FC, 0x00FFFFFF)
             },
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
 
-        // 3) Upper-right electric azure-indigo refraction wave
+        // 3) Upper-right electric cobalt-violet optical prism wave
         paint.shader = RadialGradient(
-            w * 0.84f,
-            h * 0.18f,
-            w * 0.68f,
+            w * 0.85f,
+            h * 0.24f,
+            w * 0.72f,
             if (isDark) {
-                intArrayOf(0xA46366F1.toInt(), 0x423B82F6, 0x00000000)
+                intArrayOf(0xBA4F46E5.toInt(), 0x4A2563EB, 0x00000000)
             } else {
-                intArrayOf(0xA6A5B4FC.toInt(), 0x4860A5FA, 0x00FFFFFF)
+                intArrayOf(0xB8818CF8.toInt(), 0x5260A5FA, 0x00FFFFFF)
             },
             floatArrayOf(0f, 0.48f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
 
-        // 4) Center flowing aqua-turquoise water lens ribbon
+        // 4) Mid-screen vivid teal-aqua water caustic ribbon (high contrast so glass lens magnification pops)
         paint.shader = RadialGradient(
-            w * 0.54f,
-            h * 0.52f,
-            w * 0.74f,
+            w * 0.50f,
+            h * 0.56f,
+            w * 0.76f,
             if (isDark) {
-                intArrayOf(0x7806B6D4, 0x300284C7, 0x00000000)
+                intArrayOf(0x9606B6D4.toInt(), 0x3C0E7490, 0x00000000)
             } else {
-                intArrayOf(0x8A67E8F9.toInt(), 0x3893C5FD, 0x00FFFFFF)
+                intArrayOf(0xB422D3EE.toInt(), 0x4E38BDF8, 0x00FFFFFF)
+            },
+            floatArrayOf(0f, 0.48f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+
+        // 5) Lower-left luminous crystal-pearl & deep ocean contrast pool behind bottom bar
+        paint.shader = RadialGradient(
+            w * 0.26f,
+            h * 0.88f,
+            w * 0.72f,
+            if (isDark) {
+                intArrayOf(0x880284C7.toInt(), 0x361E3A8A, 0x00000000)
+            } else {
+                intArrayOf(0xC60EA5E9.toInt(), 0x5A7DD3FC, 0x00FFFFFF)
             },
             floatArrayOf(0f, 0.50f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
 
-        // 5) Lower-left delicate glacial pearl-white specular mist
-        paint.shader = RadialGradient(
-            w * 0.16f,
-            h * 0.82f,
-            w * 0.64f,
+        // 6) Crisp specular diagonal liquid light streak for authentic optical refraction shimmer
+        paint.shader = LinearGradient(
+            w * 0.05f,
+            h * 0.22f,
+            w * 0.95f,
+            h * 0.78f,
             if (isDark) {
-                intArrayOf(0x5A38BDF8, 0x221E3A8A, 0x00000000)
+                intArrayOf(0x00000000, 0x26BAE6FD, 0x00000000, 0x20A5B4FC, 0x00000000)
             } else {
-                intArrayOf(0xCCFFFFFF.toInt(), 0x55BAE6FD, 0x00FFFFFF)
+                intArrayOf(0x00FFFFFF, 0x54FFFFFF, 0x00FFFFFF, 0x42E0F2FE, 0x00FFFFFF)
             },
-            floatArrayOf(0f, 0.50f, 1f),
+            floatArrayOf(0f, 0.30f, 0.52f, 0.74f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
@@ -1311,25 +1327,58 @@ private class CrystalGlassBlurNode(
             lastBrushAccent != resolvedAccent ||
             lastBrushAlpha != resolvedAlpha
         ) {
-            val topHighlight = when {
-                isLiquid && isDark -> Color.White.copy(alpha = 0.22f)
-                isLiquid -> Color.White.copy(alpha = 0.72f)
-                isRegent && isDark -> Color.White.copy(alpha = 0.14f)
-                isRegent -> Color.White.copy(alpha = 0.28f)
-                isDark -> Color.White.copy(alpha = 0.14f)
-                else -> Color.White.copy(alpha = 0.64f)
+            if (isLiquid) {
+                val liquidBodyAlpha = if (!tintAlpha.isNaN()) {
+                    tintAlpha.coerceIn(0.08f, 0.62f)
+                } else if (isDark) {
+                    0.34f
+                } else {
+                    0.22f
+                }
+                val topHighlight = if (isDark) {
+                    Color.White.copy(alpha = 0.22f)
+                } else {
+                    Color.White.copy(alpha = 0.54f)
+                }
+                val bodyTint = if (isDark) {
+                    Color(0xFF0A0F18).copy(alpha = liquidBodyAlpha)
+                } else {
+                    Color.White.copy(alpha = liquidBodyAlpha)
+                }
+                val bottomTint = if (isDark) {
+                    Color(0xFF080D16).copy(alpha = (liquidBodyAlpha + 0.08f).coerceAtMost(0.68f))
+                } else {
+                    Color(0xFFEAF3FF).copy(alpha = (liquidBodyAlpha + 0.08f).coerceAtMost(0.42f))
+                }
+                cachedGlazeBrush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to topHighlight,
+                        0.16f to bodyTint,
+                        0.82f to bottomTint,
+                        1.0f to Color.White.copy(alpha = if (isDark) 0.14f else 0.36f)
+                    ),
+                    startY = 0f,
+                    endY = h
+                )
+            } else {
+                val topHighlight = when {
+                    isRegent && isDark -> Color.White.copy(alpha = 0.14f)
+                    isRegent -> Color.White.copy(alpha = 0.28f)
+                    isDark -> Color.White.copy(alpha = 0.14f)
+                    else -> Color.White.copy(alpha = 0.64f)
+                }
+                val bodyTint = resolvedTint.copy(alpha = resolvedAlpha)
+                val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + 0.08f).coerceAtMost(0.90f))
+                cachedGlazeBrush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to topHighlight,
+                        0.14f to bodyTint,
+                        1.0f to bottomTint
+                    ),
+                    startY = 0f,
+                    endY = h
+                )
             }
-            val bodyTint = resolvedTint.copy(alpha = if (isLiquid) (resolvedAlpha * 0.84f).coerceIn(0.14f, 0.76f) else resolvedAlpha)
-            val bottomTint = resolvedTint.copy(alpha = (resolvedAlpha + if (isLiquid) 0.04f else 0.08f).coerceAtMost(0.90f))
-            cachedGlazeBrush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0.0f to topHighlight,
-                    0.14f to bodyTint,
-                    1.0f to bottomTint
-                ),
-                startY = 0f,
-                endY = h
-            )
             val rimAccent = if (resolvedAccent != Color.Unspecified) {
                 lerp(Color.White, resolvedAccent, if (isDark) 0.34f else 0.22f)
             } else {
@@ -1339,17 +1388,19 @@ private class CrystalGlassBlurNode(
                 colorStops = if (isLiquid) {
                     if (isDark) {
                         arrayOf(
-                            0.0f to Color.White.copy(alpha = 0.72f),
-                            0.24f to Color(0xFFBAE6FD).copy(alpha = 0.28f),
-                            0.65f to Color.White.copy(alpha = 0.16f),
-                            1.0f to Color.White.copy(alpha = 0.56f)
+                            0.0f to Color.White.copy(alpha = 0.90f),
+                            0.20f to Color.White.copy(alpha = 0.44f),
+                            0.50f to Color(0xFFBAE6FD).copy(alpha = 0.22f),
+                            0.80f to Color.White.copy(alpha = 0.46f),
+                            1.0f to Color.White.copy(alpha = 0.84f)
                         )
                     } else {
                         arrayOf(
-                            0.0f to Color.White.copy(alpha = 0.96f),
-                            0.26f to Color(0xFFE0F2FE).copy(alpha = 0.60f),
-                            0.66f to Color.White.copy(alpha = 0.42f),
-                            1.0f to Color.White.copy(alpha = 0.92f)
+                            0.0f to Color.White.copy(alpha = 0.99f),
+                            0.22f to Color.White.copy(alpha = 0.66f),
+                            0.50f to Color(0xFFE0F2FE).copy(alpha = 0.38f),
+                            0.78f to Color.White.copy(alpha = 0.68f),
+                            1.0f to Color.White.copy(alpha = 0.96f)
                         )
                     }
                 } else if (isRegent) {
@@ -1396,8 +1447,79 @@ private class CrystalGlassBlurNode(
         }
 
         clipPath(clipPathCache) {
-            // 1) Screen-aligned real frosted blur slice sampled ONLY from the pre-blurred companion bitmap
-            if (blurred != null && state.rootWidthPx > 0 && state.rootHeightPx > 0) {
+            if (isLiquid && state.rootWidthPx > 0 && state.rootHeightPx > 0) {
+                // 1A) True Apple Liquid Glass convex-lens optical refraction: sample 1.045x magnified sharp wallpaper
+                val sharp = state.sharpWallpaper
+                if (sharp != null) {
+                    val rootW = state.rootWidthPx.toFloat()
+                    val rootH = state.rootHeightPx.toFloat()
+                    val srcW = sharp.width.toFloat().coerceAtLeast(1f)
+                    val srcH = sharp.height.toFloat().coerceAtLeast(1f)
+                    val coverScale = max(rootW / srcW, rootH / srcH)
+                    val visSrcW = rootW / coverScale
+                    val visSrcH = rootH / coverScale
+                    val visOffX = (srcW - visSrcW) * 0.5f
+                    val visOffY = (srcH - visSrcH) * 0.5f
+
+                    val centerFracX = ((windowX + w * 0.5f) / rootW).coerceIn(0f, 1f)
+                    val centerFracY = ((windowY + h * 0.5f) / rootH).coerceIn(0f, 1f)
+                    val halfSpanX = (w * 0.5f / rootW) / 1.045f
+                    val halfSpanY = (h * 0.5f / rootH) / 1.045f
+
+                    val leftFrac = (centerFracX - halfSpanX).coerceIn(0f, 1f)
+                    val topFrac = (centerFracY - halfSpanY).coerceIn(0f, 1f)
+                    val rightFrac = (centerFracX + halfSpanX).coerceIn(leftFrac, 1f)
+                    val bottomFrac = (centerFracY + halfSpanY).coerceIn(topFrac, 1f)
+
+                    val sx = (visOffX + leftFrac * visSrcW).roundToInt().coerceIn(0, sharp.width - 1)
+                    val sy = (visOffY + topFrac * visSrcH).roundToInt().coerceIn(0, sharp.height - 1)
+                    val sw = ((rightFrac - leftFrac) * visSrcW).roundToInt().coerceIn(1, sharp.width - sx)
+                    val sh = ((bottomFrac - topFrac) * visSrcH).roundToInt().coerceIn(1, sharp.height - sy)
+
+                    drawImage(
+                        image = sharp,
+                        srcOffset = IntOffset(sx, sy),
+                        srcSize = IntSize(sw, sh),
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                        filterQuality = FilterQuality.Medium
+                    )
+                }
+
+                // 1B) Delicate optical diffusion pass (preserves background clarity while keeping text crisp)
+                if (blurred != null) {
+                    val rootW = state.rootWidthPx.toFloat()
+                    val rootH = state.rootHeightPx.toFloat()
+                    val srcW = blurred.width.toFloat().coerceAtLeast(1f)
+                    val srcH = blurred.height.toFloat().coerceAtLeast(1f)
+                    val coverScale = max(rootW / srcW, rootH / srcH)
+                    val visSrcW = rootW / coverScale
+                    val visSrcH = rootH / coverScale
+                    val visOffX = (srcW - visSrcW) * 0.5f
+                    val visOffY = (srcH - visSrcH) * 0.5f
+
+                    val leftFrac = (windowX / rootW).coerceIn(0f, 1f)
+                    val topFrac = (windowY / rootH).coerceIn(0f, 1f)
+                    val rightFrac = ((windowX + w) / rootW).coerceIn(leftFrac, 1f)
+                    val bottomFrac = ((windowY + h) / rootH).coerceIn(topFrac, 1f)
+
+                    val sx = (visOffX + leftFrac * visSrcW).roundToInt().coerceIn(0, blurred.width - 1)
+                    val sy = (visOffY + topFrac * visSrcH).roundToInt().coerceIn(0, blurred.height - 1)
+                    val sw = ((rightFrac - leftFrac) * visSrcW).roundToInt().coerceIn(1, blurred.width - sx)
+                    val sh = ((bottomFrac - topFrac) * visSrcH).roundToInt().coerceIn(1, blurred.height - sy)
+
+                    drawImage(
+                        image = blurred,
+                        srcOffset = IntOffset(sx, sy),
+                        srcSize = IntSize(sw, sh),
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                        alpha = if (isDark) 0.34f else 0.38f,
+                        filterQuality = FilterQuality.Medium
+                    )
+                }
+            } else if (blurred != null && state.rootWidthPx > 0 && state.rootHeightPx > 0) {
+                // 1) Screen-aligned real frosted blur slice sampled ONLY from the pre-blurred companion bitmap
                 val rootW = state.rootWidthPx.toFloat()
                 val rootH = state.rootHeightPx.toFloat()
                 val srcW = blurred.width.toFloat().coerceAtLeast(1f)
@@ -1428,8 +1550,53 @@ private class CrystalGlassBlurNode(
                 )
             }
 
-            // 2) Single merged glass glaze + luminous top specular highlight pass (zero per-frame allocations)
+            // 2) Single merged glass glaze + luminous top specular highlight pass
             cachedGlazeBrush?.let { drawRect(brush = it) }
+
+            // 2B) Signature 3D Curved Meniscus Inner Refraction Bevel & Prismatic Dispersion for Liquid Glass
+            if (isLiquid && drawCrystalRim) {
+                val domeH = (h * 0.36f).coerceAtMost(36.dp.toPx())
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.24f else 0.50f),
+                        0.55f to Color.White.copy(alpha = if (isDark) 0.05f else 0.12f),
+                        1.0f to Color.Transparent
+                    ),
+                    topLeft = Offset(w * 0.03f, 1.dp.toPx()),
+                    size = Size(w * 0.94f, domeH),
+                    cornerRadius = CornerRadius((rPx * 0.85f).coerceAtLeast(0f), (rPx * 0.85f).coerceAtLeast(0f))
+                )
+
+                val meniscusStrokePx = 3.2.dp.toPx()
+                val meniscusInset = 2.2.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.34f else 0.78f),
+                        0.30f to Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.14f else 0.18f),
+                        0.72f to Color.Black.copy(alpha = if (isDark) 0.38f else 0.14f),
+                        1.0f to Color.White.copy(alpha = if (isDark) 0.26f else 0.62f)
+                    ),
+                    topLeft = Offset(meniscusInset, meniscusInset),
+                    size = Size(
+                        (w - meniscusInset * 2f).coerceAtLeast(0f),
+                        (h - meniscusInset * 2f).coerceAtLeast(0f)
+                    ),
+                    cornerRadius = CornerRadius((rPx - meniscusInset).coerceAtLeast(0f), (rPx - meniscusInset).coerceAtLeast(0f)),
+                    style = Stroke(width = meniscusStrokePx)
+                )
+
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.18f else 0.20f),
+                        0.16f to Color.Transparent,
+                        0.84f to Color.Transparent,
+                        1.0f to Color(0xFFC4B5FD).copy(alpha = if (isDark) 0.16f else 0.18f)
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(rPx, rPx)
+                )
+            }
         }
 
         // Foreground child content (100% razor-sharp text & icons — NEVER blurred!)
@@ -1437,7 +1604,11 @@ private class CrystalGlassBlurNode(
 
         // 3) Crisp Crystal Specular Rim (thin luminous outline harmonized with wallpaper)
         if (drawCrystalRim) {
-            val strokePx = if (isRegent) 1.25.dp.toPx() else 1.15.dp.toPx()
+            val strokePx = when {
+                isLiquid -> 1.6.dp.toPx()
+                isRegent -> 1.25.dp.toPx()
+                else -> 1.15.dp.toPx()
+            }
             val inset = strokePx * 0.5f
             cachedRimBrush?.let { rim ->
                 drawRoundRect(

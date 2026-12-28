@@ -263,9 +263,13 @@ private fun buildColorScheme(
         val bg = resolveBottomNavDockBaseColor(appearance, rawDockSource, isDarkDock = true)
         val isTranslucentInterior = appearance.glassMaterialStyle.isTrueTranslucentInterior
         val hasCustomBg = appearance.customBackgroundImagePath.isNotBlank()
-        val darkCardAlpha = when (appearance.glassMaterialStyle) {
-            GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.46f, 0.60f)
-            GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.56f, 0.72f)
+        val darkCardAlpha = when {
+            isLiquidGlass && appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ->
+                appearance.glassSurfaceAlpha.coerceIn(0.26f, 0.42f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS ->
+                appearance.glassSurfaceAlpha.coerceIn(0.46f, 0.60f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ->
+                appearance.glassSurfaceAlpha.coerceIn(0.56f, 0.72f)
             else -> 1f
         }
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {
@@ -380,9 +384,13 @@ private fun buildColorScheme(
         val rawDockSource = lerp(rawCardCont, basePrimary, cardTintMix * 0.42f)
         val bg = resolveBottomNavDockBaseColor(appearance, rawDockSource, isDarkDock = false)
         val isTranslucentInterior = appearance.glassMaterialStyle.isTrueTranslucentInterior
-        val lightCardAlpha = when (appearance.glassMaterialStyle) {
-            GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.50f, 0.64f)
-            GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS -> appearance.glassSurfaceAlpha.coerceIn(0.62f, 0.76f)
+        val lightCardAlpha = when {
+            isLiquidGlass && appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ->
+                appearance.glassSurfaceAlpha.coerceIn(0.22f, 0.38f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.ULTRA_TRANSPARENT_GLASS ->
+                appearance.glassSurfaceAlpha.coerceIn(0.50f, 0.64f)
+            appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS ->
+                appearance.glassSurfaceAlpha.coerceIn(0.62f, 0.76f)
             else -> 1f
         }
         val primaryContRgb = if (appearance.glassMaterialStyle == GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS) {

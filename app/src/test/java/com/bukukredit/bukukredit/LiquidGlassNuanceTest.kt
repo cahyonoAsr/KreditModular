@@ -5,6 +5,7 @@ import com.bukukredit.bukukredit.data.preferences.AppColorPalette
 import com.bukukredit.bukukredit.data.preferences.AppNuanceStyle
 import com.bukukredit.bukukredit.data.preferences.AppThemeMode
 import com.bukukredit.bukukredit.data.preferences.GlassMaterialStyle
+import com.bukukredit.bukukredit.data.preferences.NavBarStylePreset
 import com.bukukredit.bukukredit.ui.components.LiquidGlassTabMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,37 +15,33 @@ import org.junit.Test
 class LiquidGlassNuanceTest {
 
     @Test
-    fun applyNuanceStyle_switchesToLiquidGlassAndHidesBottomDock() {
-        val baseLight = AppAppearancePreferences(themeMode = AppThemeMode.GLASS_LIGHT)
+    fun applyNuanceStyle_switchesToCrystalClearLiquidGlassAndPreservesBottomNavSetting() {
+        val baseLight = AppAppearancePreferences(
+            themeMode = AppThemeMode.GLASS_LIGHT,
+            hideBottomNavBar = false
+        )
         val liquidLight = baseLight.applyNuanceStyle(AppNuanceStyle.LIQUID_GLASS)
 
         assertEquals(AppNuanceStyle.LIQUID_GLASS, liquidLight.nuanceStyle)
         assertEquals(AppThemeMode.GLASS_LIGHT, liquidLight.themeMode)
         assertEquals(AppColorPalette.LIQUID_CRYSTAL, liquidLight.colorPalette)
         assertEquals(GlassMaterialStyle.FROSTED_TRANSLUCENT_GLASS, liquidLight.glassMaterialStyle)
+        assertEquals(NavBarStylePreset.FLOATING_PILL, liquidLight.navBarStyle)
+        assertTrue(liquidLight.isAutoFloatingNavDock)
+        assertTrue(liquidLight.glassSurfaceAlpha <= 0.30f)
+        assertTrue(liquidLight.glassReflectionStrength >= 0.90f)
         assertTrue(liquidLight.blurCardsEnabled)
         assertTrue(liquidLight.blurNavBarEnabled)
-        assertTrue(liquidLight.hideBottomNavBar)
+        assertFalse(liquidLight.hideBottomNavBar)
 
-        val baseDark = AppAppearancePreferences(themeMode = AppThemeMode.GLASS_DARK)
-        val liquidDark = baseDark.applyNuanceStyle(AppNuanceStyle.LIQUID_GLASS)
+        val baseDarkHidden = AppAppearancePreferences(
+            themeMode = AppThemeMode.GLASS_DARK,
+            hideBottomNavBar = true
+        )
+        val liquidDark = baseDarkHidden.applyNuanceStyle(AppNuanceStyle.LIQUID_GLASS)
         assertEquals(AppNuanceStyle.LIQUID_GLASS, liquidDark.nuanceStyle)
         assertEquals(AppThemeMode.GLASS_DARK, liquidDark.themeMode)
         assertTrue(liquidDark.hideBottomNavBar)
-    }
-
-    @Test
-    fun applyNuanceStyle_restoresBottomDockWhenLeavingLiquidGlass() {
-        val liquid = AppAppearancePreferences().applyNuanceStyle(AppNuanceStyle.LIQUID_GLASS)
-        assertTrue(liquid.hideBottomNavBar)
-
-        val backToNova = liquid.applyNuanceStyle(AppNuanceStyle.NOVA_STUDIO)
-        assertEquals(AppNuanceStyle.NOVA_STUDIO, backToNova.nuanceStyle)
-        assertFalse(backToNova.hideBottomNavBar)
-
-        val backToRegent = liquid.applyNuanceStyle(AppNuanceStyle.REGENT_GLASS_SIDEBAR)
-        assertEquals(AppNuanceStyle.REGENT_GLASS_SIDEBAR, backToRegent.nuanceStyle)
-        assertFalse(backToRegent.hideBottomNavBar)
     }
 
     @Test
@@ -59,7 +56,6 @@ class LiquidGlassNuanceTest {
         assertEquals(AppNuanceStyle.LIQUID_GLASS, liquidCustom.nuanceStyle)
         assertEquals(AppColorPalette.CUSTOM, liquidCustom.colorPalette)
         assertEquals("/data/user/0/custom_bg/ocean.jpg", liquidCustom.customBackgroundImagePath)
-        assertTrue(liquidCustom.hideBottomNavBar)
     }
 
     @Test
@@ -81,8 +77,8 @@ class LiquidGlassNuanceTest {
         assertEquals(1f, LiquidGlassTabMath.elasticStretchScaleX(0f), 0.001f)
         assertEquals(1f, LiquidGlassTabMath.elasticStretchScaleY(0f), 0.001f)
         assertTrue(LiquidGlassTabMath.elasticStretchScaleX(0.8f) > 1.05f)
-        assertTrue(LiquidGlassTabMath.elasticStretchScaleX(5.0f) <= 1.16f)
+        assertTrue(LiquidGlassTabMath.elasticStretchScaleX(5.0f) <= 1.18f)
         assertTrue(LiquidGlassTabMath.elasticStretchScaleY(0.8f) < 1f)
-        assertTrue(LiquidGlassTabMath.elasticStretchScaleY(5.0f) >= 0.93f)
+        assertTrue(LiquidGlassTabMath.elasticStretchScaleY(5.0f) >= 0.92f)
     }
 }

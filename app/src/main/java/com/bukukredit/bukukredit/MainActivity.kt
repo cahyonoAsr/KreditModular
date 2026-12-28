@@ -194,9 +194,7 @@ import com.bukukredit.bukukredit.service.SuperUserNotificationStateStore
 import com.bukukredit.bukukredit.ui.MainViewModel
 import com.bukukredit.bukukredit.ui.UiState
 import com.bukukredit.bukukredit.ui.components.FullScreenCoverOverlay
-import com.bukukredit.bukukredit.ui.components.LiquidGlassNavTabItem
 import com.bukukredit.bukukredit.ui.components.LiquidGlassTopMenuOverlay
-import com.bukukredit.bukukredit.ui.components.LiquidGlassTopNavigationBar
 import com.bukukredit.bukukredit.ui.components.RegentGlassSidebarLogic
 import com.bukukredit.bukukredit.ui.components.RegentGlassTopNavigationOverlay
 import com.bukukredit.bukukredit.ui.components.TopNavigationMenuOverlay
@@ -241,7 +239,6 @@ import com.bukukredit.bukukredit.ui.theme.CrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.DisplayRefreshCoordinator
 import com.bukukredit.bukukredit.ui.theme.LocalBadDebtCount
 import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
-import com.bukukredit.bukukredit.ui.theme.LocalLiquidGlassTopNavActive
 import com.bukukredit.bukukredit.ui.theme.LocalOpenBadDebtRegistry
 import com.bukukredit.bukukredit.ui.theme.LocalOpenTopNavigation
 import com.bukukredit.bukukredit.ui.theme.LocalScreenSecurityEnabled
@@ -2357,7 +2354,8 @@ fun BukuKreditWorkspace(
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 700.dp
-            val showBottomNav = !useRail && !appearance.hideBottomNavBar && isBottomNavModuleEnabled
+            val isWorkspaceReady = workspaceState is UiState.Success
+            val showBottomNav = isWorkspaceReady && !useRail && !appearance.hideBottomNavBar && isBottomNavModuleEnabled
             val navBarBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val bottomOverlayClearance = if (showBottomNav) bottomBarOverlayClearanceFor(appearance) + navBarBottomDp else navBarBottomDp
             val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -2389,12 +2387,11 @@ fun BukuKreditWorkspace(
                 LocalTopCurvedBoundaryClearance provides topCurvedClearance,
                 LocalOpenTopNavigation provides topNavigationHandler,
                 LocalOpenBadDebtRegistry provides badDebtHandler,
-                LocalBadDebtCount provides (if (isBadDebtModuleEnabled) activeWorkspaceData?.totalBadDebtBadgeCount ?: 0 else 0),
-                LocalLiquidGlassTopNavActive provides (isLiquidGlassNuance && workspaceState is UiState.Success)
+                LocalBadDebtCount provides (if (isBadDebtModuleEnabled) activeWorkspaceData?.totalBadDebtBadgeCount ?: 0 else 0)
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    if (useRail) {
+                    if (useRail && isWorkspaceReady) {
                         NavigationRail(
                             modifier = Modifier.fillMaxHeight(),
                             containerColor = barContainerColor,
@@ -3132,18 +3129,22 @@ fun BukuKreditWorkspace(
 
                 if (showBottomNav) {
                     val latestSelectTab by rememberUpdatedState(::selectTab)
-                    val bottomNavTabs = remember(currentTab, appearance.iconPack, isHutangMode, visibleTabs) {
+                    val bottomNavTabs = remember(currentTab, appearance.iconPack, isHutangMode, visibleTabs, isLiquidGlassNuance) {
                         visibleTabs.map { tab ->
                             val selected = currentTab == tab
                             StyledNavTabSpec(
                                 id = tab.name,
                                 label = tab.labelForMode(isHutangMode),
-                                icon = AppIconPackResolver.navIcon(
-                                    pack = appearance.iconPack,
-                                    tab = tab.tabKey,
-                                    selected = selected,
-                                    isHutangMode = isHutangMode
-                                ),
+                                icon = if (isLiquidGlassNuance) {
+                                    if (selected) tab.selectedIcon else tab.unselectedIcon
+                                } else {
+                                    AppIconPackResolver.navIcon(
+                                        pack = appearance.iconPack,
+                                        tab = tab.tabKey,
+                                        selected = selected,
+                                        isHutangMode = isHutangMode
+                                    )
+                                },
                                 selected = selected,
                                 testTag = "main_nav_${tab.name.lowercase()}",
                                 onClick = { latestSelectTab(tab) }
@@ -3186,30 +3187,6 @@ fun BukuKreditWorkspace(
                     )
                 }
 
-                if (isLiquidGlassNuance && workspaceState is UiState.Success) {
-                    val liquidTabs = remember(visibleTabs, isHutangMode) {
-                        visibleTabs.map { tab ->
-                            LiquidGlassNavTabItem(
-                                id = tab.name,
-                                label = tab.labelForMode(isHutangMode),
-                                selectedIcon = tab.selectedIcon,
-                                unselectedIcon = tab.unselectedIcon
-                            )
-                        }
-                    }
-                    LiquidGlassTopNavigationBar(
-                        tabs = liquidTabs,
-                        selectedTabId = currentTab.name,
-                        onSelectTab = { tabId ->
-                            visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
-                        },
-                        isDarkMode = isDarkModeSelected,
-                        badDebtCount = if (isBadDebtModuleEnabled) overdueCustomersCountForMenu else 0,
-                        onOpenMenu = topNavigationHandler,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    )
-                }
-
                 SnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier
@@ -3224,6 +3201,8 @@ fun BukuKreditWorkspace(
                             storeName = topNavData?.profile?.storeName?.ifBlank { "BukuKredit" } ?: "BukuKredit",
                             roleLabel = topNavData?.currentRole?.labelId ?: "Super User",
                             appMode = activeAppMode,
+                            activeTabId = currentTab.name,
+                            activeCreditsCount = activeCreditsCountForMenu,
                             overdueCustomersCount = overdueCustomersCountForMenu,
                             isDarkMode = isDarkModeSelected,
                             hideBottomNavBar = appearance.hideBottomNavBar,
@@ -3233,11 +3212,17 @@ fun BukuKreditWorkspace(
                                 topNavData.currentRole == WorkspaceRole.SUPER_USER,
                             canOpenSoundSettings = isSoundModuleEnabled,
                             canToggleBottomNavBar = isBottomNavModuleEnabled,
+                            showCreditsTab = isCreditOrHutangModuleEnabled,
+                            showCatalogTab = isCatalogTabModuleEnabled,
+                            showReportsTab = isReportsTabModuleEnabled,
                             canOpenOverdueCustomers = isBadDebtModuleEnabled,
                             canOpenCalculator = isCalculatorModuleEnabled && (topNavData?.permissions?.canUseCalculator != false),
                             canOpenDailyRemittance = isDailyRemittanceModuleEnabled,
                             canCustomizeAppearance = isAppearanceThemeModuleEnabled,
                             onDismiss = { showTopNavMenu = false },
+                            onSelectTab = { tabId ->
+                                visibleTabs.firstOrNull { it.name == tabId }?.let(::selectTab)
+                            },
                             onOpenOverdueCustomers = {
                                 if (topNavData?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false) {
                                     badDebtPreselectedCustomer = null

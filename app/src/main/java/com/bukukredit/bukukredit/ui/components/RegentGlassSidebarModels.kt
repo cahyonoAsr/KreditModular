@@ -438,61 +438,74 @@ private fun NuancePreviewCard(
                     .padding(6.dp)
             ) {
                 if (isLiquid) {
-                    // Miniature Apple Liquid Glass floating top stadium capsule + circular orb silhouette
+                    // Miniature Apple Liquid Glass silhouette: standard floating top nav bar + crystal card + liquid glass bottom pill
                     Column(
                         modifier = Modifier.fillMaxWidth().fillMaxHeight(),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(15.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.24f))
+                                .border(0.9.dp, Color.White.copy(alpha = 0.88f), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(26.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.22f))
-                                    .border(1.1.dp, Color.White.copy(alpha = 0.86f), CircleShape)
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(26.dp)
-                                        .height(18.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.72f))
-                                        .border(0.8.dp, Color.White, CircleShape)
-                                )
-                                repeat(4) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .border(1.dp, Color.White.copy(alpha = 0.82f), CircleShape)
-                                    )
-                                }
-                            }
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .width(34.dp)
+                                    .height(5.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.24f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.82f), CircleShape)
+                                    .background(Color.White.copy(alpha = 0.72f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.44f))
+                                    .border(0.8.dp, Color.White, CircleShape)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.82f)
-                                .height(16.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .fillMaxWidth(0.92f)
+                                .height(12.dp)
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(Color.White.copy(alpha = 0.16f))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth(0.90f)
+                                .height(18.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.20f))
+                                .border(1.1.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.76f))
+                                    .border(0.8.dp, Color.White, CircleShape)
+                            )
+                            repeat(4) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .border(0.9.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                )
+                            }
+                        }
                     }
                 } else if (isRegent) {
                     // Miniature Regent Glass Top Navigation silhouette (floating top glass card + glowing violet-magenta CTA)
