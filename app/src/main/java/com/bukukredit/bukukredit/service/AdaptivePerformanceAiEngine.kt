@@ -115,9 +115,16 @@ object AdaptivePerformanceAiEngine {
     private var lastInteractionBurstAtMs = 0L
 
     private const val BURST_WINDOW_NS = 1_500_000_000L
-    private const val BURST_COOLDOWN_NORMAL_MS = 30_000L
-    private const val BURST_COOLDOWN_ECO_MS = 60_000L
-    private const val INTERACTION_BURST_MIN_GAP_MS = 9_000L
+    private const val BURST_COOLDOWN_NORMAL_MS = 45_000L
+    private const val BURST_COOLDOWN_ECO_MS = 90_000L
+    private const val INTERACTION_BURST_MIN_GAP_MS = 18_000L
+    private const val TELEMETRY_COOLDOWN_MS = 20_000L
+
+    @Volatile
+    private var lastTelemetrySampleUptimeMs = 0L
+
+    @Volatile
+    private var lastHighHzThrottled = false
 
     @Volatile
     private var latestJankMitigation = false
@@ -325,8 +332,21 @@ object AdaptivePerformanceAiEngine {
 
     fun shouldThrottleHighRefreshRate(): Boolean {
         val cur = _snapshot.value
-        return cur.settings.thermalBatteryGuardEnabled &&
-            (latestThermalThrottle || cur.isPowerSaveMode || (!cur.isCharging && cur.batteryPercent <= 18))
+        if (!cur.settings.thermalBatteryGuardEnabled) {
+            lastHighHzThrottled = false
+            return false
+        }
+        val shouldEnter = latestThermalThrottle ||
+            cur.thermalLevel == ThermalGuardLevel.CRITICAL ||
+            cur.isPowerSaveMode ||
+            (!cur.isCharging && cur.batteryPercent in 1..15)
+        val shouldStay = latestThermalThrottle ||
+            cur.thermalLevel == ThermalGuardLevel.CRITICAL ||
+            cur.isPowerSaveMode ||
+            (!cur.isCharging && cur.batteryPercent in 1..22)
+        val throttled = if (lastHighHzThrottled) shouldStay else shouldEnter
+        lastHighHzThrottled = throttled
+        return throttled
     }
 
     fun shouldPauseAmbientMotion(): Boolean {
@@ -340,7 +360,12 @@ object AdaptivePerformanceAiEngine {
      * Fitur #2, #3, #5 & #6: Membaca sensor baterai, suhu, thermal status, RAM, dan jaringan nyata
      * lalu menyelaraskan anggaran decode foto & interval sinkronisasi radio.
      */
-    fun sampleDeviceTelemetry(context: Context) {
+    fun sampleDeviceTelemetry(context: Context, force: Boolean = false) {
+        val nowUptime = android.os.SystemClock.uptimeMillis()
+        if (!force && lastTelemetrySampleUptimeMs != 0L && nowUptime - lastTelemetrySampleUptimeMs < TELEMETRY_COOLDOWN_MS) {
+            return
+        }
+        lastTelemetrySampleUptimeMs = nowUptime
         val appCtx = context.applicationContext
         val cur = _snapshot.value
 

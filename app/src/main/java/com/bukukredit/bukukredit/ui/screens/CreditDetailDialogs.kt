@@ -87,6 +87,7 @@ import com.bukukredit.bukukredit.data.model.UserProfile
 import com.bukukredit.bukukredit.data.model.computeDefaultFinalDueDateMillis
 import com.bukukredit.bukukredit.data.model.computeNextDueDateMillis
 import com.bukukredit.bukukredit.data.model.generateInstallmentSchedule
+import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.ui.theme.JetBrainsMonoFontFamily
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
@@ -96,6 +97,7 @@ private val DETAIL_DISPLAY_LIMIT_OPTIONS = listOf(5, 10, 15, 20)
 @Composable
 fun PayInstallmentDialog(
     credit: CreditContract,
+    calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
     initialAmount: Long? = null,
     initialMethod: PaymentMethod? = null,
     initialNotes: String = "",
@@ -103,7 +105,9 @@ fun PayInstallmentDialog(
     onConfirm: (amount: Long, method: PaymentMethod, notes: String) -> Unit
 ) {
     val isHutang = credit.isHutang()
-    val pendingPenaltyCalc = remember(credit) { LatePenaltyEngine.evaluate(credit) }
+    val pendingPenaltyCalc = remember(credit, calculatorRates) {
+        LatePenaltyEngine.evaluate(credit, calculatorRates)
+    }
     val effectiveRemaining = pendingPenaltyCalc?.newRemainingBalance ?: credit.remainingBalance
     val defaultDue = if (pendingPenaltyCalc != null) {
         LatePenaltyEngine.suggestedNextPaymentAmount(
@@ -141,7 +145,10 @@ fun PayInstallmentDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                val unitShort = LatePenaltyEngine.periodUnitShort(credit.frequencyEnum())
                 if (credit.hasAppliedLatePenalty()) {
+                    val rateLabel = credit.formattedLatePenaltyRateLabel(calculatorRates)
+                    val periods = credit.effectiveLatePenaltyPeriodsApplied()
                     Surface(
                         color = LedgerTokens.OutflowBg,
                         shape = RoundedCornerShape(10.dp),
@@ -154,19 +161,24 @@ fun PayInstallmentDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Termasuk Denda Otomatis ${credit.latePenaltyPercent}% (+${FormatUtils.formatRupiah(credit.latePenaltyAmount)})",
+                                text = "Termasuk Denda Otomatis $rateLabel ($periods $unitShort • +${FormatUtils.formatRupiah(credit.latePenaltyAmount)})",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = LedgerTokens.OutflowRed
                             )
                             Text(
-                                text = "Diterapkan ${FormatUtils.formatDate(credit.latePenaltyAppliedAtMillis)} karena melewati jatuh tempo akhir & sudah ditambahkan ke sisa cicilan.",
+                                text = "Terakhir diterapkan ${FormatUtils.formatDate(credit.latePenaltyAppliedAtMillis)} karena melewati jatuh tempo akhir & sudah ditambahkan ke sisa cicilan.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                } else if (pendingPenaltyCalc != null) {
+                }
+                if (pendingPenaltyCalc != null) {
+                    val pendingRateLabel = LatePenaltyEngine.formatRatePerPeriodLabel(
+                        pendingPenaltyCalc.frequency,
+                        pendingPenaltyCalc.ratePercent
+                    )
                     Surface(
                         color = LedgerTokens.OutflowBg,
                         shape = RoundedCornerShape(10.dp),
@@ -179,13 +191,13 @@ fun PayInstallmentDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Denda Otomatis ${pendingPenaltyCalc.penaltyPercent}% (+${FormatUtils.formatRupiah(pendingPenaltyCalc.penaltyAmount)})",
+                                text = "Tambahan Denda $pendingRateLabel (+${pendingPenaltyCalc.periodsAdded} $unitShort • +${FormatUtils.formatRupiah(pendingPenaltyCalc.addedPenaltyAmount)})",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = LedgerTokens.OutflowRed
                             )
                             Text(
-                                text = "Kontrak melewati jatuh tempo akhir (${FormatUtils.formatDate(pendingPenaltyCalc.finalDueDateMillis)}). Denda otomatis ditambahkan ke total sisa menjadi ${FormatUtils.formatRupiah(pendingPenaltyCalc.newRemainingBalance)}.",
+                                text = "Melewati jatuh tempo akhir (${FormatUtils.formatDate(pendingPenaltyCalc.finalDueDateMillis)}). Total sisa menjadi ${FormatUtils.formatRupiah(pendingPenaltyCalc.newRemainingBalance)} (periode ke-${pendingPenaltyCalc.totalPeriodsApplied}).",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -307,6 +319,7 @@ fun CreditDetailDialog(
     linkedCustomer: Customer? = null,
     payments: List<CashflowEntry>,
     storeProfile: UserProfile? = null,
+    calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
     canDelete: Boolean = true,
     canEditCreditDetail: Boolean = false,
     canEditAgreement: Boolean = false,
@@ -484,6 +497,7 @@ fun CreditDetailDialog(
                                     credit = credit,
                                     profile = storeProfile,
                                     linkedCustomer = linkedCustomer,
+                                    calculatorRates = calculatorRates,
                                     canEditAgreement = canEditAgreement,
                                     onUpdateAgreement = onUpdateAgreement,
                                     onSavePdfToBackup = onSavePdfToBackup,
@@ -494,9 +508,13 @@ fun CreditDetailDialog(
                     }
                 }
 
-                // Automatic 10% Late Penalty Status Card
+                // Recurring Calculator-Rate Automatic Late Penalty Status Card
                 val finalDueMillis = credit.effectiveFinalDueDateMillis()
+                val activeRateLabel = credit.formattedLatePenaltyRateLabel(calculatorRates)
+                val unitShort = LatePenaltyEngine.periodUnitShort(credit.frequencyEnum())
+                val unitLong = LatePenaltyEngine.periodUnitLong(credit.frequencyEnum())
                 if (credit.hasAppliedLatePenalty()) {
+                    val appliedPeriods = credit.effectiveLatePenaltyPeriodsApplied()
                     Surface(
                         color = LedgerTokens.OutflowBg,
                         shape = RoundedCornerShape(12.dp),
@@ -510,13 +528,13 @@ fun CreditDetailDialog(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "Denda Keterlambatan Otomatis (${credit.latePenaltyPercent}%)",
+                                text = "Denda Keterlambatan Otomatis ($activeRateLabel • $appliedPeriods $unitShort)",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = LedgerTokens.OutflowRed
                             )
                             Text(
-                                text = "+${FormatUtils.formatRupiah(credit.latePenaltyAmount)} otomatis ditambahkan ke cicilan pada ${FormatUtils.formatDate(credit.latePenaltyAppliedAtMillis)} karena belum lunas melewati jatuh tempo akhir (${FormatUtils.formatDate(finalDueMillis)}).",
+                                text = "Total +${FormatUtils.formatRupiah(credit.latePenaltyAmount)} otomatis ditambahkan ke cicilan (terakhir ${FormatUtils.formatDate(credit.latePenaltyAppliedAtMillis)}) karena belum lunas melewati jatuh tempo akhir (${FormatUtils.formatDate(finalDueMillis)}). Denda terus bertambah $unitLong bila masih belum lunas.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -531,7 +549,7 @@ fun CreditDetailDialog(
                             .testTag("credit_detail_penalty_policy_note")
                     ) {
                         Text(
-                            text = "Ketentuan Denda Otomatis ${credit.latePenaltyPercent}%: jika belum lunas melewati ${FormatUtils.formatDate(finalDueMillis)}, denda otomatis ditambahkan ke sisa cicilan.",
+                            text = "Ketentuan Denda Otomatis ($activeRateLabel): mengikuti bunga kalkulator ${credit.frequencyEnum().labelId}. Jika belum lunas melewati ${FormatUtils.formatDate(finalDueMillis)}, denda dihitung $unitLong dan terus ditambahkan setiap $unitShort berikutnya sampai lunas.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)

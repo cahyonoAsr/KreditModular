@@ -93,7 +93,9 @@ class RegentGlassNuanceTest {
             finalDueDateMillis = now - 2 * dayMs,
             latePenaltyAmount = 50_000L,
             latePenaltyAppliedAtMillis = now - dayMs,
-            latePenaltyPercent = 10L
+            latePenaltyPercent = 16L,
+            latePenaltyRatePercent = 16.0,
+            latePenaltyPeriodsApplied = 1L
         )
         val paidCredit = CreditContract(
             id = "c_paid",
@@ -118,7 +120,7 @@ class RegentGlassNuanceTest {
 
         assertEquals(2, alerts.size)
         assertEquals("Budi Santoso", alerts[0].title)
-        assertTrue(alerts[0].subtitle.contains("Denda 10% aktif"))
+        assertTrue(alerts[0].subtitle.contains("Denda 16%/bulan (x1)"))
         assertTrue(alerts[0].isUrgent)
         assertFalse(alerts[0].opensOverdueRegistry)
 

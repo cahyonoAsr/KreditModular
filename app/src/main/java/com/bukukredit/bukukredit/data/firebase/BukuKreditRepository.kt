@@ -17,6 +17,7 @@ import com.bukukredit.bukukredit.data.model.EntryType
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.InstallmentFrequency
 import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
+import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.data.model.PaymentMethod
 import com.bukukredit.bukukredit.data.model.ProductItem
 import com.bukukredit.bukukredit.data.model.RegionCatalog
@@ -1783,7 +1784,8 @@ class BukuKreditRepository(
         actorNameOverride: String = "",
         contractType: ContractType = ContractType.KREDIT,
         appMode: AppOperatingMode = if (contractType == ContractType.HUTANG) AppOperatingMode.HUTANG_PIUTANG else AppOperatingMode.KREDIT,
-        regionCode: String = ""
+        regionCode: String = "",
+        calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences()
     ): Result<CreatedCreditResult> {
         val path = "users/$userId/credits"
         return try {
@@ -1878,7 +1880,9 @@ class BukuKreditRepository(
                     "witness2SignatureBase64" to safeW2Sig,
                     "agreementSignedAtMillis" to signedAt,
                     "latePenaltyEnabled" to true,
-                    "latePenaltyPercent" to LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+                    "latePenaltyPercent" to LatePenaltyEngine.roundedLegacyPercent(calculatorRates.rateFor(frequency)),
+                    "latePenaltyRatePercent" to calculatorRates.rateFor(frequency).coerceIn(0.0, 500.0),
+                    "latePenaltyPeriodsApplied" to 0L,
                     "latePenaltyAmount" to 0L,
                     "latePenaltyAppliedAtMillis" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -2011,7 +2015,9 @@ class BukuKreditRepository(
                 witness2SignatureBase64 = safeW2Sig,
                 agreementSignedAtMillis = signedAt,
                 latePenaltyEnabled = true,
-                latePenaltyPercent = LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+                latePenaltyPercent = LatePenaltyEngine.roundedLegacyPercent(calculatorRates.rateFor(frequency)),
+                latePenaltyRatePercent = calculatorRates.rateFor(frequency).coerceIn(0.0, 500.0),
+                latePenaltyPeriodsApplied = 0L,
                 latePenaltyAmount = 0L,
                 latePenaltyAppliedAtMillis = 0L
             )
@@ -2025,20 +2031,21 @@ class BukuKreditRepository(
     }
 
     /**
-     * Applies the automatic 10% late penalty once when an active contract has not been
-     * paid off past its final due date, adding the penalty directly into the installment balance.
-     * Strictly idempotent and compliant with SUPER_USER, USER, and COLEKTOR Firestore rules.
+     * Applies recurring automatic late penalty matching the Credit Calculator rates
+     * (Harian / Mingguan / Bulanan) for all unapplied overdue periods past the final due date.
+     * Strictly idempotent within each period and compliant with SUPER_USER, USER, and COLEKTOR rules.
      */
     suspend fun applyAutomaticLatePenalty(
         userId: String,
         credit: CreditContract,
+        calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
         nowMillis: Long = System.currentTimeMillis()
     ): Result<CreditContract> {
         val path = "users/$userId/credits/${credit.id}"
         return try {
             requireSignedInUid()
             require(userId.isNotBlank() && credit.id.isNotBlank())
-            val calc = LatePenaltyEngine.evaluate(credit, nowMillis)
+            val calc = LatePenaltyEngine.evaluate(credit, calculatorRates, nowMillis)
                 ?: return Result.success(credit)
 
             val updates = mapOf<String, Any>(
@@ -2049,7 +2056,9 @@ class BukuKreditRepository(
                 "remainingBalance" to calc.newRemainingBalance,
                 "latePenaltyEnabled" to true,
                 "latePenaltyPercent" to calc.penaltyPercent,
-                "latePenaltyAmount" to calc.penaltyAmount,
+                "latePenaltyRatePercent" to calc.ratePercent,
+                "latePenaltyPeriodsApplied" to calc.totalPeriodsApplied,
+                "latePenaltyAmount" to calc.newCumulativePenaltyAmount,
                 "latePenaltyAppliedAtMillis" to calc.appliedAtMillis,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -2074,7 +2083,8 @@ class BukuKreditRepository(
         paymentMethod: PaymentMethod,
         notes: String,
         recordedByAccountId: String = "",
-        actorNameOverride: String = ""
+        actorNameOverride: String = "",
+        calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences()
     ): Result<CashflowEntry> {
         val path = "users/$userId/credits/${credit.id}"
         return try {
@@ -2084,10 +2094,10 @@ class BukuKreditRepository(
             require(credit.statusEnum() != CreditStatus.PAID_OFF) { "Kredit ini sudah lunas." }
             require(amountPaid > 0L) { "Nominal pembayaran harus lebih dari Rp 0." }
 
-            // Defensive automatic 10% late penalty check before recording payment so
-            // payments made right after the final due date automatically include the penalty.
-            val effectiveCredit = if (LatePenaltyEngine.isEligibleForAutoLatePenalty(credit)) {
-                applyAutomaticLatePenalty(userId, credit).getOrDefault(credit)
+            // Defensive recurring automatic late penalty check before recording payment so
+            // payments made past final due date automatically include all accrued periods.
+            val effectiveCredit = if (LatePenaltyEngine.isEligibleForAutoLatePenalty(credit, calculatorRates)) {
+                applyAutomaticLatePenalty(userId, credit, calculatorRates).getOrDefault(credit)
             } else {
                 credit
             }
@@ -3214,6 +3224,8 @@ class BukuKreditRepository(
                 put("agreementSignedAtMillis", cr.agreementSignedAtMillis)
                 put("latePenaltyEnabled", cr.latePenaltyEnabled)
                 put("latePenaltyPercent", cr.latePenaltyPercent)
+                put("latePenaltyRatePercent", cr.latePenaltyRatePercent)
+                put("latePenaltyPeriodsApplied", cr.latePenaltyPeriodsApplied)
                 put("latePenaltyAmount", cr.latePenaltyAmount)
                 put("latePenaltyAppliedAtMillis", cr.latePenaltyAppliedAtMillis)
             })

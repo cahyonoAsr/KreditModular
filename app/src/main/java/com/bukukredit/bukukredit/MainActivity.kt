@@ -376,7 +376,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         val now = SystemClock.uptimeMillis()
-        if (!force && isSystemNavBarHiddenByApp && now - lastNavBarHideUptimeMs < 400L) {
+        if (!force && isSystemNavBarHiddenByApp && now - lastNavBarHideUptimeMs < 1_200L) {
             return
         }
         val rootInsets = ViewCompat.getRootWindowInsets(decor) ?: return
@@ -486,8 +486,32 @@ class MainActivity : FragmentActivity() {
                 window.isStatusBarContrastEnforced = false
             }
         }
-        scheduleHideSystemNavigationBar(force = true, delayMs = 450L)
+        // Hide system navigation bar immediately before first layout settles to prevent a post-launch bottom jump/flicker
+        runCatching {
+            val initialInsetsController = WindowCompat.getInsetsController(window, window.decorView)
+            initialInsetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            initialInsetsController.hide(WindowInsetsCompat.Type.navigationBars())
+            isSystemNavBarHiddenByApp = true
+            lastNavBarHideUptimeMs = SystemClock.uptimeMillis()
+        }
         lifecycleScope.launch(Dispatchers.IO) {
+            // Pre-warm initial wallpaper backdrop immediately off main thread to eliminate first-frame swap flicker
+            runCatching {
+                val initSysDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+                val initDark = when (initialSyncAppearance.themeMode) {
+                    AppThemeMode.SYSTEM, AppThemeMode.GLASS -> initSysDark
+                    AppThemeMode.LIGHT, AppThemeMode.SEPIA, AppThemeMode.GLASS_LIGHT -> false
+                    else -> true
+                }
+                StudioWallpaperManager.loadBackdropState(
+                    customImagePath = initialSyncAppearance.customBackgroundImagePath,
+                    isDark = initDark,
+                    nuanceStyle = initialSyncAppearance.nuanceStyle,
+                    context = appCtx
+                )
+            }
             AppSoundEngine.init(appCtx)
             AppIntelligenceGuardian.init(appCtx)
             AdaptivePerformanceAiEngine.initialize(appCtx)
@@ -662,18 +686,18 @@ class MainActivity : FragmentActivity() {
                     (isCreditScreenActive && creditScreenAntiScreenshot)
                 )
             LaunchedEffect(shouldSecureScreen, privacyCurtainEnabled) {
-                // Wait until initial surface sync or active horizontal swipe settles so WindowManager
-                // FLAG_SECURE / recents state updates NEVER stall SurfaceSyncGroup on startup or swipe.
+                // Wait until initial surface sync, scrolling, or active horizontal swipe settles so WindowManager
+                // FLAG_SECURE / recents state updates NEVER flash or stall SurfaceSyncGroup on startup or swipe.
                 if (!shouldSecureScreen && !hasAppliedScreenSecureOnce) {
                     withFrameNanos { }
-                    delay(350L)
+                    delay(450L)
                 } else if (hasAppliedScreenSecureOnce && !masterSecurityPrefs.screenSecurityFlagEnabled) {
-                    if (TabTransitionGate.isTransitioning) {
-                        snapshotFlow { TabTransitionGate.isTransitioning }.first { !it }
+                    if (TabTransitionGate.isTransitioning || ScrollPerformanceGate.isActivelyScrolling) {
+                        snapshotFlow { TabTransitionGate.isTransitioning || ScrollPerformanceGate.isActivelyScrolling }
+                            .first { !it }
                     }
-                    if (!shouldSecureScreen) {
-                        delay(180L)
-                    }
+                    // Debounce clearing FLAG_SECURE to prevent rapid SurfaceFlinger re-allocation flashes during tab browsing
+                    delay(if (shouldSecureScreen) 120L else 420L)
                 }
                 applyWindowScreenSecurity(shouldSecureScreen, privacyCurtainEnabled)
             }
@@ -708,6 +732,11 @@ class MainActivity : FragmentActivity() {
                         } else emptyList()
 
                         val targetModeId = if (!effectiveHighFrameRate) {
+                            val currentHz = currentMode?.refreshRate ?: 60f
+                            // Skip redundant display-mode switch if already near 60Hz (prevents OLED LTPO flicker)
+                            if (kotlin.math.abs(currentHz - 60f) <= 2.5f && window.attributes.preferredDisplayModeId == 0) {
+                                return@runCatching
+                            }
                             sameResModes.minByOrNull { kotlin.math.abs(it.refreshRate - 60f) }?.modeId ?: 0
                         } else {
                             0
@@ -785,7 +814,11 @@ class MainActivity : FragmentActivity() {
                 }
                 var crystalBackdropState by remember {
                     mutableStateOf(
-                        CrystalBackdropState(
+                        StudioWallpaperManager.peekCachedBackdropState(
+                            customImagePath = effectiveAppearance.customBackgroundImagePath,
+                            isDark = isThemeDark,
+                            nuanceStyle = effectiveAppearance.nuanceStyle
+                        ) ?: CrystalBackdropState(
                             isDark = isThemeDark,
                             nuanceStyle = effectiveAppearance.nuanceStyle
                         )
@@ -802,16 +835,26 @@ class MainActivity : FragmentActivity() {
                         nuanceStyle = effectiveAppearance.nuanceStyle,
                         context = applicationContext
                     )
-                    crystalBackdropState = crystalBackdropState.copy(
-                        sharpWallpaper = loaded.sharpWallpaper,
-                        blurredWallpaper = loaded.blurredWallpaper,
-                        isDark = loaded.isDark,
-                        isCustomPhoto = loaded.isCustomPhoto,
-                        nuanceStyle = loaded.nuanceStyle,
-                        glassTintColor = loaded.glassTintColor,
-                        accentColor = loaded.accentColor,
-                        secondaryAccentColor = loaded.secondaryAccentColor
-                    )
+                    if (crystalBackdropState.sharpWallpaper !== loaded.sharpWallpaper ||
+                        crystalBackdropState.blurredWallpaper !== loaded.blurredWallpaper ||
+                        crystalBackdropState.isDark != loaded.isDark ||
+                        crystalBackdropState.isCustomPhoto != loaded.isCustomPhoto ||
+                        crystalBackdropState.nuanceStyle != loaded.nuanceStyle ||
+                        crystalBackdropState.glassTintColor != loaded.glassTintColor ||
+                        crystalBackdropState.accentColor != loaded.accentColor ||
+                        crystalBackdropState.secondaryAccentColor != loaded.secondaryAccentColor
+                    ) {
+                        crystalBackdropState = crystalBackdropState.copy(
+                            sharpWallpaper = loaded.sharpWallpaper,
+                            blurredWallpaper = loaded.blurredWallpaper,
+                            isDark = loaded.isDark,
+                            isCustomPhoto = loaded.isCustomPhoto,
+                            nuanceStyle = loaded.nuanceStyle,
+                            glassTintColor = loaded.glassTintColor,
+                            accentColor = loaded.accentColor,
+                            secondaryAccentColor = loaded.secondaryAccentColor
+                        )
+                    }
                 }
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val rootW = constraints.maxWidth.coerceAtLeast(1)
@@ -953,12 +996,13 @@ class MainActivity : FragmentActivity() {
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
         if (ev != null) {
             val action = ev.actionMasked
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            // Handle ONLY ACTION_DOWN and ACTION_UP (skip high-frequency 120-240Hz ACTION_MOVE overhead)
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
                 DisplayRefreshCoordinator.pulseInteractionBoost()
                 if (action == MotionEvent.ACTION_DOWN) {
                     AdaptivePerformanceAiEngine.notifyUserInteraction()
                 }
-                if (!isScreenCoverCurrentlyOpen && (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP)) {
+                if (!isScreenCoverCurrentlyOpen) {
                     lastUserInteractionUptimeMs.value = SystemClock.uptimeMillis()
                 }
             }
@@ -1003,7 +1047,11 @@ class MainActivity : FragmentActivity() {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
-                scheduleHideSystemNavigationBar(force = false, delayMs = 320L)
+                val navVisible = ViewCompat.getRootWindowInsets(window.decorView)
+                    ?.isVisible(WindowInsetsCompat.Type.navigationBars()) ?: true
+                if (navVisible || !isSystemNavBarHiddenByApp) {
+                    scheduleHideSystemNavigationBar(force = false, delayMs = 360L)
+                }
             }
         } else {
             navBarHideJob?.cancel()
@@ -1082,9 +1130,8 @@ fun AppNavigation(
     AnimatedContent(
         targetState = showAuthScreen,
         transitionSpec = {
-            (fadeIn(tween(durationMillis = 300, easing = FastOutSlowInEasing)) +
-                scaleIn(initialScale = 0.985f, animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing))) togetherWith
-                fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing))
+            fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
         },
         label = "app_root_auth_transition"
     ) { isAuth ->
@@ -1522,7 +1569,16 @@ fun BukuKreditWorkspace(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val guardianSnapshot by AppIntelligenceGuardian.snapshot.collectAsStateWithLifecycle()
+    // Subscribe ONLY to the SDUI banner toggle (distinctUntilChanged) instead of the entire
+    // AppIntelligenceGuardian snapshot so periodic RAM/battery/watchdog ticks NEVER recompose the workspace!
+    val sduiRemoteBannerEnabledFlow = remember {
+        AppIntelligenceGuardian.snapshot
+            .map { it.settings.remoteConfigSduiEnabled }
+            .distinctUntilChanged()
+    }
+    val sduiRemoteBannerEnabled by sduiRemoteBannerEnabledFlow.collectAsStateWithLifecycle(
+        initialValue = AppIntelligenceGuardian.snapshot.value.settings.remoteConfigSduiEnabled
+    )
     val remoteConfigState by RemoteConfigSduiEngine.state.collectAsStateWithLifecycle()
     var dismissedSduiBannerId by remember { mutableStateOf<String?>(null) }
 
@@ -1530,7 +1586,7 @@ fun BukuKreditWorkspace(
     // and adapt polling cadence to battery profile & radio power tier to minimize CPU/radio wakeups.
     LaunchedEffect(context, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            delay(12_000L)
+            delay(20_000L)
             while (true) {
                 withContext(Dispatchers.IO) {
                     AppIntelligenceGuardian.sampleMemoryAndPeakGuard(context, forceOptimize = false)
@@ -1540,9 +1596,9 @@ fun BukuKreditWorkspace(
                 val guardianDelayMs = when {
                     snap.settings.smartNetworkThrottleEnabled &&
                         (snap.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO ||
-                            snap.activeBatteryProfile == AdaptiveBatteryProfile.SMART_ECO) -> 120_000L
-                    snap.activeBatteryProfile == AdaptiveBatteryProfile.PERFORMANCE -> 45_000L
-                    else -> 60_000L
+                            snap.activeBatteryProfile == AdaptiveBatteryProfile.SMART_ECO) -> 150_000L
+                    snap.activeBatteryProfile == AdaptiveBatteryProfile.PERFORMANCE -> 60_000L
+                    else -> 90_000L
                 }
                 val radioAwareDelayMs = AdaptivePerformanceAiEngine.recommendedBackgroundPollIntervalMs()
                 delay(maxOf(guardianDelayMs, radioAwareDelayMs))
@@ -1562,32 +1618,20 @@ fun BukuKreditWorkspace(
     DisposableEffect(customizationStore) {
         AppIntelligenceGuardian.registerOptimizationCallbacks(
             onAntiLagTune = {
-                val snap = AppIntelligenceGuardian.snapshot.value
-                if (snap.settings.autoAntiLagAndUnstick) {
-                    val cur = latestAppearance
-                    val tuned = AppIntelligenceGuardian.buildOptimizedAppearance(
-                        current = cur,
-                        reduceHeavyEffects = true
-                    )
-                    if (tuned != cur) {
-                        coroutineScope.launch {
-                            customizationStore.saveAppearance(tuned)
-                        }
+                // Trim image & wallpaper caches silently instead of mutating appearance (which snaps/flickers the entire UI)
+                coroutineScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        CustomerMediaUtils.trimRamImageCache(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                        StudioWallpaperManager.trimMemoryCache()
                     }
                 }
             },
             onBatteryProfileChanged = { profile ->
-                val snap = AppIntelligenceGuardian.snapshot.value
-                if (snap.settings.adaptiveBatteryLearning && profile == AdaptiveBatteryProfile.DEEP_ECO) {
-                    val cur = latestAppearance
-                    val tuned = AppIntelligenceGuardian.buildOptimizedAppearance(
-                        current = cur,
-                        reduceHeavyEffects = false,
-                        batteryProfile = profile
-                    )
-                    if (tuned != cur) {
-                        coroutineScope.launch {
-                            customizationStore.saveAppearance(tuned)
+                if (profile == AdaptiveBatteryProfile.DEEP_ECO) {
+                    coroutineScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            CustomerMediaUtils.trimRamImageCache(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+                            StudioWallpaperManager.trimMemoryCache()
                         }
                     }
                 }
@@ -1601,9 +1645,6 @@ fun BukuKreditWorkspace(
     DisposableEffect(lifecycleOwner, masterSecurityPrefs.pinEnabled, masterSecurityPrefs.autoLockMinutes, googleEmail, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> {
-                    AppIntelligenceGuardian.attachForegroundWatchdog()
-                }
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.refreshExpiryCheck()
                     coroutineScope.launch(Dispatchers.IO) {
@@ -1613,9 +1654,6 @@ fun BukuKreditWorkspace(
                             forcePolicyRefresh = false
                         )
                     }
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    AppIntelligenceGuardian.detachForegroundWatchdog()
                 }
                 else -> Unit
             }
@@ -1646,9 +1684,10 @@ fun BukuKreditWorkspace(
 
     fun runWithMasterPinGuard(actionTitle: String, block: () -> Unit) {
         val isMaster = StaffAuthConstants.isMasterGoogleAccount(googleEmail)
+        val biometricEnabled = AppIntelligenceGuardian.snapshot.value.settings.biometricPromptEnabled
         if (isMaster && masterSecurityPrefs.pinEnabled && masterSecurityPrefs.pinHash.isNotBlank() && masterSecurityPrefs.requirePinForSensitiveActions) {
             pendingPinProtectedAction = actionTitle to block
-        } else if (isMaster && guardianSnapshot.settings.biometricPromptEnabled && BiometricAuthHelper.checkAvailability(context) == BiometricAvailability.AVAILABLE) {
+        } else if (isMaster && biometricEnabled && BiometricAuthHelper.checkAvailability(context) == BiometricAvailability.AVAILABLE) {
             BiometricAuthHelper.authenticate(
                 context = context,
                 title = "Verifikasi Sidik Jari / Wajah",
@@ -1666,12 +1705,13 @@ fun BukuKreditWorkspace(
             block()
             return
         }
+        val biometricEnabled = AppIntelligenceGuardian.snapshot.value.settings.biometricPromptEnabled
         if (masterSecurityPrefs.pinEnabled &&
             masterSecurityPrefs.pinHash.isNotBlank() &&
             masterSecurityPrefs.requirePinForSensitiveActions
         ) {
             pendingPinProtectedAction = actionTitle to block
-        } else if (guardianSnapshot.settings.biometricPromptEnabled && BiometricAuthHelper.checkAvailability(context) == BiometricAvailability.AVAILABLE) {
+        } else if (biometricEnabled && BiometricAuthHelper.checkAvailability(context) == BiometricAvailability.AVAILABLE) {
             BiometricAuthHelper.authenticate(
                 context = context,
                 title = "Verifikasi Biometrik Transaksi",
@@ -1996,7 +2036,11 @@ fun BukuKreditWorkspace(
         )
         withContext(Dispatchers.IO) {
             runCatching {
-                val resolvedText = CreditAgreementHelper.renderFallbackFromContract(effectiveContract, profile)
+                val resolvedText = CreditAgreementHelper.renderFallbackFromContract(
+                    credit = effectiveContract,
+                    profile = profile,
+                    calculatorRates = calculatorRates
+                )
                 val pdfBytes = CreditAgreementPdfGenerator.generatePdfBytes(
                     credit = effectiveContract,
                     profile = profile,
@@ -2424,12 +2468,8 @@ fun BukuKreditWorkspace(
                             targetState = workspaceState,
                             contentKey = { it::class },
                             transitionSpec = {
-                                (fadeIn(tween(durationMillis = 320, easing = FastOutSlowInEasing)) +
-                                    scaleIn(
-                                        initialScale = 0.985f,
-                                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                                    )) togetherWith
-                                    fadeOut(tween(durationMillis = 200, easing = FastOutSlowInEasing))
+                                fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing))
                             },
                             label = "workspace_state_transition"
                         ) { state ->
@@ -3955,7 +3995,7 @@ fun BukuKreditWorkspace(
 
         // Play-Compliant Server-Driven UI (SDUI) Remote Banner (driven safely via Firebase Remote Config JSON)
         val sduiBanner = remoteConfigState.sduiBanner
-        val showSduiBanner = guardianSnapshot.settings.remoteConfigSduiEnabled &&
+        val showSduiBanner = sduiRemoteBannerEnabled &&
             (sduiBanner.enabled || remoteConfigState.hotfixMaintenanceMode) &&
             dismissedSduiBannerId != (if (remoteConfigState.hotfixMaintenanceMode) "maintenance" else sduiBanner.id)
         if (showSduiBanner && activeInAppAlert == null) {

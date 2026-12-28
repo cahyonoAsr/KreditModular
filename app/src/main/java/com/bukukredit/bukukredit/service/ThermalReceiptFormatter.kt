@@ -224,8 +224,10 @@ object ThermalReceiptFormatter {
                 )
             }
             if (relatedCredit.latePenaltyAmount > 0L) {
+                val rateLabel = relatedCredit.formattedLatePenaltyRateLabel()
+                val periods = relatedCredit.effectiveLatePenaltyPeriodsApplied()
                 sb.appendLine(
-                    "Denda ${relatedCredit.latePenaltyPercent}%   : ${FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)}"
+                    "Denda $rateLabel x$periods : ${FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)}"
                 )
             }
             if (receiptPrefs.isElementVisible(ReceiptElementId.INSTALLMENT_AMOUNT)) {
@@ -458,8 +460,10 @@ object ThermalReceiptFormatter {
                 )
             }
             if (relatedCredit.latePenaltyAmount > 0L) {
+                val rateLabel = relatedCredit.formattedLatePenaltyRateLabel()
+                val periods = relatedCredit.effectiveLatePenaltyPeriodsApplied()
                 twoCol(
-                    "Denda Telat (${relatedCredit.latePenaltyPercent}%)",
+                    "Denda ($rateLabel x$periods)",
                     FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)
                 )
             }

@@ -97,7 +97,7 @@ data class GuardianLogEntry(
 
 data class SecurityPostureReport(
     val score: Int = 85,
-    val policyVersion: String = "v2026.2.42-shield",
+    val policyVersion: String = "v2026.2.43-shield",
     val appCheckActive: Boolean = false,
     val appCheckMode: String = "Belum diinisialisasi",
     val googleAuthActive: Boolean = false,
@@ -211,10 +211,25 @@ object AppIntelligenceGuardian {
     private var foregroundWatchdogActive = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private const val WATCHDOG_PROBE_INTERVAL_MS = 3_000L
+    private const val WATCHDOG_PROBE_INTERVAL_MS = 8_000L
+    private const val BATTERY_SAMPLE_COOLDOWN_MS = 25_000L
+    private const val MEMORY_SAMPLE_COOLDOWN_MS = 30_000L
+    private const val CACHE_MEASURE_COOLDOWN_MS = 90_000L
     private var expectedProbeUptimeMs: Long = 0L
     private var consecutiveStallProbes: Int = 0
     private var lastAntiLagTriggerMs: Long = 0L
+
+    @Volatile
+    private var lastBatterySampleElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastMemorySampleElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastCacheMeasureElapsedMs: Long = 0L
+
+    @Volatile
+    private var lastMeasuredCacheKb: Long = 0L
 
     private var onAutoLagTuneCallback: (() -> Unit)? = null
     private var onBatteryProfileChangeCallback: ((AdaptiveBatteryProfile) -> Unit)? = null
@@ -674,8 +689,13 @@ object AppIntelligenceGuardian {
         }
     }
 
-    fun sampleBatteryAndAdapt(context: Context? = appContext) {
+    fun sampleBatteryAndAdapt(context: Context? = appContext, force: Boolean = false) {
         val ctx = context ?: return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (!force && lastBatterySampleElapsedMs != 0L && nowElapsed - lastBatterySampleElapsedMs < BATTERY_SAMPLE_COOLDOWN_MS) {
+            return
+        }
+        lastBatterySampleElapsedMs = nowElapsed
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val batteryIntent = try {
             ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -760,6 +780,11 @@ object AppIntelligenceGuardian {
         forceOptimize: Boolean = false
     ): MemoryTelemetry {
         val ctx = context ?: return _snapshot.value.memoryTelemetry
+        val sampleNowElapsed = SystemClock.elapsedRealtime()
+        if (!forceOptimize && lastMemorySampleElapsedMs != 0L && sampleNowElapsed - lastMemorySampleElapsedMs < MEMORY_SAMPLE_COOLDOWN_MS) {
+            return _snapshot.value.memoryTelemetry
+        }
+        lastMemorySampleElapsedMs = sampleNowElapsed
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val runtime = Runtime.getRuntime()
         val maxBytes = runtime.maxMemory().coerceAtLeast(1L)
@@ -844,8 +869,14 @@ object AppIntelligenceGuardian {
             else -> "Optimal & Lega"
         }
 
-        val cacheBytes = GlobalCrashRecoveryManager.measureVolatileCacheBytes(ctx)
-        val cacheKb = (cacheBytes / 1024L).coerceAtLeast(0L)
+        val cacheKb = if (forceOptimize || lastCacheMeasureElapsedMs == 0L || nowElapsed - lastCacheMeasureElapsedMs >= CACHE_MEASURE_COOLDOWN_MS) {
+            lastCacheMeasureElapsedMs = nowElapsed
+            val measured = (GlobalCrashRecoveryManager.measureVolatileCacheBytes(ctx) / 1024L).coerceAtLeast(0L)
+            lastMeasuredCacheKb = measured
+            measured
+        } else {
+            lastMeasuredCacheKb
+        }
 
         val telemetry = MemoryTelemetry(
             usedHeapMb = usedMb,
@@ -965,7 +996,7 @@ object AppIntelligenceGuardian {
         }
 
         val clampedScore = score.coerceIn(25, 100)
-        val policyVersion = "v2026.2.42.$nextRev-shield"
+        val policyVersion = "v2026.2.43.$nextRev-shield"
         val integrityStatus = when {
             suspiciousDevice -> "Waspada Lingkungan Root/Mod"
             appCheckActive && googleAuthActive -> "Terverifikasi (App Check + Auth)"

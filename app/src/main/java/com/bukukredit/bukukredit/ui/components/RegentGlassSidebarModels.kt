@@ -153,7 +153,7 @@ object RegentGlassSidebarLogic {
             if (items.size >= maxItems || !seenKeys.add(key)) return@forEachIndexed
             val subtitle = when {
                 credit.hasAppliedLatePenalty() ->
-                    "Denda ${credit.latePenaltyPercent}% aktif • Sisa ${FormatUtils.formatRupiah(credit.remainingBalance)}"
+                    "Denda ${credit.formattedLatePenaltyRateLabel()} (x${credit.effectiveLatePenaltyPeriodsApplied()}) • Sisa ${FormatUtils.formatRupiah(credit.remainingBalance)}"
                 daysUntilDue < 0 ->
                     "Lewat jatuh tempo ${abs(daysUntilDue)}h • Sisa ${FormatUtils.formatRupiah(credit.remainingBalance)}"
                 daysUntilDue == 0 ->

@@ -650,35 +650,38 @@ service cloud.firestore {
              (!('witness2SignatureBase64' in data) || (data.witness2SignatureBase64 is string && data.witness2SignatureBase64.size() <= 120000)) &&
              (!('agreementSignedAtMillis' in data) || (data.agreementSignedAtMillis is int && data.agreementSignedAtMillis >= 0)) &&
              (!('latePenaltyEnabled' in data) || data.latePenaltyEnabled is bool) &&
-             (!('latePenaltyPercent' in data) || (data.latePenaltyPercent is int && data.latePenaltyPercent >= 0 && data.latePenaltyPercent <= 100)) &&
+             (!('latePenaltyPercent' in data) || (data.latePenaltyPercent is int && data.latePenaltyPercent >= 0 && data.latePenaltyPercent <= 500)) &&
+             (!('latePenaltyRatePercent' in data) || (data.latePenaltyRatePercent is number && data.latePenaltyRatePercent >= 0 && data.latePenaltyRatePercent <= 500)) &&
+             (!('latePenaltyPeriodsApplied' in data) || (data.latePenaltyPeriodsApplied is int && data.latePenaltyPeriodsApplied >= 0 && data.latePenaltyPeriodsApplied <= 36500)) &&
              (!('latePenaltyAmount' in data) || (data.latePenaltyAmount is int && data.latePenaltyAmount >= 0)) &&
              (!('latePenaltyAppliedAtMillis' in data) || (data.latePenaltyAppliedAtMillis is int && data.latePenaltyAppliedAtMillis >= 0));
     }
 
-    function isValidAutoLatePenaltyUpdate() {
-      let changed = incoming().diff(existing()).affectedKeys();
-      return existing().status == 'ACTIVE' &&
-             existing().remainingBalance > 0 &&
-             existing().get('latePenaltyEnabled', true) == true &&
-             existing().get('latePenaltyAppliedAtMillis', 0) == 0 &&
-             existing().get('latePenaltyAmount', 0) == 0 &&
+    function isValidAutoLatePenaltyUpdate(changed) {
+      let prevAmt = resource.data.get('latePenaltyAmount', 0);
+      let delta = request.resource.data.latePenaltyAmount - prevAmt;
+      return resource.data.status == 'ACTIVE' &&
+             resource.data.remainingBalance > 0 &&
+             resource.data.get('latePenaltyEnabled', true) == true &&
              changed.hasOnly([
                'totalPrice', 'principalFinanced', 'totalInstallments', 'installmentAmount',
                'remainingBalance', 'latePenaltyEnabled', 'latePenaltyPercent',
+               'latePenaltyRatePercent', 'latePenaltyPeriodsApplied',
                'latePenaltyAmount', 'latePenaltyAppliedAtMillis', 'updatedAt'
              ]) &&
-             incoming().latePenaltyEnabled == true &&
-             incoming().latePenaltyPercent is int && incoming().latePenaltyPercent >= 1 && incoming().latePenaltyPercent <= 100 &&
-             incoming().latePenaltyAmount is int && incoming().latePenaltyAmount > 0 && incoming().latePenaltyAmount <= existing().remainingBalance &&
-             incoming().latePenaltyAppliedAtMillis is int && incoming().latePenaltyAppliedAtMillis > 0 &&
-             incoming().remainingBalance == existing().remainingBalance + incoming().latePenaltyAmount &&
-             incoming().principalFinanced == existing().principalFinanced + incoming().latePenaltyAmount &&
-             incoming().totalPrice == existing().totalPrice + incoming().latePenaltyAmount &&
-             incoming().totalInstallments >= existing().totalInstallments &&
-             incoming().totalInstallments <= existing().totalInstallments + 1 &&
-             incoming().paidInstallments == existing().paidInstallments &&
-             incoming().paidInstallmentsAmount == existing().paidInstallmentsAmount &&
-             incoming().status == 'ACTIVE';
+             request.resource.data.latePenaltyEnabled == true &&
+             request.resource.data.get('latePenaltyPeriodsApplied', 1) > resource.data.get('latePenaltyPeriodsApplied', prevAmt > 0 ? 1 : 0) &&
+             delta > 0 &&
+             delta <= resource.data.remainingBalance * 100 &&
+             request.resource.data.latePenaltyAppliedAtMillis > resource.data.get('latePenaltyAppliedAtMillis', 0) &&
+             request.resource.data.remainingBalance == resource.data.remainingBalance + delta &&
+             request.resource.data.principalFinanced == resource.data.principalFinanced + delta &&
+             request.resource.data.totalPrice == resource.data.totalPrice + delta &&
+             request.resource.data.totalInstallments >= resource.data.totalInstallments &&
+             request.resource.data.totalInstallments <= resource.data.totalInstallments + 1 &&
+             request.resource.data.paidInstallments == resource.data.paidInstallments &&
+             request.resource.data.paidInstallmentsAmount == resource.data.paidInstallmentsAmount &&
+             request.resource.data.status == 'ACTIVE';
     }
 
     function canUpdateCreditFields(userId) {
@@ -702,58 +705,57 @@ service cloud.firestore {
               'witness1Name', 'witness1SignatureBase64',
               'witness2Name', 'witness2SignatureBase64',
               'agreementSignedAtMillis',
-              'latePenaltyEnabled', 'latePenaltyPercent', 'latePenaltyAmount', 'latePenaltyAppliedAtMillis',
+              'latePenaltyEnabled', 'latePenaltyPercent', 'latePenaltyRatePercent',
+              'latePenaltyPeriodsApplied', 'latePenaltyAmount', 'latePenaltyAppliedAtMillis',
               'updatedAt'
             ])
           )
         : (
-            role == 'USER'
-              ? (
-                  isValidAutoLatePenaltyUpdate() ||
-                  (
-                    // Payment progression or cancellation (never financial terms)
-                    changed.hasOnly([
-                      'paidInstallments', 'paidInstallmentsAmount', 'remainingBalance',
-                      'nextDueDateMillis', 'status', 'updatedAt'
-                    ]) &&
-                    (
-                      (
-                        existing().status != 'PAID_OFF' &&
-                        incoming().remainingBalance <= existing().remainingBalance &&
-                        incoming().paidInstallments >= existing().paidInstallments
-                      ) ||
-                      incoming().remainingBalance <= incoming().principalFinanced
-                    )
-                  ) ||
-                  // Agreement / handover / schedule / region metadata edit
-                  changed.hasOnly([
-                    'assignedCollectorId', 'regionCode', 'nextDueDateMillis', 'finalDueDateMillis',
-                    'customerPhone', 'customerKtpNumber', 'customerGoogleEmail', 'customerGoogleUid',
-                    'handoverPhotoBase64',
-                    'agreementTemplateId', 'agreementText',
-                    'customerSignatureBase64', 'firstPartySignatureBase64',
-                    'witness1Name', 'witness1SignatureBase64',
-                    'witness2Name', 'witness2SignatureBase64',
-                    'agreementSignedAtMillis', 'updatedAt'
-                  ])
-                )
+            (role == 'USER' || role == 'COLEKTOR') && isValidAutoLatePenaltyUpdate(changed)
+              ? true
               : (
-                  role == 'COLEKTOR' &&
-                  (
-                    isValidAutoLatePenaltyUpdate() ||
-                    (
-                      existing().status != 'PAID_OFF' &&
-                      changed.hasOnly([
-                        'paidInstallments', 'paidInstallmentsAmount', 'remainingBalance',
-                        'nextDueDateMillis', 'status', 'updatedAt'
-                      ]) &&
-                      incoming().remainingBalance <= existing().remainingBalance &&
-                      incoming().paidInstallments >= existing().paidInstallments &&
-                      incoming().paidInstallmentsAmount >= existing().paidInstallmentsAmount &&
-                      (incoming().paidInstallmentsAmount - existing().paidInstallmentsAmount) == (existing().remainingBalance - incoming().remainingBalance) &&
-                      (incoming().status == 'PAID_OFF') == (incoming().remainingBalance == 0)
-                    )
-                  )
+                  role == 'USER'
+                    ? (
+                        (
+                          // Payment progression or cancellation (never financial terms)
+                          changed.hasOnly([
+                            'paidInstallments', 'paidInstallmentsAmount', 'remainingBalance',
+                            'nextDueDateMillis', 'status', 'updatedAt'
+                          ]) &&
+                          (
+                            (
+                              existing().status != 'PAID_OFF' &&
+                              incoming().remainingBalance <= existing().remainingBalance &&
+                              incoming().paidInstallments >= existing().paidInstallments
+                            ) ||
+                            incoming().remainingBalance <= incoming().principalFinanced
+                          )
+                        ) ||
+                        // Agreement / handover / schedule / region metadata edit
+                        changed.hasOnly([
+                          'assignedCollectorId', 'regionCode', 'nextDueDateMillis', 'finalDueDateMillis',
+                          'customerPhone', 'customerKtpNumber', 'customerGoogleEmail', 'customerGoogleUid',
+                          'handoverPhotoBase64',
+                          'agreementTemplateId', 'agreementText',
+                          'customerSignatureBase64', 'firstPartySignatureBase64',
+                          'witness1Name', 'witness1SignatureBase64',
+                          'witness2Name', 'witness2SignatureBase64',
+                          'agreementSignedAtMillis', 'updatedAt'
+                        ])
+                      )
+                    : (
+                        role == 'COLEKTOR' &&
+                        existing().status != 'PAID_OFF' &&
+                        changed.hasOnly([
+                          'paidInstallments', 'paidInstallmentsAmount', 'remainingBalance',
+                          'nextDueDateMillis', 'status', 'updatedAt'
+                        ]) &&
+                        incoming().remainingBalance <= existing().remainingBalance &&
+                        incoming().paidInstallments >= existing().paidInstallments &&
+                        incoming().paidInstallmentsAmount >= existing().paidInstallmentsAmount &&
+                        (incoming().paidInstallmentsAmount - existing().paidInstallmentsAmount) == (existing().remainingBalance - incoming().remainingBalance) &&
+                        (incoming().status == 'PAID_OFF') == (incoming().remainingBalance == 0)
+                      )
                 )
           );
     }
@@ -2294,7 +2296,8 @@ service cloud.firestore {
                            'witness1Name', 'witness1SignatureBase64',
                            'witness2Name', 'witness2SignatureBase64',
                            'agreementSignedAtMillis',
-                           'latePenaltyEnabled', 'latePenaltyPercent', 'latePenaltyAmount', 'latePenaltyAppliedAtMillis',
+                           'latePenaltyEnabled', 'latePenaltyPercent', 'latePenaltyRatePercent',
+                           'latePenaltyPeriodsApplied', 'latePenaltyAmount', 'latePenaltyAppliedAtMillis',
                            'createdAt', 'updatedAt'
                          ]) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&

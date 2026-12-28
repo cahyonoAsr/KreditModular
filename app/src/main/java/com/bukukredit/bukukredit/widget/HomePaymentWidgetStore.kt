@@ -72,6 +72,8 @@ data class HomeWidgetCreditRow(
     val status: String = CreditStatus.ACTIVE.name,
     val latePenaltyEnabled: Boolean = true,
     val latePenaltyPercent: Long = 10L,
+    val latePenaltyRatePercent: Double = 0.0,
+    val latePenaltyPeriodsApplied: Long = 0L,
     val latePenaltyAmount: Long = 0L,
     val latePenaltyAppliedAtMillis: Long = 0L
 ) {
@@ -134,6 +136,8 @@ data class HomeWidgetCreditRow(
             status = status,
             latePenaltyEnabled = latePenaltyEnabled,
             latePenaltyPercent = latePenaltyPercent,
+            latePenaltyRatePercent = latePenaltyRatePercent,
+            latePenaltyPeriodsApplied = latePenaltyPeriodsApplied,
             latePenaltyAmount = latePenaltyAmount,
             latePenaltyAppliedAtMillis = latePenaltyAppliedAtMillis
         )
@@ -235,6 +239,8 @@ data class WidgetReceiptRecord(
     val printerMessage: String = "",
     val printedSuccessfully: Boolean = false,
     val latePenaltyPercent: Long = 10L,
+    val latePenaltyRatePercent: Double = 0.0,
+    val latePenaltyPeriodsApplied: Long = 0L,
     val latePenaltyAmount: Long = 0L,
     val latePenaltyAppliedAtMillis: Long = 0L
 ) {
@@ -319,6 +325,8 @@ data class WidgetReceiptRecord(
             finalDueDateMillis = finalDueDateMillis,
             status = if (remainingAfterPayment == 0L) CreditStatus.PAID_OFF.name else CreditStatus.ACTIVE.name,
             latePenaltyPercent = latePenaltyPercent,
+            latePenaltyRatePercent = latePenaltyRatePercent,
+            latePenaltyPeriodsApplied = latePenaltyPeriodsApplied,
             latePenaltyAmount = latePenaltyAmount,
             latePenaltyAppliedAtMillis = latePenaltyAppliedAtMillis
         )
@@ -377,6 +385,8 @@ data class WidgetReceiptRecord(
                 printerMessage = printerMessage,
                 printedSuccessfully = printedSuccessfully,
                 latePenaltyPercent = credit.latePenaltyPercent,
+                latePenaltyRatePercent = credit.latePenaltyRatePercent,
+                latePenaltyPeriodsApplied = credit.latePenaltyPeriodsApplied,
                 latePenaltyAmount = credit.latePenaltyAmount,
                 latePenaltyAppliedAtMillis = credit.latePenaltyAppliedAtMillis
             )
@@ -524,6 +534,8 @@ object HomePaymentWidgetStore {
                     status = credit.status,
                     latePenaltyEnabled = credit.latePenaltyEnabled,
                     latePenaltyPercent = credit.latePenaltyPercent,
+                    latePenaltyRatePercent = credit.latePenaltyRatePercent,
+                    latePenaltyPeriodsApplied = credit.latePenaltyPeriodsApplied,
                     latePenaltyAmount = credit.latePenaltyAmount,
                     latePenaltyAppliedAtMillis = credit.latePenaltyAppliedAtMillis
                 ) to credit
@@ -773,6 +785,8 @@ object HomePaymentWidgetStore {
                         put("status", row.status)
                         put("lpEn", row.latePenaltyEnabled)
                         put("lpPct", row.latePenaltyPercent)
+                        put("lpRate", row.latePenaltyRatePercent)
+                        put("lpPer", row.latePenaltyPeriodsApplied)
                         put("lpAmt", row.latePenaltyAmount)
                         put("lpAt", row.latePenaltyAppliedAtMillis)
                     }
@@ -831,6 +845,8 @@ object HomePaymentWidgetStore {
                             status = obj.optString("status", CreditStatus.ACTIVE.name),
                             latePenaltyEnabled = obj.optBoolean("lpEn", true),
                             latePenaltyPercent = obj.optLong("lpPct", 10L),
+                            latePenaltyRatePercent = obj.optDouble("lpRate", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                            latePenaltyPeriodsApplied = obj.optLong("lpPer", 0L),
                             latePenaltyAmount = obj.optLong("lpAmt", 0L),
                             latePenaltyAppliedAtMillis = obj.optLong("lpAt", 0L)
                         )
@@ -949,6 +965,8 @@ object HomePaymentWidgetStore {
         put("pMsg", rec.printerMessage)
         put("pOk", rec.printedSuccessfully)
         put("lpPct", rec.latePenaltyPercent)
+        put("lpRate", rec.latePenaltyRatePercent)
+        put("lpPer", rec.latePenaltyPeriodsApplied)
         put("lpAmt", rec.latePenaltyAmount)
         put("lpAt", rec.latePenaltyAppliedAtMillis)
     }.toString()
@@ -996,6 +1014,8 @@ object HomePaymentWidgetStore {
             printerMessage = o.optString("pMsg", ""),
             printedSuccessfully = o.optBoolean("pOk", false),
             latePenaltyPercent = o.optLong("lpPct", 10L),
+            latePenaltyRatePercent = o.optDouble("lpRate", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+            latePenaltyPeriodsApplied = o.optLong("lpPer", 0L),
             latePenaltyAmount = o.optLong("lpAmt", 0L),
             latePenaltyAppliedAtMillis = o.optLong("lpAt", 0L)
         )

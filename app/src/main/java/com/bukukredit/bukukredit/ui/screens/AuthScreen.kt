@@ -92,6 +92,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -1428,17 +1429,11 @@ private fun AuthAuroraLedgerBackdrop(
     val goldGlow = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
     val tealGlow = if (isDark) Color(0xFF14B8A6) else Color(0xFF2D6A4F)
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val driftX = cos(phase) * w * 0.045f
-        val driftY = sin(phase) * h * 0.028f
-        val driftAltX = sin(phase * 0.7f + 1.1f) * w * 0.055f
-        val driftAltY = cos(phase * 0.8f + 0.5f) * h * 0.024f
-
-        // Deep vibrant base gradient
-        drawRect(
-            brush = Brush.verticalGradient(
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val baseBrush = Brush.verticalGradient(
                 colors = if (isDark) {
                     listOf(
                         AuthWarmPalette.bgDarkOuter,
@@ -1455,153 +1450,163 @@ private fun AuthAuroraLedgerBackdrop(
                     )
                 }
             )
-        )
-
-        // Top luminous emerald aurora orb
-        drawCircle(
-            brush = Brush.radialGradient(
+            val orb1Radius = (w * 0.72f).coerceAtLeast(1f)
+            val orb2Radius = (w * 0.52f).coerceAtLeast(1f)
+            val orb3Radius = (w * 0.76f).coerceAtLeast(1f)
+            val orb4Radius = (w * 0.56f).coerceAtLeast(1f)
+            val orb1Brush = Brush.radialGradient(
                 colors = listOf(
                     emeraldGlow.copy(alpha = if (isDark) 0.34f else 0.24f),
                     mintGlow.copy(alpha = if (isDark) 0.14f else 0.10f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.26f + driftX, h * 0.13f + driftY),
-                radius = w * 0.72f
-            ),
-            radius = w * 0.72f,
-            center = Offset(w * 0.26f + driftX, h * 0.13f + driftY)
-        )
-
-        // Top-right warm gold accent glow
-        drawCircle(
-            brush = Brush.radialGradient(
+                center = Offset.Zero,
+                radius = orb1Radius
+            )
+            val orb2Brush = Brush.radialGradient(
                 colors = listOf(
                     goldGlow.copy(alpha = if (isDark) 0.20f else 0.16f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.84f - driftAltX, h * 0.18f - driftAltY),
-                radius = w * 0.52f
-            ),
-            radius = w * 0.52f,
-            center = Offset(w * 0.84f - driftAltX, h * 0.18f - driftAltY)
-        )
-
-        // Bottom teal-emerald horizon glow
-        drawCircle(
-            brush = Brush.radialGradient(
+                center = Offset.Zero,
+                radius = orb2Radius
+            )
+            val orb3Brush = Brush.radialGradient(
                 colors = listOf(
                     tealGlow.copy(alpha = if (isDark) 0.34f else 0.24f),
                     emeraldGlow.copy(alpha = if (isDark) 0.14f else 0.09f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.74f - driftX, h * 0.88f - driftY),
-                radius = w * 0.76f
-            ),
-            radius = w * 0.76f,
-            center = Offset(w * 0.74f - driftX, h * 0.88f - driftY)
-        )
-
-        // Bottom-left soft gold-mint bloom
-        drawCircle(
-            brush = Brush.radialGradient(
+                center = Offset.Zero,
+                radius = orb3Radius
+            )
+            val orb4Brush = Brush.radialGradient(
                 colors = listOf(
                     goldGlow.copy(alpha = if (isDark) 0.16f else 0.14f),
                     mintGlow.copy(alpha = if (isDark) 0.12f else 0.08f),
                     Color.Transparent
                 ),
-                center = Offset(w * 0.18f + driftAltX, h * 0.84f + driftAltY),
-                radius = w * 0.56f
-            ),
-            radius = w * 0.56f,
-            center = Offset(w * 0.18f + driftAltX, h * 0.84f + driftAltY)
-        )
-
-        // Sweeping top aurora wave ribbon
-        val topWave = Path().apply {
-            moveTo(0f, h * 0.22f)
-            cubicTo(
-                w * 0.30f, h * 0.11f + driftY * 1.4f,
-                w * 0.68f, h * 0.29f - driftAltY * 1.2f,
-                w, h * 0.16f
+                center = Offset.Zero,
+                radius = orb4Radius
             )
-            lineTo(w, 0f)
-            lineTo(0f, 0f)
-            close()
-        }
-        drawPath(
-            path = topWave,
-            brush = Brush.verticalGradient(
+            val topWaveBrush = Brush.verticalGradient(
                 colors = listOf(
                     mintGlow.copy(alpha = if (isDark) 0.14f else 0.16f),
                     Color.Transparent
                 ),
                 startY = 0f,
-                endY = h * 0.30f
+                endY = (h * 0.30f).coerceAtLeast(1f)
             )
-        )
-
-        // Sweeping bottom aurora wave ribbon
-        val bottomWave = Path().apply {
-            moveTo(0f, h * 0.83f)
-            cubicTo(
-                w * 0.32f, h * 0.73f - driftY * 1.3f,
-                w * 0.72f, h * 0.90f + driftAltY * 1.2f,
-                w, h * 0.78f
-            )
-            lineTo(w, h)
-            lineTo(0f, h)
-            close()
-        }
-        drawPath(
-            path = bottomWave,
-            brush = Brush.verticalGradient(
+            val bottomWaveBrush = Brush.verticalGradient(
                 colors = listOf(
                     Color.Transparent,
                     emeraldGlow.copy(alpha = if (isDark) 0.16f else 0.18f)
                 ),
                 startY = h * 0.72f,
-                endY = h
+                endY = h.coerceAtLeast(1f)
             )
-        )
-
-        // Delicate decorative curved orbital arcs at top and bottom for depth
-        drawCircle(
-            color = mintGlow.copy(alpha = if (isDark) 0.11f else 0.14f),
-            radius = w * 0.62f,
-            center = Offset(w * 0.50f + driftX * 0.4f, -h * 0.04f),
-            style = Stroke(width = 1.2.dp.toPx())
-        )
-        drawCircle(
-            color = goldGlow.copy(alpha = if (isDark) 0.09f else 0.12f),
-            radius = w * 0.46f,
-            center = Offset(w * 0.50f - driftAltX * 0.4f, -h * 0.02f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-        drawCircle(
-            color = mintGlow.copy(alpha = if (isDark) 0.11f else 0.14f),
-            radius = w * 0.64f,
-            center = Offset(w * 0.50f - driftX * 0.4f, h * 1.04f),
-            style = Stroke(width = 1.2.dp.toPx())
-        )
-
-        // Gentle floating bokeh accents
-        val bokehDots = listOf(
-            Triple(0.16f, 0.16f, 5.dp.toPx()),
-            Triple(0.78f, 0.12f, 4.dp.toPx()),
-            Triple(0.86f, 0.26f, 3.dp.toPx()),
-            Triple(0.14f, 0.78f, 4.dp.toPx()),
-            Triple(0.82f, 0.85f, 5.5.dp.toPx()),
-            Triple(0.48f, 0.90f, 3.5.dp.toPx())
-        )
-        bokehDots.forEachIndexed { index, (fx, fy, radiusPx) ->
-            val bobY = sin(phase + index * 1.15f) * 8.dp.toPx()
-            val dotColor = if (index % 2 == 0) mintGlow else goldGlow
-            drawCircle(
-                color = dotColor.copy(alpha = if (isDark) 0.28f else 0.34f),
-                radius = radiusPx,
-                center = Offset(w * fx, h * fy + bobY)
+            val topWavePath = Path()
+            val bottomWavePath = Path()
+            val stroke12 = Stroke(width = 1.2.dp.toPx())
+            val stroke10 = Stroke(width = 1.dp.toPx())
+            val arcMintColor = mintGlow.copy(alpha = if (isDark) 0.11f else 0.14f)
+            val arcGoldColor = goldGlow.copy(alpha = if (isDark) 0.09f else 0.12f)
+            val dotMintColor = mintGlow.copy(alpha = if (isDark) 0.28f else 0.34f)
+            val dotGoldColor = goldGlow.copy(alpha = if (isDark) 0.28f else 0.34f)
+            val bokehFx = floatArrayOf(0.16f, 0.78f, 0.86f, 0.14f, 0.82f, 0.48f)
+            val bokehFy = floatArrayOf(0.16f, 0.12f, 0.26f, 0.78f, 0.85f, 0.90f)
+            val bokehR = floatArrayOf(
+                5.dp.toPx(), 4.dp.toPx(), 3.dp.toPx(),
+                4.dp.toPx(), 5.5.dp.toPx(), 3.5.dp.toPx()
             )
+            val bobAmp = 8.dp.toPx()
+
+            onDrawBehind {
+                val p = phase
+                val driftX = cos(p) * w * 0.045f
+                val driftY = sin(p) * h * 0.028f
+                val driftAltX = sin(p * 0.7f + 1.1f) * w * 0.055f
+                val driftAltY = cos(p * 0.8f + 0.5f) * h * 0.024f
+
+                drawRect(brush = baseBrush)
+
+                val cx1 = w * 0.26f + driftX
+                val cy1 = h * 0.13f + driftY
+                drawContext.transform.translate(cx1, cy1)
+                drawCircle(brush = orb1Brush, radius = orb1Radius, center = Offset.Zero)
+                drawContext.transform.translate(-cx1, -cy1)
+
+                val cx2 = w * 0.84f - driftAltX
+                val cy2 = h * 0.18f - driftAltY
+                drawContext.transform.translate(cx2, cy2)
+                drawCircle(brush = orb2Brush, radius = orb2Radius, center = Offset.Zero)
+                drawContext.transform.translate(-cx2, -cy2)
+
+                val cx3 = w * 0.74f - driftX
+                val cy3 = h * 0.88f - driftY
+                drawContext.transform.translate(cx3, cy3)
+                drawCircle(brush = orb3Brush, radius = orb3Radius, center = Offset.Zero)
+                drawContext.transform.translate(-cx3, -cy3)
+
+                val cx4 = w * 0.18f + driftAltX
+                val cy4 = h * 0.84f + driftAltY
+                drawContext.transform.translate(cx4, cy4)
+                drawCircle(brush = orb4Brush, radius = orb4Radius, center = Offset.Zero)
+                drawContext.transform.translate(-cx4, -cy4)
+
+                topWavePath.reset()
+                topWavePath.moveTo(0f, h * 0.22f)
+                topWavePath.cubicTo(
+                    w * 0.30f, h * 0.11f + driftY * 1.4f,
+                    w * 0.68f, h * 0.29f - driftAltY * 1.2f,
+                    w, h * 0.16f
+                )
+                topWavePath.lineTo(w, 0f)
+                topWavePath.lineTo(0f, 0f)
+                topWavePath.close()
+                drawPath(path = topWavePath, brush = topWaveBrush)
+
+                bottomWavePath.reset()
+                bottomWavePath.moveTo(0f, h * 0.83f)
+                bottomWavePath.cubicTo(
+                    w * 0.32f, h * 0.73f - driftY * 1.3f,
+                    w * 0.72f, h * 0.90f + driftAltY * 1.2f,
+                    w, h * 0.78f
+                )
+                bottomWavePath.lineTo(w, h)
+                bottomWavePath.lineTo(0f, h)
+                bottomWavePath.close()
+                drawPath(path = bottomWavePath, brush = bottomWaveBrush)
+
+                drawCircle(
+                    color = arcMintColor,
+                    radius = w * 0.62f,
+                    center = Offset(w * 0.50f + driftX * 0.4f, -h * 0.04f),
+                    style = stroke12
+                )
+                drawCircle(
+                    color = arcGoldColor,
+                    radius = w * 0.46f,
+                    center = Offset(w * 0.50f - driftAltX * 0.4f, -h * 0.02f),
+                    style = stroke10
+                )
+                drawCircle(
+                    color = arcMintColor,
+                    radius = w * 0.64f,
+                    center = Offset(w * 0.50f - driftX * 0.4f, h * 1.04f),
+                    style = stroke12
+                )
+
+                for (index in bokehFx.indices) {
+                    val bobY = sin(p + index * 1.15f) * bobAmp
+                    drawCircle(
+                        color = if (index % 2 == 0) dotMintColor else dotGoldColor,
+                        radius = bokehR[index],
+                        center = Offset(w * bokehFx[index], h * bokehFy[index] + bobY)
+                    )
+                }
+            }
         }
-    }
+    )
 }
 

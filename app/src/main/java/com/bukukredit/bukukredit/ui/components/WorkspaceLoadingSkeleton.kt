@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -127,28 +128,38 @@ fun WorkspaceLoadingSkeleton(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // Soft luminous emerald-gold halo ring expanding outward smoothly (zero dark boxes)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val baseRadius = size.minDimension * 0.34f
-                val maxRadius = size.minDimension * 0.49f
-                val ringRadius = baseRadius + (maxRadius - baseRadius) * haloExpand
-                val ringAlpha = (1f - haloExpand) * 0.42f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFF4ADE80).copy(alpha = 0.22f),
-                            Color(0xFFF59E0B).copy(alpha = 0.08f),
-                            Color.Transparent
+            // Soft luminous emerald-gold halo ring expanding outward smoothly (cached gradient shader, zero per-frame allocation)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val baseRadius = size.minDimension * 0.34f
+                        val maxRadius = size.minDimension * 0.49f
+                        val glowRadius = size.minDimension * 0.46f
+                        val strokeStyle = Stroke(width = 2.dp.toPx())
+                        val glowBrush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF4ADE80).copy(alpha = 0.22f),
+                                Color(0xFFF59E0B).copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            radius = glowRadius.coerceAtLeast(1f)
                         )
-                    ),
-                    radius = size.minDimension * 0.46f
-                )
-                drawCircle(
-                    color = Color(0xFF6EE7B7).copy(alpha = ringAlpha),
-                    radius = ringRadius,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            }
+                        onDrawBehind {
+                            val ringRadius = baseRadius + (maxRadius - baseRadius) * haloExpand
+                            val ringAlpha = (1f - haloExpand) * 0.42f
+                            drawCircle(
+                                brush = glowBrush,
+                                radius = glowRadius
+                            )
+                            drawCircle(
+                                color = Color(0xFF6EE7B7).copy(alpha = ringAlpha),
+                                radius = ringRadius,
+                                style = strokeStyle
+                            )
+                        }
+                    }
+            )
 
             // Rounded-square emerald BukuKredit icon emblem
             Box(

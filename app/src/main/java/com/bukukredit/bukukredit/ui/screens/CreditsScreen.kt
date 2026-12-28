@@ -752,6 +752,7 @@ fun CreditsScreen(
     payDialogCredit?.let { target ->
         PayInstallmentDialog(
             credit = target,
+            calculatorRates = calculatorRates,
             onDismiss = {
                 payDialogCredit = null
                 onClearInitialActions()
@@ -786,6 +787,7 @@ fun CreditsScreen(
             linkedCustomer = linkedCustomer,
             payments = creditPayments,
             storeProfile = data.profile,
+            calculatorRates = calculatorRates,
             canDelete = data.permissions.canDeleteRecords,
             canEditCreditDetail = data.currentRole == WorkspaceRole.SUPER_USER,
             canEditAgreement = data.permissions.canEditAgreement,
@@ -1028,13 +1030,16 @@ private fun CreditContractCard(
                     }
                     if (credit.hasAppliedLatePenalty()) {
                         Spacer(modifier = Modifier.height(3.dp))
+                        val rateLabel = credit.formattedLatePenaltyRateLabel()
+                        val periods = credit.effectiveLatePenaltyPeriodsApplied()
+                        val unitShort = com.bukukredit.bukukredit.data.model.LatePenaltyEngine.periodUnitShort(credit.frequencyEnum())
                         Surface(
                             color = LedgerTokens.OutflowBg,
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.testTag("credit_late_penalty_badge_${credit.id}")
                         ) {
                             Text(
-                                text = "+Denda Otomatis ${credit.latePenaltyPercent}% (${FormatUtils.formatRupiah(credit.latePenaltyAmount)})",
+                                text = "+Denda $rateLabel ($periods $unitShort • ${FormatUtils.formatRupiah(credit.latePenaltyAmount)})",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = LedgerTokens.OutflowRed,

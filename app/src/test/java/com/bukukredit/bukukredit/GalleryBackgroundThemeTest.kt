@@ -302,10 +302,10 @@ class GalleryBackgroundThemeTest {
     }
 
     @Test
-    fun `app version 2_42_0 and upgraded security, error, and health engines work cleanly`() {
+    fun `app version 2_43_0 and upgraded security, stability, anti-flicker, and health engines work cleanly`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals(58, BuildConfig.VERSION_CODE)
-        assertEquals("2.42.0", BuildConfig.VERSION_NAME)
+        assertEquals(59, BuildConfig.VERSION_CODE)
+        assertEquals("2.43.0", BuildConfig.VERSION_NAME)
 
         AppIntelligenceGuardian.init(context)
         val sanitized = AppIntelligenceGuardian.sanitizeUserInput(
@@ -327,8 +327,13 @@ class GalleryBackgroundThemeTest {
             forcePolicyRefresh = false
         )
         assertTrue(
-            "Expected v2026.2.42 policy version, got ${securityReport.policyVersion}",
-            securityReport.policyVersion.startsWith("v2026.2.42.")
+            "Expected v2026.2.43 policy version, got ${securityReport.policyVersion}",
+            securityReport.policyVersion.startsWith("v2026.2.43.")
         )
+
+        // Verify synchronous wallpaper LRU cache peek and memory trim safety
+        StudioWallpaperManager.clearMemoryCache()
+        assertEquals(null, StudioWallpaperManager.peekCachedBackdropState("", false))
+        StudioWallpaperManager.trimMemoryCache()
     }
 }

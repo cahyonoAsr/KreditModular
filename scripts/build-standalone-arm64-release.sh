@@ -25,7 +25,12 @@ fi
 
 echo "==> BukuKredit Standalone Release APK (arm64-v8a ABI Split + R8 Shrinking + Official Key): v${VERSION_NAME} (Build ${VERSION_CODE})"
 
-./gradlew :app:assembleRelease -PenableArm64ApkSplit=true --console=plain --stacktrace
+GRADLE_ARGS=(-PenableArm64ApkSplit=true --console=plain --stacktrace)
+if [[ "${CI:-}" == "true" ]]; then
+  GRADLE_ARGS+=(--no-daemon)
+fi
+
+./gradlew :app:assembleRelease "${GRADLE_ARGS[@]}"
 
 OUT_DIR="app/build/outputs/apk/release"
 SRC_APK="${OUT_DIR}/app-arm64-v8a-release.apk"
@@ -64,7 +69,7 @@ unzip -tq "$OUT_APK"
 # 1. Verify Official Release APK signature
 if [[ -n "$BT_DIR" && -x "$BT_DIR/apksigner" ]]; then
   echo "==> Verifikasi tanda tangan Release APK ($BT_DIR/apksigner)"
-  "$BT_DIR/apksigner" verify --print-certs "$OUT_APK"
+  "$BT_DIR/apksigner" verify --verbose --print-certs "$OUT_APK"
 else
   echo "WARNING: apksigner tidak ditemukan di ANDROID_HOME/build-tools, melewati verifikasi tanda tangan." >&2
 fi
@@ -82,16 +87,28 @@ if [[ -n "$BT_DIR" && -x "$BT_DIR/zipalign" ]]; then
   fi
 fi
 
-# 3. Verify APK badging (package name & non-debuggable)
+# 3. Verify APK badging (package name, versionCode, versionName & non-debuggable)
 if [[ -n "$BT_DIR" && -x "$BT_DIR/aapt2" ]]; then
   echo "==> Verifikasi metadata APK ($BT_DIR/aapt2)"
   BADGING="$("$BT_DIR/aapt2" dump badging "$OUT_APK")"
   echo "$BADGING" | head -n 3
+  if ! echo "$BADGING" | grep -q "package: name='com.bukukredit.bukukredit'"; then
+    echo "ERROR: Package name APK tidak cocok dengan com.bukukredit.bukukredit!" >&2
+    exit 1
+  fi
+  if ! echo "$BADGING" | grep -q "versionCode='${VERSION_CODE}'"; then
+    echo "ERROR: versionCode APK tidak cocok dengan ${VERSION_CODE}!" >&2
+    exit 1
+  fi
+  if ! echo "$BADGING" | grep -q "versionName='${VERSION_NAME}'"; then
+    echo "ERROR: versionName APK tidak cocok dengan ${VERSION_NAME}!" >&2
+    exit 1
+  fi
   if echo "$BADGING" | grep -q "application-debuggable"; then
     echo "ERROR: APK Release masih memiliki flag application-debuggable!" >&2
     exit 1
   fi
-  echo "==> APK Release terkonfirmasi non-debuggable."
+  echo "==> APK Release terkonfirmasi v${VERSION_NAME} (Build ${VERSION_CODE}), non-debuggable."
 fi
 
 # 4. Verify merged manifest stays clean (non-debuggable, no prohibited foreground service)
@@ -107,10 +124,15 @@ if [[ -f "$MERGED_MANIFEST" ]]; then
   echo "==> Merged manifest Release bersih (non-debuggable, tanpa FOREGROUND_SERVICE)."
 fi
 
-# 5. Strictly verify ABI Split purity: ONLY arm64-v8a native libs allowed!
-if unzip -l "$OUT_APK" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64|mips)/" >/dev/null; then
+# 5. Strictly verify ABI Split purity & hygiene: ONLY arm64-v8a native libs allowed!
+APK_LISTING="$(unzip -l "$OUT_APK")"
+if echo "$APK_LISTING" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64|mips)/" >/dev/null; then
   echo "ERROR: Ditemukan native library non-arm64-v8a di dalam Standalone arm64-v8a APK!" >&2
-  unzip -l "$OUT_APK" | grep -E "lib/.*\.so$" || true
+  echo "$APK_LISTING" | grep -E "lib/.*\.so$" || true
+  exit 1
+fi
+if echo "$APK_LISTING" | grep -E "META-INF/version-control-info\.textproto|DebugProbesKt\.bin" >/dev/null; then
+  echo "ERROR: Ditemukan metadata VCS atau DebugProbesKt.bin pada Release APK!" >&2
   exit 1
 fi
 echo "==> Verifikasi ABI Split arm64-v8a: OK (bebas armeabi-v7a, x86, x86_64)."
@@ -118,6 +140,11 @@ echo "==> Verifikasi ABI Split arm64-v8a: OK (bebas armeabi-v7a, x86, x86_64)."
 # 6. Verify R8 shrinking mapping.txt was generated and archive mapping files
 if [[ ! -s "$MAPPING_TXT" ]]; then
   echo "ERROR: R8 mapping.txt tidak ditemukan atau kosong di $MAPPING_TXT!" >&2
+  exit 1
+fi
+MAPPING_LINES="$(wc -l < "$MAPPING_TXT" | tr -d ' ')"
+if [[ "$MAPPING_LINES" -lt 100 ]]; then
+  echo "ERROR: R8 mapping.txt terlalu kecil (${MAPPING_LINES} baris) — pastikan R8 obfuscation aktif!" >&2
   exit 1
 fi
 
@@ -130,7 +157,7 @@ for f in mapping.txt seeds.txt usage.txt configuration.txt resources.txt; do
 done
 if [[ ${#FILES_TO_ZIP[@]} -gt 0 ]]; then
   (cd "$MAPPING_DIR" && zip -q -9 "${ROOT_DIR}/${MAPPING_ZIP}" "${FILES_TO_ZIP[@]}")
-  echo "==> Arsip mapping R8 Release tersimpan: $MAPPING_ZIP ($(du -h "$MAPPING_ZIP" | cut -f1))"
+  echo "==> Arsip mapping R8 Release tersimpan: $MAPPING_ZIP ($(du -h "$MAPPING_ZIP" | cut -f1), ${MAPPING_LINES} baris mapping)"
 fi
 
 # 7. Generate SHA-256 checksum
@@ -138,7 +165,11 @@ sha256sum "$OUT_APK" | tee "$SHA_FILE"
 
 echo "==> Ringkasan Isi & Ukuran Standalone Release APK (arm64-v8a)"
 APK_BYTES="$(wc -c < "$OUT_APK" | tr -d ' ')"
-DEX_COUNT="$(unzip -l "$OUT_APK" | grep -cE 'classes[0-9]*\.dex$' || true)"
-echo "APK: $OUT_APK (${APK_BYTES} bytes / $(du -h "$OUT_APK" | cut -f1), DEX files: ${DEX_COUNT})"
-unzip -l "$OUT_APK" | grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof" || true
+DEX_COUNT="$(echo "$APK_LISTING" | grep -cE 'classes[0-9]*\.dex$' || true)"
+if [[ "$DEX_COUNT" -lt 1 ]]; then
+  echo "ERROR: Tidak ditemukan file classes.dex di dalam Standalone Release APK!" >&2
+  exit 1
+fi
+echo "APK: $OUT_APK (${APK_BYTES} bytes / $(du -h "$OUT_APK" | cut -f1), DEX files: ${DEX_COUNT}, R8 mapping lines: ${MAPPING_LINES})"
+echo "$APK_LISTING" | grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof" || true
 echo "==> Selesai: BukuKredit v${VERSION_NAME} (Build ${VERSION_CODE}) — Standalone arm64-v8a Release"

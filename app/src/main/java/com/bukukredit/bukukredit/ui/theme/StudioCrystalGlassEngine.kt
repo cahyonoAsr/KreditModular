@@ -106,11 +106,53 @@ object StudioWallpaperManager {
     private const val BLUR_TARGET_WIDTH = 180
     private const val BLUR_RADIUS = 16
 
+    private const val MAX_CACHED_BACKDROPS = 3
+    private val backdropCacheLock = Any()
+    private val backdropCache = object : LinkedHashMap<String, CrystalBackdropState>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CrystalBackdropState>?): Boolean {
+            return size > MAX_CACHED_BACKDROPS
+        }
+    }
+
     @Volatile
     private var cachedKey: String = ""
 
     @Volatile
     private var cachedState: CrystalBackdropState? = null
+
+    fun peekCachedBackdropState(
+        customImagePath: String,
+        isDark: Boolean,
+        nuanceStyle: AppNuanceStyle = AppNuanceStyle.NOVA_STUDIO
+    ): CrystalBackdropState? {
+        val cleanPath = customImagePath.trim()
+        val keyWithCtx = "$cleanPath|$isDark|${nuanceStyle.name}|true"
+        val keyNoCtx = "$cleanPath|$isDark|${nuanceStyle.name}|false"
+        synchronized(backdropCacheLock) {
+            return backdropCache[keyWithCtx] ?: backdropCache[keyNoCtx]
+        }
+    }
+
+    fun trimMemoryCache() {
+        synchronized(backdropCacheLock) {
+            if (backdropCache.size > 1) {
+                val keepKey = cachedKey
+                val keepVal = cachedState
+                backdropCache.clear()
+                if (keepKey.isNotBlank() && keepVal != null) {
+                    backdropCache[keepKey] = keepVal
+                }
+            }
+        }
+    }
+
+    fun clearMemoryCache() {
+        synchronized(backdropCacheLock) {
+            backdropCache.clear()
+            cachedKey = ""
+            cachedState = null
+        }
+    }
 
     private fun hsvToComposeColor(hue: Float, sat: Float, value: Float): Color {
         val wrappedHue = ((hue % 360f) + 360f) % 360f
@@ -578,8 +620,7 @@ object StudioWallpaperManager {
                 }
             }
 
-            cachedKey = ""
-            cachedState = null
+            clearMemoryCache()
 
             currentAppearance.copy(
                 customBackgroundImagePath = outFile.absolutePath,
@@ -607,8 +648,7 @@ object StudioWallpaperManager {
             val bgDir = File(context.applicationContext.filesDir, BG_DIR_NAME)
             bgDir.listFiles()?.forEach { runCatching { it.delete() } }
         }
-        cachedKey = ""
-        cachedState = null
+        clearMemoryCache()
     }
 
     private fun decodeBundledRegentBackdrop(context: Context, isDark: Boolean): Bitmap? {
@@ -657,7 +697,13 @@ object StudioWallpaperManager {
         val cleanPath = customImagePath.trim()
         val hasCtx = context != null
         val key = "$cleanPath|$isDark|${nuanceStyle.name}|$hasCtx"
-        cachedState?.takeIf { cachedKey == key }?.let { return@withContext it }
+        synchronized(backdropCacheLock) {
+            backdropCache[key]
+        }?.let { hit ->
+            cachedKey = key
+            cachedState = hit
+            return@withContext hit
+        }
 
         val sharpBitmap: Bitmap?
         val isCustom: Boolean
@@ -721,6 +767,9 @@ object StudioWallpaperManager {
             accentColor = accent,
             secondaryAccentColor = secondaryAccent
         )
+        synchronized(backdropCacheLock) {
+            backdropCache[key] = state
+        }
         cachedKey = key
         cachedState = state
         state
@@ -1258,6 +1307,9 @@ private class CrystalGlassBlurNode(
     private var lastClipR: Float = -1f
     private var cachedGlazeBrush: Brush? = null
     private var cachedRimBrush: Brush? = null
+    private var cachedLiquidDomeBrush: Brush? = null
+    private var cachedLiquidMeniscusBrush: Brush? = null
+    private var cachedLiquidDispersionBrush: Brush? = null
     private var lastBrushW: Float = -1f
     private var lastBrushH: Float = -1f
     private var lastBrushDark: Boolean = false
@@ -1269,8 +1321,8 @@ private class CrystalGlassBlurNode(
     override fun onPlaced(coordinates: LayoutCoordinates) {
         if (!coordinates.isAttached || TabTransitionGate.isTransitioning) return
         val pos = coordinates.positionInWindow()
-        // Only invalidate draw when shifted by >= 6px to prevent micro-jitter work during fast scroll
-        if (abs(pos.x - windowX) >= 6f || abs(pos.y - windowY) >= 6f) {
+        // Smooth 1.5px threshold prevents visible 6px step-flicker in frosted/liquid glass during scroll
+        if (abs(pos.x - windowX) >= 1.5f || abs(pos.y - windowY) >= 1.5f) {
             windowX = pos.x
             windowY = pos.y
             invalidateDraw()
@@ -1437,6 +1489,29 @@ private class CrystalGlassBlurNode(
                 start = Offset.Zero,
                 end = Offset(w, h)
             )
+            if (isLiquid) {
+                cachedLiquidDomeBrush = Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = if (isDark) 0.24f else 0.50f),
+                    0.55f to Color.White.copy(alpha = if (isDark) 0.05f else 0.12f),
+                    1.0f to Color.Transparent
+                )
+                cachedLiquidMeniscusBrush = Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = if (isDark) 0.34f else 0.78f),
+                    0.30f to Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.14f else 0.18f),
+                    0.72f to Color.Black.copy(alpha = if (isDark) 0.38f else 0.14f),
+                    1.0f to Color.White.copy(alpha = if (isDark) 0.26f else 0.62f)
+                )
+                cachedLiquidDispersionBrush = Brush.horizontalGradient(
+                    0.0f to Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.18f else 0.20f),
+                    0.16f to Color.Transparent,
+                    0.84f to Color.Transparent,
+                    1.0f to Color(0xFFC4B5FD).copy(alpha = if (isDark) 0.16f else 0.18f)
+                )
+            } else {
+                cachedLiquidDomeBrush = null
+                cachedLiquidMeniscusBrush = null
+                cachedLiquidDispersionBrush = null
+            }
             lastBrushW = w
             lastBrushH = h
             lastBrushDark = isDark
@@ -1553,49 +1628,41 @@ private class CrystalGlassBlurNode(
             // 2) Single merged glass glaze + luminous top specular highlight pass
             cachedGlazeBrush?.let { drawRect(brush = it) }
 
-            // 2B) Signature 3D Curved Meniscus Inner Refraction Bevel & Prismatic Dispersion for Liquid Glass
+            // 2B) Signature 3D Curved Meniscus Inner Refraction Bevel & Prismatic Dispersion for Liquid Glass (cached brushes)
             if (isLiquid && drawCrystalRim) {
                 val domeH = (h * 0.36f).coerceAtMost(36.dp.toPx())
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = if (isDark) 0.24f else 0.50f),
-                        0.55f to Color.White.copy(alpha = if (isDark) 0.05f else 0.12f),
-                        1.0f to Color.Transparent
-                    ),
-                    topLeft = Offset(w * 0.03f, 1.dp.toPx()),
-                    size = Size(w * 0.94f, domeH),
-                    cornerRadius = CornerRadius((rPx * 0.85f).coerceAtLeast(0f), (rPx * 0.85f).coerceAtLeast(0f))
-                )
+                cachedLiquidDomeBrush?.let { domeBrush ->
+                    drawRoundRect(
+                        brush = domeBrush,
+                        topLeft = Offset(w * 0.03f, 1.dp.toPx()),
+                        size = Size(w * 0.94f, domeH),
+                        cornerRadius = CornerRadius((rPx * 0.85f).coerceAtLeast(0f), (rPx * 0.85f).coerceAtLeast(0f))
+                    )
+                }
 
                 val meniscusStrokePx = 3.2.dp.toPx()
                 val meniscusInset = 2.2.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = if (isDark) 0.34f else 0.78f),
-                        0.30f to Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.14f else 0.18f),
-                        0.72f to Color.Black.copy(alpha = if (isDark) 0.38f else 0.14f),
-                        1.0f to Color.White.copy(alpha = if (isDark) 0.26f else 0.62f)
-                    ),
-                    topLeft = Offset(meniscusInset, meniscusInset),
-                    size = Size(
-                        (w - meniscusInset * 2f).coerceAtLeast(0f),
-                        (h - meniscusInset * 2f).coerceAtLeast(0f)
-                    ),
-                    cornerRadius = CornerRadius((rPx - meniscusInset).coerceAtLeast(0f), (rPx - meniscusInset).coerceAtLeast(0f)),
-                    style = Stroke(width = meniscusStrokePx)
-                )
+                cachedLiquidMeniscusBrush?.let { meniscusBrush ->
+                    drawRoundRect(
+                        brush = meniscusBrush,
+                        topLeft = Offset(meniscusInset, meniscusInset),
+                        size = Size(
+                            (w - meniscusInset * 2f).coerceAtLeast(0f),
+                            (h - meniscusInset * 2f).coerceAtLeast(0f)
+                        ),
+                        cornerRadius = CornerRadius((rPx - meniscusInset).coerceAtLeast(0f), (rPx - meniscusInset).coerceAtLeast(0f)),
+                        style = Stroke(width = meniscusStrokePx)
+                    )
+                }
 
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        0.0f to Color(0xFF7DD3FC).copy(alpha = if (isDark) 0.18f else 0.20f),
-                        0.16f to Color.Transparent,
-                        0.84f to Color.Transparent,
-                        1.0f to Color(0xFFC4B5FD).copy(alpha = if (isDark) 0.16f else 0.18f)
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(w, h),
-                    cornerRadius = CornerRadius(rPx, rPx)
-                )
+                cachedLiquidDispersionBrush?.let { dispBrush ->
+                    drawRoundRect(
+                        brush = dispBrush,
+                        topLeft = Offset.Zero,
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(rPx, rPx)
+                    )
+                }
             }
         }
 

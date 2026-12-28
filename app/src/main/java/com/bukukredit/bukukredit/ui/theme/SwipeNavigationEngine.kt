@@ -840,9 +840,16 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
         }
     }
 
-    // Ensure currentTab is always mounted synchronously during composition before Layout runs
-    if (currentTab !in mountedTabs) {
-        mountedTabs.add(currentTab)
+    // Persist newly selected tab cleanly via SideEffect (never mutate SnapshotStateList mid-composition)
+    val tabsToRender = if (currentTab in mountedTabs) {
+        mountedTabs.toList()
+    } else {
+        mountedTabs + currentTab
+    }
+    androidx.compose.runtime.SideEffect {
+        if (currentTab !in mountedTabs) {
+            mountedTabs.add(currentTab)
+        }
     }
 
     // Stagger-mount ONLY the 2 immediate neighbor tabs well after initial SurfaceSyncGroup completes
@@ -937,7 +944,7 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
                 .fillMaxSize()
                 .clipToBounds(),
             content = {
-                for (tab in mountedTabs) {
+                for (tab in tabsToRender) {
                     key(tab) {
                         val realIdx = allTabs.indexOf(tab)
                         Box(
@@ -988,7 +995,7 @@ fun <T : Enum<T>> HorizontalSwipeNavigationEngine(
 
             val placeablesByTabIndex = arrayOfNulls<Placeable>(tabCount)
             for (i in measurables.indices) {
-                val tab = mountedTabs.getOrNull(i) ?: continue
+                val tab = tabsToRender.getOrNull(i) ?: continue
                 val realIdx = allTabs.indexOf(tab)
                 if (realIdx in 0 until tabCount) {
                     placeablesByTabIndex[realIdx] = measurables[i].measure(constraints)

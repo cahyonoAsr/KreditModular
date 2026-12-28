@@ -149,9 +149,9 @@ fun CalculatorRateSettingsCard(
                 )
                 Text(
                     text = if (isAiPinActive) {
-                        "Bunga di Kalkulator terkunci. Perubahan bunga masuk Proteksi Transaksi Sensitif dan otomatis meminta PIN Keamanan 6 Digit (PIN AI)."
+                        "Tarif bunga Kalkulator sekaligus menjadi acuan denda keterlambatan otomatis (Harian/Mingguan/Bulanan) lewat jatuh tempo akhir. Perubahan masuk Proteksi Transaksi Sensitif (PIN AI)."
                     } else {
-                        "Bunga di Kalkulator terkunci. Aktifkan PIN Keamanan 6 Digit di menu Keamanan AI agar perubahan bunga otomatis meminta verifikasi PIN AI."
+                        "Tarif bunga Kalkulator sekaligus menjadi acuan denda keterlambatan otomatis (Harian/Mingguan/Bulanan) lewat jatuh tempo akhir. Aktifkan PIN AI 6 Digit untuk proteksi perubahan."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface

@@ -167,6 +167,8 @@ object WidgetPaymentProcessor {
             "Bayar via Widget"
         }
 
+        val calculatorRates = com.bukukredit.bukukredit.data.preferences.AppCustomizationStore(appCtx).calculatorRatesFlow.value
+
         val payResult = repository.recordInstallmentPayment(
             userId = targetUserId,
             ownerAccountId = ownerAccountId,
@@ -175,7 +177,8 @@ object WidgetPaymentProcessor {
             paymentMethod = state.paymentMethod,
             notes = noteText,
             recordedByAccountId = wsCtx.actorAccountId,
-            actorNameOverride = wsCtx.actorDisplayName
+            actorNameOverride = wsCtx.actorDisplayName,
+            calculatorRates = calculatorRates
         )
 
         val entry = payResult.getOrElse { err ->
@@ -194,7 +197,7 @@ object WidgetPaymentProcessor {
 
         val hydratedCtx = hydrateStoreProfileFromFirestore(appCtx, db, wsCtx.copy(workspaceId = targetUserId))
         val profile = hydratedCtx.toReceiptProfile()
-        val baseContractAfterPenalty = LatePenaltyEngine.evaluate(contract)?.let { calc ->
+        val baseContractAfterPenalty = LatePenaltyEngine.evaluate(contract, calculatorRates)?.let { calc ->
             LatePenaltyEngine.applyToContract(contract, calc)
         } ?: contract
         val postPayContract = baseContractAfterPenalty.copy(

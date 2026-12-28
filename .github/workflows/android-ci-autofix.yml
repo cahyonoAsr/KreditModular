@@ -18,12 +18,13 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   static-analysis-and-security:
-    name: Build, Unit Test, Android Lint & Security Audit
+    name: Build, Unit Test, R8 Verify, Android Lint & Security Audit
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -103,7 +104,7 @@ jobs:
           echo "Security & Play Policy static guard passed."
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
 
       - name: Summarize Failed Unit Tests
         if: failure()
@@ -139,8 +140,13 @@ jobs:
               print("No failed testcase entries found in testDebugUnitTest XML results.")
           PY
 
+      - name: Verify Advanced R8 Shrinking & Packaging
+        run: |
+          chmod +x scripts/build-r8-advanced.sh
+          ./scripts/build-r8-advanced.sh
+
       - name: Run Android Lint Static Analysis
-        run: ./gradlew :app:lintDebug --console=plain --stacktrace
+        run: ./gradlew :app:lintDebug --no-daemon --console=plain --stacktrace
 
       - name: Upload Unit Test Report Artifact
         if: always()

@@ -16,8 +16,8 @@ android {
     applicationId = "com.bukukredit.bukukredit"
     minSdk = 24
     targetSdk = 36
-    versionCode = 58
-    versionName = "2.42.0"
+    versionCode = 59
+    versionName = "2.43.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

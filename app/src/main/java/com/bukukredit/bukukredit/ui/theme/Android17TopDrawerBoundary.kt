@@ -58,6 +58,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.bukukredit.bukukredit.service.AppIntelligenceGuardian
 import com.bukukredit.bukukredit.service.RemoteConfigSduiEngine
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -375,9 +377,26 @@ private fun rememberTopBoundaryEffectPhase(
         return staticZero
     }
 
-    val remoteConfigState by RemoteConfigSduiEngine.state.collectAsStateWithLifecycle()
-    val guardianSnap by AppIntelligenceGuardian.snapshot.collectAsStateWithLifecycle()
-    val needsLoop = forceAnimateInPreview || !remoteConfigState.hotfixDisableAmbientMotion
+    val boundaryControlFlow = remember {
+        combine(
+            RemoteConfigSduiEngine.state,
+            AppIntelligenceGuardian.snapshot
+        ) { remote, guardian ->
+            Triple(
+                !remote.hotfixDisableAmbientMotion,
+                guardian.settings.pauseAnimationsInBackground,
+                guardian.settings.autoDisableBlurWhileScrolling
+            )
+        }.distinctUntilChanged()
+    }
+    val boundaryControl by boundaryControlFlow.collectAsStateWithLifecycle(
+        initialValue = Triple(
+            !RemoteConfigSduiEngine.state.value.hotfixDisableAmbientMotion,
+            AppIntelligenceGuardian.snapshot.value.settings.pauseAnimationsInBackground,
+            AppIntelligenceGuardian.snapshot.value.settings.autoDisableBlurWhileScrolling
+        )
+    )
+    val needsLoop = forceAnimateInPreview || boundaryControl.first
 
     val phaseState = remember { mutableFloatStateOf(0f) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -386,8 +405,8 @@ private fun rememberTopBoundaryEffectPhase(
     val powerManager = remember(context) {
         context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     }
-    val pauseOnBackground = guardianSnap.settings.pauseAnimationsInBackground
-    val pauseOnScroll = guardianSnap.settings.autoDisableBlurWhileScrolling
+    val pauseOnBackground = boundaryControl.second
+    val pauseOnScroll = boundaryControl.third
 
     LaunchedEffect(needsLoop, appearance.animationSpeed, effect, lifecycleOwner, windowInfo, pauseOnBackground, pauseOnScroll) {
         if (!needsLoop) {

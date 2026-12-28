@@ -234,7 +234,9 @@ object BackupRestoreSanitizer {
                 "witness2SignatureBase64" to obj.optCleanString("witness2SignatureBase64").take(120_000),
                 "agreementSignedAtMillis" to obj.optLong("agreementSignedAtMillis", 0L).coerceAtLeast(0L),
                 "latePenaltyEnabled" to obj.optBoolean("latePenaltyEnabled", true),
-                "latePenaltyPercent" to obj.optLong("latePenaltyPercent", 10L).coerceIn(0L, 100L),
+                "latePenaltyPercent" to obj.optLong("latePenaltyPercent", 10L).coerceIn(0L, 500L),
+                "latePenaltyRatePercent" to (obj.optDouble("latePenaltyRatePercent", 0.0).takeIf { !it.isNaN() && !it.isInfinite() } ?: 0.0).coerceIn(0.0, 500.0),
+                "latePenaltyPeriodsApplied" to obj.optLong("latePenaltyPeriodsApplied", 0L).coerceIn(0L, 36500L),
                 "latePenaltyAmount" to obj.optLong("latePenaltyAmount", 0L).coerceAtLeast(0L),
                 "latePenaltyAppliedAtMillis" to obj.optLong("latePenaltyAppliedAtMillis", 0L).coerceAtLeast(0L)
             )

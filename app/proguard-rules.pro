@@ -30,6 +30,10 @@
 # 2. Firebase & Google Play Services (Firestore, Auth, Messaging, Remote Config, App Check, reCAPTCHA)
 -keep class com.google.firebase.appcheck.** { *; }
 -keep class com.google.firebase.auth.** { *; }
+-keep class com.google.firebase.firestore.** { *; }
+-keep class com.google.firebase.remoteconfig.** { *; }
+-keep class com.google.firebase.messaging.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar
 -keep class com.google.android.gms.auth.** { *; }
 -keep class com.google.android.gms.common.api.** { *; }
 -keep class com.google.android.recaptcha.** { *; }
@@ -40,12 +44,18 @@
 -dontwarn javax.annotation.**
 -dontwarn io.grpc.**
 
-# 3. Kotlin Coroutines & Serialization safety
+# 3. Kotlin Coroutines, Lifecycle, ProfileInstaller & Startup safety (R8 Full Mode)
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.android.AndroidDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -keepclassmembers class kotlinx.coroutines.** {
     volatile <fields>;
 }
+-keep class * implements androidx.startup.Initializer {
+    public <init>();
+}
+-keep class androidx.profileinstaller.** { *; }
+-keep class androidx.core.app.CoreComponentFactory { *; }
 
 # 4. AndroidX Credentials, Biometric & Compose (penting untuk Google Sign-In in-app di build R8)
 -keep class androidx.credentials.** { *; }
@@ -62,6 +72,10 @@
 -keep class com.bukukredit.bukukredit.service.PrinterSettings { *; }
 -keep class com.bukukredit.bukukredit.service.BackupBundle { *; }
 -keep class com.bukukredit.bukukredit.service.SdCardBackupPreferences { *; }
+-keep class com.bukukredit.bukukredit.service.PerformanceAiSettings { *; }
+-keep class com.bukukredit.bukukredit.service.AiGuardianSettings { *; }
+-keep class com.bukukredit.bukukredit.service.SecurityPostureReport { *; }
+-keep class com.bukukredit.bukukredit.service.SduiRemoteConfigState { *; }
 
 # 6. Strip verbose, debug & info Log calls in Release/R8 builds (simpan w/e untuk diagnostik error)
 -assumenosideeffects class android.util.Log {

@@ -874,6 +874,8 @@ data class CreditContract(
     val agreementSignedAtMillis: Long = 0L,
     val latePenaltyEnabled: Boolean = true,
     val latePenaltyPercent: Long = LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+    val latePenaltyRatePercent: Double = 0.0,
+    val latePenaltyPeriodsApplied: Long = 0L,
     val latePenaltyAmount: Long = 0L,
     val latePenaltyAppliedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -921,6 +923,33 @@ data class CreditContract(
     }
 
     fun hasAppliedLatePenalty(): Boolean = latePenaltyAmount > 0L && latePenaltyAppliedAtMillis > 0L
+
+    fun effectiveLatePenaltyPeriodsApplied(): Long = when {
+        latePenaltyPeriodsApplied > 0L -> latePenaltyPeriodsApplied
+        latePenaltyAmount > 0L || latePenaltyAppliedAtMillis > 0L -> 1L
+        else -> 0L
+    }
+
+    fun effectiveLatePenaltyRatePercent(
+        calculatorRates: com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences? = null
+    ): Double {
+        if (calculatorRates != null) {
+            return calculatorRates.rateFor(frequencyEnum()).coerceIn(0.0, 500.0)
+        }
+        if (latePenaltyRatePercent > 0.0) {
+            return latePenaltyRatePercent.coerceIn(0.0, 500.0)
+        }
+        return com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences()
+            .rateFor(frequencyEnum())
+            .coerceIn(0.0, 500.0)
+    }
+
+    fun formattedLatePenaltyRateLabel(
+        calculatorRates: com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences? = null
+    ): String {
+        val rate = effectiveLatePenaltyRatePercent(calculatorRates)
+        return LatePenaltyEngine.formatRatePerPeriodLabel(frequencyEnum(), rate)
+    }
 
     fun isOverduePastFinalDue(nowMillis: Long = System.currentTimeMillis()): Boolean =
         LatePenaltyEngine.isPastFinalDueDate(this, nowMillis)

@@ -14,7 +14,12 @@ fi
 
 echo "==> BukuKredit Advanced R8 Build: v${VERSION_NAME} (Build ${VERSION_CODE})"
 
-./gradlew :app:assembleR8 --console=plain --stacktrace
+GRADLE_ARGS=(--console=plain --stacktrace)
+if [[ "${CI:-}" == "true" ]]; then
+  GRADLE_ARGS+=(--no-daemon)
+fi
+
+./gradlew :app:assembleR8 "${GRADLE_ARGS[@]}"
 
 SRC_APK="app/build/outputs/apk/r8/app-r8.apk"
 OUT_DIR="app/build/outputs/apk/r8"
@@ -46,10 +51,10 @@ fi
 echo "==> Verifikasi integritas arsip APK (unzip -tq)"
 unzip -tq "$OUT_APK"
 
-# 1. Verify APK signature
+# 1. Verify APK signature (including v2/v3 scheme diagnostics)
 if [[ -n "$BT_DIR" && -x "$BT_DIR/apksigner" ]]; then
   echo "==> Verifikasi tanda tangan APK ($BT_DIR/apksigner)"
-  "$BT_DIR/apksigner" verify --print-certs "$OUT_APK"
+  "$BT_DIR/apksigner" verify --verbose --print-certs "$OUT_APK"
 else
   echo "WARNING: apksigner tidak ditemukan di ANDROID_HOME/build-tools, melewati verifikasi tanda tangan." >&2
 fi
@@ -67,16 +72,28 @@ if [[ -n "$BT_DIR" && -x "$BT_DIR/zipalign" ]]; then
   fi
 fi
 
-# 3. Verify APK badging (package name & non-debuggable)
+# 3. Verify APK badging (package name, versionCode, versionName & non-debuggable)
 if [[ -n "$BT_DIR" && -x "$BT_DIR/aapt2" ]]; then
   echo "==> Verifikasi metadata APK ($BT_DIR/aapt2)"
   BADGING="$("$BT_DIR/aapt2" dump badging "$OUT_APK")"
   echo "$BADGING" | head -n 3
+  if ! echo "$BADGING" | grep -q "package: name='com.bukukredit.bukukredit'"; then
+    echo "ERROR: Package name APK tidak cocok dengan com.bukukredit.bukukredit!" >&2
+    exit 1
+  fi
+  if ! echo "$BADGING" | grep -q "versionCode='${VERSION_CODE}'"; then
+    echo "ERROR: versionCode APK tidak cocok dengan ${VERSION_CODE}!" >&2
+    exit 1
+  fi
+  if ! echo "$BADGING" | grep -q "versionName='${VERSION_NAME}'"; then
+    echo "ERROR: versionName APK tidak cocok dengan ${VERSION_NAME}!" >&2
+    exit 1
+  fi
   if echo "$BADGING" | grep -q "application-debuggable"; then
     echo "ERROR: APK R8 masih memiliki flag application-debuggable!" >&2
     exit 1
   fi
-  echo "==> APK R8 terkonfirmasi non-debuggable."
+  echo "==> APK R8 terkonfirmasi v${VERSION_NAME} (Build ${VERSION_CODE}), non-debuggable."
 fi
 
 # 4. Verify merged manifest stays free from persistent foreground service & debuggable flags
@@ -92,15 +109,25 @@ if [[ -f "$MERGED_MANIFEST" ]]; then
   echo "==> Merged manifest R8 bersih (non-debuggable, tanpa FOREGROUND_SERVICE)."
 fi
 
-# 5. Verify no emulator x86/x86_64 native libs leaked into phone-targeted R8 APK
-if unzip -l "$OUT_APK" | grep -E "lib/(x86|x86_64)/" >/dev/null; then
+# 5. Verify no emulator x86/x86_64 native libs or VCS/debug probe metadata leaked into R8 APK
+APK_LISTING="$(unzip -l "$OUT_APK")"
+if echo "$APK_LISTING" | grep -E "lib/(x86|x86_64)/" >/dev/null; then
   echo "ERROR: Ditemukan native library emulator x86/x86_64 pada APK R8!" >&2
   exit 1
 fi
+if echo "$APK_LISTING" | grep -E "META-INF/version-control-info\.textproto|DebugProbesKt\.bin" >/dev/null; then
+  echo "ERROR: Ditemukan metadata VCS atau DebugProbesKt.bin pada APK R8!" >&2
+  exit 1
+fi
 
-# 6. Verify R8 mapping.txt was generated and archive mapping files
+# 6. Verify R8 mapping.txt was generated with real obfuscation entries and archive mapping files
 if [[ ! -s "$MAPPING_TXT" ]]; then
   echo "ERROR: R8 mapping.txt tidak ditemukan atau kosong di $MAPPING_TXT!" >&2
+  exit 1
+fi
+MAPPING_LINES="$(wc -l < "$MAPPING_TXT" | tr -d ' ')"
+if [[ "$MAPPING_LINES" -lt 100 ]]; then
+  echo "ERROR: R8 mapping.txt terlalu kecil (${MAPPING_LINES} baris) — pastikan R8 obfuscation aktif!" >&2
   exit 1
 fi
 
@@ -113,7 +140,7 @@ for f in mapping.txt seeds.txt usage.txt configuration.txt resources.txt; do
 done
 if [[ ${#FILES_TO_ZIP[@]} -gt 0 ]]; then
   (cd "$MAPPING_DIR" && zip -q -9 "${ROOT_DIR}/${MAPPING_ZIP}" "${FILES_TO_ZIP[@]}")
-  echo "==> Arsip mapping R8 tersimpan: $MAPPING_ZIP ($(du -h "$MAPPING_ZIP" | cut -f1))"
+  echo "==> Arsip mapping R8 tersimpan: $MAPPING_ZIP ($(du -h "$MAPPING_ZIP" | cut -f1), ${MAPPING_LINES} baris mapping)"
 fi
 
 # 7. Generate SHA-256 checksum
@@ -121,7 +148,11 @@ sha256sum "$OUT_APK" | tee "$SHA_FILE"
 
 echo "==> Ringkasan Isi & Ukuran APK"
 APK_BYTES="$(wc -c < "$OUT_APK" | tr -d ' ')"
-DEX_COUNT="$(unzip -l "$OUT_APK" | grep -cE 'classes[0-9]*\.dex$' || true)"
-echo "APK: $OUT_APK (${APK_BYTES} bytes / $(du -h "$OUT_APK" | cut -f1), DEX files: ${DEX_COUNT})"
-unzip -l "$OUT_APK" | grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof|META-INF/version-control-info|META-INF/.*LICENSE" || true
+DEX_COUNT="$(echo "$APK_LISTING" | grep -cE 'classes[0-9]*\.dex$' || true)"
+if [[ "$DEX_COUNT" -lt 1 ]]; then
+  echo "ERROR: Tidak ditemukan file classes.dex di dalam APK R8!" >&2
+  exit 1
+fi
+echo "APK: $OUT_APK (${APK_BYTES} bytes / $(du -h "$OUT_APK" | cut -f1), DEX files: ${DEX_COUNT}, R8 mapping lines: ${MAPPING_LINES})"
+echo "$APK_LISTING" | grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof|META-INF/version-control-info|META-INF/.*LICENSE" || true
 echo "==> Selesai: BukuKredit v${VERSION_NAME} (Build ${VERSION_CODE})"

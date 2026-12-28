@@ -713,9 +713,9 @@ class MainViewModel(
             initialValue = lastObservedOnlineState
         )
 
-    private val autoAcceptedInviteIds = mutableSetOf<String>()
+    private val autoAcceptedInviteIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val autoLatePenaltyInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val autoMaterializedRequestIds = mutableSetOf<String>()
+    private val autoMaterializedRequestIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     @Volatile
     private var lastAppliedNetworkPolicy: com.bukukredit.bukukredit.data.model.NetworkModePolicy? = null
@@ -1103,32 +1103,57 @@ class MainViewModel(
                         }
                     }
                 }
-                // Automatic 10% late penalty engine for contracts unpaid past final due date
+                // Recurring automatic late penalty engine aligned with Credit Calculator rates
                 val wsId = data.activeWorkspaceId
                 if (wsId.isNotBlank() && data.credits.isNotEmpty()) {
                     val nowMillis = System.currentTimeMillis()
-                    val dueForPenalty = LatePenaltyEngine.findEligibleCredits(data.credits, nowMillis)
-                        .filter { (credit, _) ->
-                            autoLatePenaltyInFlight.add("$wsId|${credit.id}")
+                    val calcRates = customizationStore.calculatorRatesFlow.value
+                    val dueForPenalty = LatePenaltyEngine.findEligibleCredits(data.credits, calcRates, nowMillis)
+                        .filter { (credit, calc) ->
+                            autoLatePenaltyInFlight.add("$wsId|${credit.id}|${calc.totalPeriodsApplied}")
                         }
                     if (dueForPenalty.isNotEmpty()) {
                         launch(Dispatchers.IO) {
-                            val applied = mutableListOf<Pair<CreditContract, Long>>()
+                            val applied = mutableListOf<Triple<CreditContract, Long, com.bukukredit.bukukredit.data.model.LatePenaltyCalculation>>()
                             for ((credit, calc) in dueForPenalty) {
-                                val res = repository.applyAutomaticLatePenalty(wsId, credit, nowMillis)
+                                val res = repository.applyAutomaticLatePenalty(wsId, credit, calcRates, nowMillis)
                                 if (res.isSuccess) {
-                                    applied.add(credit to calc.penaltyAmount)
+                                    applied.add(Triple(credit, calc.addedPenaltyAmount, calc))
                                 } else {
-                                    autoLatePenaltyInFlight.remove("$wsId|${credit.id}")
+                                    autoLatePenaltyInFlight.remove("$wsId|${credit.id}|${calc.totalPeriodsApplied}")
                                 }
                             }
                             if (applied.isNotEmpty()) {
                                 _snackbarMessage.value = if (applied.size == 1) {
-                                    val (cr, amt) = applied.first()
-                                    "Denda otomatis 10% (+${FormatUtils.formatRupiah(amt)}) ditambahkan ke cicilan ${cr.customerName}."
+                                    val (cr, amt, calc) = applied.first()
+                                    val rateLabel = LatePenaltyEngine.formatRatePerPeriodLabel(calc.frequency, calc.ratePercent)
+                                    val unitLabel = LatePenaltyEngine.periodUnitShort(calc.frequency)
+                                    "Denda otomatis $rateLabel (+${FormatUtils.formatRupiah(amt)}, ${calc.totalPeriodsApplied} $unitLabel) ditambahkan ke cicilan ${cr.customerName}."
                                 } else {
-                                    "Denda otomatis 10% ditambahkan ke ${applied.size} kontrak yang lewat tanggal jatuh tempo akhir."
+                                    "Denda otomatis (tarif kalkulator) ditambahkan ke ${applied.size} kontrak yang lewat tanggal jatuh tempo akhir."
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            customizationStore.calculatorRatesFlow.collect { calcRates ->
+                val data = currentSuccessData() ?: return@collect
+                val wsId = data.activeWorkspaceId
+                if (wsId.isBlank() || data.credits.isEmpty()) return@collect
+                val nowMillis = System.currentTimeMillis()
+                val dueForPenalty = LatePenaltyEngine.findEligibleCredits(data.credits, calcRates, nowMillis)
+                    .filter { (credit, calc) ->
+                        autoLatePenaltyInFlight.add("$wsId|${credit.id}|${calc.totalPeriodsApplied}")
+                    }
+                if (dueForPenalty.isNotEmpty()) {
+                    launch(Dispatchers.IO) {
+                        for ((credit, calc) in dueForPenalty) {
+                            val res = repository.applyAutomaticLatePenalty(wsId, credit, calcRates, nowMillis)
+                            if (res.isFailure) {
+                                autoLatePenaltyInFlight.remove("$wsId|${credit.id}|${calc.totalPeriodsApplied}")
                             }
                         }
                     }
@@ -3147,7 +3172,8 @@ class MainViewModel(
                 regionCode = resolvePermittedRegionForWrite(
                     requestedRegionCode = regionCode,
                     fallbackRegionCode = customer.regionCode
-                )
+                ),
+                calculatorRates = customizationStore.calculatorRatesFlow.value
             )
             _isMutating.value = false
             res.onSuccess { created ->
@@ -3227,7 +3253,8 @@ class MainViewModel(
         notes: String,
         onPaid: (CashflowEntry) -> Unit = {}
     ) {
-        val projectedRemaining = LatePenaltyEngine.evaluate(credit)?.newRemainingBalance
+        val activeCalcRates = customizationStore.calculatorRatesFlow.value
+        val projectedRemaining = LatePenaltyEngine.evaluate(credit, activeCalcRates)?.newRemainingBalance
             ?: credit.remainingBalance
         AppIntelligenceGuardian.validateTransactionAmount(
             actionLabel = "pembayaran cicilan",
@@ -3262,7 +3289,8 @@ class MainViewModel(
                 amountPaid = amountPaid,
                 paymentMethod = paymentMethod,
                 notes = safeNotes,
-                actorNameOverride = actorName
+                actorNameOverride = actorName,
+                calculatorRates = activeCalcRates
             )
             _isMutating.value = false
             res.onSuccess { receipt ->

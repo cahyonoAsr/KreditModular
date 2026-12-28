@@ -123,6 +123,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
@@ -212,7 +213,9 @@ object DisplayRefreshCoordinator {
         val prev = lastInteractionUptimeMs.get()
         if (now - prev >= BOOST_COALESCE_MS) {
             lastInteractionUptimeMs.set(now)
-            _interactionTick.value = now
+            if (_interactionTick.subscriptionCount.value > 0) {
+                _interactionTick.value = now
+            }
         }
     }
 
@@ -578,13 +581,35 @@ fun AnimatedAmbientBackdrop(
             val phaseState = remember { mutableFloatStateOf(0f) }
 
             if (motion != AmbientMotionStyle.OFF) {
-                val guardianSnap by AppIntelligenceGuardian.snapshot.collectAsStateWithLifecycle()
-                val perfSnap by com.bukukredit.bukukredit.service.AdaptivePerformanceAiEngine.snapshot.collectAsStateWithLifecycle()
-                val pauseBg = guardianSnap.settings.pauseAnimationsInBackground
-                val pauseScroll = guardianSnap.settings.autoDisableBlurWhileScrolling
-                val isDeepEco = guardianSnap.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO ||
-                    (perfSnap.settings.thermalBatteryGuardEnabled && perfSnap.thermalThrottleActive) ||
-                    (perfSnap.settings.jankAutoTunerEnabled && perfSnap.jankMitigationActive)
+                val guardianAmbientFlow = remember {
+                    AppIntelligenceGuardian.snapshot
+                        .map {
+                            Triple(
+                                it.settings.pauseAnimationsInBackground,
+                                it.settings.autoDisableBlurWhileScrolling,
+                                it.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO
+                            )
+                        }
+                        .distinctUntilChanged()
+                }
+                val perfAmbientThrottleFlow = remember {
+                    com.bukukredit.bukukredit.service.AdaptivePerformanceAiEngine.snapshot
+                        .map {
+                            (it.settings.thermalBatteryGuardEnabled && it.thermalThrottleActive) ||
+                                (it.settings.jankAutoTunerEnabled && it.jankMitigationActive)
+                        }
+                        .distinctUntilChanged()
+                }
+                val guardianAmbient by guardianAmbientFlow.collectAsStateWithLifecycle(
+                    initialValue = Triple(
+                        AppIntelligenceGuardian.snapshot.value.settings.pauseAnimationsInBackground,
+                        AppIntelligenceGuardian.snapshot.value.settings.autoDisableBlurWhileScrolling,
+                        AppIntelligenceGuardian.snapshot.value.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO
+                    )
+                )
+                val perfAmbientThrottle by perfAmbientThrottleFlow.collectAsStateWithLifecycle(initialValue = false)
+                val (pauseBg, pauseScroll, guardianDeepEco) = guardianAmbient
+                val isDeepEco = guardianDeepEco || perfAmbientThrottle
                 val lifecycleOwner = LocalLifecycleOwner.current
                 val windowInfo = LocalWindowInfo.current
                 val context = LocalContext.current
@@ -1272,10 +1297,26 @@ fun HeroShimmerOverlay(
         appearance.smoothnessPreset == AnimationSmoothnessPreset.BATTERY_SAVER
     ) return
 
-    val guardianSnap by AppIntelligenceGuardian.snapshot.collectAsStateWithLifecycle()
-    val pauseBg = guardianSnap.settings.pauseAnimationsInBackground
-    val pauseScroll = guardianSnap.settings.autoDisableBlurWhileScrolling
-    if (guardianSnap.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO) return
+    val shimmerGuardianFlow = remember {
+        AppIntelligenceGuardian.snapshot
+            .map {
+                Triple(
+                    it.settings.pauseAnimationsInBackground,
+                    it.settings.autoDisableBlurWhileScrolling,
+                    it.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val shimmerGuardian by shimmerGuardianFlow.collectAsStateWithLifecycle(
+        initialValue = Triple(
+            AppIntelligenceGuardian.snapshot.value.settings.pauseAnimationsInBackground,
+            AppIntelligenceGuardian.snapshot.value.settings.autoDisableBlurWhileScrolling,
+            AppIntelligenceGuardian.snapshot.value.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO
+        )
+    )
+    val (pauseBg, pauseScroll, isDeepEco) = shimmerGuardian
+    if (isDeepEco) return
 
     val cycleMs = (3800f / appearance.animationSpeed.coerceIn(0.5f, 2.0f)).toInt().coerceIn(1800, 8000)
     val progressState = remember { mutableFloatStateOf(0f) }

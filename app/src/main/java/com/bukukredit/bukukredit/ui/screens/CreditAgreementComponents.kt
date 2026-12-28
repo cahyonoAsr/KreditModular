@@ -69,6 +69,7 @@ import com.bukukredit.bukukredit.data.model.InstallmentFrequency
 import com.bukukredit.bukukredit.data.model.UserProfile
 import com.bukukredit.bukukredit.data.model.LatePenaltyEngine
 import com.bukukredit.bukukredit.data.model.computeDefaultFinalDueDateMillis
+import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.service.CreditAgreementPdfGenerator
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.bukukredit.bukukredit.util.rememberDecodedImageBitmap
@@ -252,7 +253,8 @@ object CreditAgreementHelper {
         startDateMillis: Long,
         firstDueDateMillis: Long,
         finalDueDateMillis: Long = 0L,
-        latePenaltyPercent: Long = LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT,
+        latePenaltyRatePercent: Double? = null,
+        calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
         includeAutoLatePenaltyClause: Boolean = true,
         isHutang: Boolean = false
     ): String {
@@ -263,21 +265,24 @@ object CreditAgreementHelper {
             computeDefaultFinalDueDateMillis(firstDueDateMillis, frequency, totalInstallments)
         }
         val finalDueText = FormatUtils.formatDate(resolvedFinalDue)
-        val safePercent = latePenaltyPercent.takeIf { it in 1L..100L } ?: LatePenaltyEngine.DEFAULT_LATE_PENALTY_PERCENT
+        val safeRate = (latePenaltyRatePercent?.takeIf { it > 0.0 } ?: calculatorRates.rateFor(frequency))
+            .coerceIn(0.0, 500.0)
+        val ratePerPeriodLabel = LatePenaltyEngine.formatRatePerPeriodLabel(frequency, safeRate)
         val autoPenaltyClause = LatePenaltyEngine.buildAutoPenaltyClauseText(
-            percent = safePercent,
+            frequency = frequency,
+            ratePercent = safeRate,
             finalDueFormatted = finalDueText,
             isHutang = isHutang
         )
 
-        // Automatically guarantee the 10% late penalty clause even for legacy custom store templates
+        // Automatically guarantee the recurring calculator-rate late penalty clause even for legacy custom templates
         val baseWithPenalty = if (
             includeAutoLatePenaltyClause &&
             !rawBase.contains("{{DENDA_KETENTUAN}}") &&
             !rawBase.contains("{{DENDA_PERSEN}}") &&
             !rawBase.contains("denda", ignoreCase = true)
         ) {
-            val clauseBlock = "KETENTUAN DENDA KETERLAMBATAN OTOMATIS ($safePercent%)\n$autoPenaltyClause"
+            val clauseBlock = "KETENTUAN DENDA KETERLAMBATAN OTOMATIS ($ratePerPeriodLabel)\n$autoPenaltyClause"
             val trimmed = rawBase.trimEnd()
             val closingAnchor = Regex("(?m)^(Demikian |Dibuat pada tanggal )").find(trimmed)
             if (closingAnchor != null) {
@@ -307,18 +312,20 @@ object CreditAgreementHelper {
             .replace("{{TANGGAL}}", FormatUtils.formatDate(startDateMillis))
             .replace("{{JATUH_TEMPO_1}}", FormatUtils.formatDate(firstDueDateMillis))
             .replace("{{HARUS_LUNAS}}", finalDueText)
-            .replace("{{DENDA_PERSEN}}", "$safePercent%")
+            .replace("{{DENDA_PERSEN}}", ratePerPeriodLabel)
             .replace("{{DENDA_KETENTUAN}}", autoPenaltyClause)
             .take(5500)
     }
 
     fun renderFallbackFromContract(
         credit: CreditContract,
-        profile: UserProfile?
+        profile: UserProfile?,
+        calculatorRates: CalculatorRatePreferences? = null
     ): String {
         if (credit.agreementText.isNotBlank()) return credit.agreementText
         val template = profile?.agreementTemplate?.takeIf { it.isNotBlank() }
             ?: findTemplateById(credit.agreementTemplateId).body
+        val effectiveRate = credit.effectiveLatePenaltyRatePercent(calculatorRates)
         return renderAgreement(
             templateOrNull = template,
             storeName = profile?.storeName.orEmpty(),
@@ -336,7 +343,8 @@ object CreditAgreementHelper {
             startDateMillis = credit.startDateMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
             firstDueDateMillis = credit.nextDueDateMillis,
             finalDueDateMillis = credit.effectiveFinalDueDateMillis(),
-            latePenaltyPercent = credit.latePenaltyPercent,
+            latePenaltyRatePercent = effectiveRate,
+            calculatorRates = calculatorRates ?: CalculatorRatePreferences(),
             includeAutoLatePenaltyClause = credit.latePenaltyEnabled,
             isHutang = credit.isHutang()
         )
@@ -754,6 +762,7 @@ fun CreditAgreementTabContent(
     credit: CreditContract,
     profile: UserProfile?,
     linkedCustomer: Customer? = null,
+    calculatorRates: CalculatorRatePreferences? = null,
     canEditAgreement: Boolean,
     onUpdateAgreement: (
         agreementText: String,
@@ -769,8 +778,8 @@ fun CreditAgreementTabContent(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val resolvedText = remember(credit, profile) {
-        CreditAgreementHelper.renderFallbackFromContract(credit, profile)
+    val resolvedText = remember(credit, profile, calculatorRates) {
+        CreditAgreementHelper.renderFallbackFromContract(credit, profile, calculatorRates)
     }
     val handoverBmp = rememberDecodedImageBitmap(credit.handoverPhotoBase64)
     val accountFirstPartySig = profile?.firstPartySignatureBase64.orEmpty()
@@ -1101,7 +1110,12 @@ fun CreditAgreementTabContent(
                     frequency = credit.frequencyEnum(),
                     totalInstallments = credit.totalInstallments,
                     startDateMillis = credit.startDateMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                    firstDueDateMillis = credit.nextDueDateMillis
+                    firstDueDateMillis = credit.nextDueDateMillis,
+                    finalDueDateMillis = credit.effectiveFinalDueDateMillis(),
+                    latePenaltyRatePercent = credit.effectiveLatePenaltyRatePercent(calculatorRates),
+                    calculatorRates = calculatorRates ?: CalculatorRatePreferences(),
+                    includeAutoLatePenaltyClause = credit.latePenaltyEnabled,
+                    isHutang = credit.isHutang()
                 )
                 showEditDialog = false
                 onUpdateAgreement(regenerated, null, null, null, null, null, null)

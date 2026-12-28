@@ -398,6 +398,7 @@ fun CreateCreditDialog(
                 startDateMillis = startDateMillis,
                 firstDueDateMillis = firstDueDateMillis,
                 finalDueDateMillis = finalDueDateMillis,
+                calculatorRates = calculatorRates,
                 isHutang = isHutang
             )
         )
@@ -478,7 +479,8 @@ fun CreateCreditDialog(
         tenorVal,
         startDateMillis,
         firstDueDateMillis,
-        finalDueDateMillis
+        finalDueDateMillis,
+        calculatorRates
     ) {
         if (!isAgreementCustomEdited) {
             agreementText = CreditAgreementHelper.renderAgreement(
@@ -498,6 +500,7 @@ fun CreateCreditDialog(
                 startDateMillis = startDateMillis,
                 firstDueDateMillis = firstDueDateMillis,
                 finalDueDateMillis = finalDueDateMillis,
+                calculatorRates = calculatorRates,
                 isHutang = isHutang
             )
         }

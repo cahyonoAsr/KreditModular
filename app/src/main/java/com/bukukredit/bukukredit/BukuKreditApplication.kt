@@ -49,6 +49,7 @@ class BukuKreditApplication : Application() {
         runCatching {
             CustomerMediaUtils.trimRamImageCache(level)
             if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager.trimMemoryCache()
                 AppIntelligenceGuardian.sampleMemoryAndPeakGuard(applicationContext, forceOptimize = true)
             }
         }
@@ -58,6 +59,7 @@ class BukuKreditApplication : Application() {
         super.onLowMemory()
         runCatching {
             CustomerMediaUtils.clearRamImageCache()
+            com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager.clearMemoryCache()
             AppIntelligenceGuardian.sampleMemoryAndPeakGuard(applicationContext, forceOptimize = true)
         }
     }

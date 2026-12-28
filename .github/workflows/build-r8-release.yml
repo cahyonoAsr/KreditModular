@@ -50,6 +50,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-advanced-r8:
@@ -267,7 +268,7 @@ jobs:
           echo "Static security guard passed."
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
 
       - name: Upload Unit Test Report Artifact
         if: always()
@@ -303,7 +304,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'upload' }}
         run: |
-          ./gradlew :app:bundleRelease :app:assembleRelease --console=plain --stacktrace
+          ./gradlew :app:bundleRelease :app:assembleRelease --no-daemon --console=plain --stacktrace
           VER="${{ steps.meta.outputs.version_name }}"
           AAB_OUT="app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab"
           APK_OUT="app/build/outputs/apk/release/BukuKredit-v${VER}-release.apk"
@@ -363,12 +364,14 @@ jobs:
             echo "| :--- | :--- | :--- |"
             if [ -f "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk" ]; then
               SZ="$(du -h "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk" | cut -f1)"
+              DEX="$(unzip -l "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk" | grep -cE 'classes[0-9]*\.dex$' || true)"
               SHA="$(cut -d' ' -f1 "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk.sha256")"
-              echo "| \`BukuKredit-v${VER}-r8.apk\` | ${SZ} | \`${SHA}\` |"
+              echo "| \`BukuKredit-v${VER}-r8.apk\` | ${SZ} (${DEX} DEX) | \`${SHA}\` |"
             fi
             if [ -f "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8-mapping.zip" ]; then
               SZ="$(du -h "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8-mapping.zip" | cut -f1)"
-              echo "| \`BukuKredit-v${VER}-r8-mapping.zip\` | ${SZ} | arsip mapping.txt (R8) |"
+              MAP_LINES="$(wc -l < app/build/outputs/mapping/r8/mapping.txt 2>/dev/null | tr -d ' ' || echo 0)"
+              echo "| \`BukuKredit-v${VER}-r8-mapping.zip\` | ${SZ} | arsip R8 (${MAP_LINES} baris mapping) |"
             fi
             if [ -f "app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab" ]; then
               SZ="$(du -h "app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab" | cut -f1)"

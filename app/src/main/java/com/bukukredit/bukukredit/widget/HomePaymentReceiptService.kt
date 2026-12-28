@@ -240,8 +240,10 @@ object WidgetReceiptPreviewBuilder {
                 )
             }
             if (relatedCredit.latePenaltyAmount > 0L) {
+                val rateLabel = relatedCredit.formattedLatePenaltyRateLabel()
+                val periods = relatedCredit.effectiveLatePenaltyPeriodsApplied()
                 lines += WidgetReceiptPreviewLine.KeyValueRow(
-                    label = "Denda Telat (${relatedCredit.latePenaltyPercent}%)",
+                    label = "Denda ($rateLabel x$periods)",
                     value = FormatUtils.formatRupiah(relatedCredit.latePenaltyAmount)
                 )
             }
