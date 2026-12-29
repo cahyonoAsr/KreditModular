@@ -156,6 +156,7 @@ fun SuperAdminUsersTab(
     isMutating: Boolean = false,
     byobPoolServers: List<ByobPoolServer> = emptyList(),
     onUpdateFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onSetRemoteByobActivationRequest: (SuperUserLicense, Boolean, String, () -> Unit) -> Unit = { _, _, _, done -> done() },
     openAddDialogInitially: Boolean = false,
     onConsumedOpenAdd: () -> Unit = {}
 ) {
@@ -440,6 +441,9 @@ fun SuperAdminUsersTab(
                     onOpenChat = { onOpenDirectChat(lic.email) },
                     onEditControls = { editingLicense = lic },
                     onConfigureFirebaseBackend = { firebaseBackendTarget = lic },
+                    onToggleRemoteByobRequest = {
+                        onSetRemoteByobActivationRequest(lic, !lic.byobActivationRequested, "") {}
+                    },
                     onToggleActiveClick = {
                         if (lic.active) {
                             suspendTarget = lic
@@ -589,6 +593,7 @@ private fun SuperAdminUserCard(
     onOpenChat: () -> Unit,
     onEditControls: () -> Unit,
     onConfigureFirebaseBackend: () -> Unit,
+    onToggleRemoteByobRequest: () -> Unit,
     onToggleActiveClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -761,6 +766,12 @@ private fun SuperAdminUserCard(
                         container = LedgerTokens.InflowGreen.copy(alpha = 0.16f),
                         content = LedgerTokens.InflowGreen
                     )
+                } else if (license.byobActivationRequested) {
+                    ControlBadgePill(
+                        text = "Menunggu Aktivasi Pribadi",
+                        container = LedgerTokens.DueSoonAmber.copy(alpha = 0.18f),
+                        content = LedgerTokens.DueSoonAmber
+                    )
                 } else {
                     ControlBadgePill(
                         text = "Server: Utama",
@@ -874,6 +885,24 @@ private fun SuperAdminUserCard(
                         text = if (license.hasCustomFirebaseBackend()) "BYOB Aktif" else "Server Firebase",
                         style = MaterialTheme.typography.labelMedium
                     )
+                }
+                if (!license.hasCustomFirebaseBackend()) {
+                    OutlinedButton(
+                        onClick = onToggleRemoteByobRequest,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("sa_remote_byob_${license.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (license.byobActivationRequested) Icons.Rounded.Close else Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (license.byobActivationRequested) "Batalkan Minta" else "Minta Server Pribadi",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
                 OutlinedButton(
                     onClick = onEditControls,

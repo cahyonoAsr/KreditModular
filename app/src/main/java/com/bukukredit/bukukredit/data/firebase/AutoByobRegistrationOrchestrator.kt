@@ -1,9 +1,14 @@
 package com.bukukredit.bukukredit.data.firebase
 
 import android.content.Context
+import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.common.api.Scope
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
 /**
@@ -145,4 +150,83 @@ object AutoByobRegistrationOrchestrator {
             )
         }
     }
+
+    /**
+     * Persists a freshly self-provisioned `bk-*` project onto the caller's own `superUserLicenses/{hash}`
+     * document on Master Firestore (validated by zero-trust `isValidSuperUserLicenseUpdate`), clears
+     * `byobActivationRequested = false`, and updates any staff routing entries in `tenantBackendRoutes`.
+     */
+    suspend fun completeSelfProvisionedByobOnMaster(
+        masterDb: FirebaseFirestore,
+        ownerEmail: String,
+        rawConfig: TenantFirebaseBackendConfig
+    ): Result<TenantFirebaseBackendConfig> {
+        val cleanEmail = ownerEmail.trim().lowercase()
+        val docId = StaffAuthConstants.licenseDocumentIdForEmail(cleanEmail)
+        val path = "superUserLicenses/$docId"
+        return try {
+            val normalized = rawConfig.copy(
+                enabled = true,
+                databaseId = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                appCheckDebugToken = "",
+                ownerEmail = cleanEmail
+            ).validateForSave().getOrThrow()
+            require(normalized.projectId.startsWith("bk-")) {
+                "ID proyek pribadi harus diawali bk-."
+            }
+            val updateMap = mapOf(
+                "firebaseBackendEnabled" to true,
+                "firebaseBackendLabel" to normalized.label,
+                "firebaseProjectId" to normalized.projectId,
+                "firebaseApiKey" to normalized.apiKey,
+                "firebaseApplicationId" to normalized.applicationId,
+                "firebaseDatabaseId" to TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                "firebaseWebClientId" to normalized.webClientId,
+                "firebaseStorageBucket" to normalized.storageBucket,
+                "firebaseGcmSenderId" to normalized.gcmSenderId,
+                "firebaseAppCheckDebugToken" to "",
+                "byobActivationRequested" to false,
+                "byobActivationNote" to "",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            masterDb.collection("superUserLicenses").document(docId).update(updateMap).await()
+
+            // Propagate updated backend to any existing staff routes owned by this Super User
+            runCatching {
+                val existingRoutes = masterDb.collection("tenantBackendRoutes")
+                    .whereEqualTo("ownerEmail", cleanEmail)
+                    .get()
+                    .await()
+                if (!existingRoutes.isEmpty) {
+                    val batch = masterDb.batch()
+                    existingRoutes.documents.forEach { doc ->
+                        batch.update(
+                            doc.reference,
+                            mapOf(
+                                "firebaseBackendLabel" to normalized.label,
+                                "firebaseProjectId" to normalized.projectId,
+                                "firebaseApiKey" to normalized.apiKey,
+                                "firebaseApplicationId" to normalized.applicationId,
+                                "firebaseDatabaseId" to TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                                "firebaseWebClientId" to normalized.webClientId,
+                                "firebaseStorageBucket" to normalized.storageBucket,
+                                "firebaseGcmSenderId" to normalized.gcmSenderId,
+                                "firebaseAppCheckDebugToken" to "",
+                                "active" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+            Result.success(normalized)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
 }
+

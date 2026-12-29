@@ -4453,6 +4453,71 @@ class MainViewModel(
         }
     }
 
+    fun setRemoteByobActivationRequest(
+        license: SuperUserLicense,
+        requested: Boolean,
+        note: String = "",
+        onDone: () -> Unit = {}
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Fitur ini khusus untuk admin utama (${StaffAuthConstants.SUPER_USER_ID})."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.setRemoteByobActivationRequest(license, requested, note)
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                val targetLabel = license.displayName.ifBlank { license.email }
+                customizationStore.appendMasterAuditEvent(
+                    action = if (requested) "Kirim Perintah Aktivasi BYOB" else "Batalkan Perintah Aktivasi BYOB",
+                    detail = "$targetLabel (${license.email})"
+                )
+                _snackbarMessage.value = if (requested) {
+                    "Perintah aktivasi Server Pribadi terkirim ke $targetLabel — akan dibuat otomatis di kuota Google miliknya saat membuka aplikasi!"
+                } else {
+                    "Perintah aktivasi BYOB untuk $targetLabel dibatalkan."
+                }
+                onDone()
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mengirim perintah aktivasi BYOB"
+            }
+        }
+    }
+
+    fun requestRemoteByobActivationForUnassigned(
+        licenses: List<SuperUserLicense>,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Fitur ini khusus untuk admin utama (${StaffAuthConstants.SUPER_USER_ID})."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.requestRemoteByobActivationForLicenses(licenses)
+            _isMutating.value = false
+            res.onSuccess { count ->
+                emitSound(SoundEvent.RECORD_SAVED)
+                if (count > 0) {
+                    customizationStore.appendMasterAuditEvent(
+                        action = "Kirim Perintah Aktivasi BYOB Massal",
+                        detail = "$count akun Super User diminta mengaktifkan Server Pribadi di akun Google masing-masing"
+                    )
+                    _snackbarMessage.value = "Perintah aktivasi Server Pribadi terkirim ke $count akun (0% kuota admin terpakai)!"
+                } else {
+                    _snackbarMessage.value = "Semua akun lama sudah memiliki perintah aktivasi atau sudah memakai Server Pribadi."
+                }
+                onDone()
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal mengirim perintah aktivasi massal"
+            }
+        }
+    }
+
     fun upsertByobPoolServer(
         config: TenantFirebaseBackendConfig,
         autoAssignNewUsers: Boolean = true,

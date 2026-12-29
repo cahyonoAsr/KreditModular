@@ -560,27 +560,38 @@ object FirebaseTenantAutoProvisioner {
         val checkUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$encodedDb"
         val checkRes = executeHttp("GET", checkUrl, token, quotaProjectId = projectId)
         if (checkRes.isSuccess) return
-        if (checkRes.code != 404) return
+        if (checkRes.code != 404 && !isServicePropagationError(checkRes.code, checkRes.body)) return
 
-        // Auto-create Firestore Native database in Jakarta (asia-southeast2)
+        // Auto-create Firestore Native database in Jakarta (asia-southeast2) with retry for newly deleted DB settle
         val createUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases?databaseId=$encodedDb"
         val body = JSONObject().apply {
             put("type", "FIRESTORE_NATIVE")
             put("locationId", DEFAULT_FIRESTORE_LOCATION)
         }.toString()
-        val createRes = executeHttp("POST", createUrl, token, body, quotaProjectId = projectId)
-        if (createRes.isSuccess) {
-            val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
-            if (opName.isNotBlank()) {
-                pollGenericOperation(
-                    opUrl = "https://firestore.googleapis.com/v1/${opName.trimStart('/')}",
-                    token = token,
-                    maxAttempts = 14,
-                    quotaProjectId = projectId
-                )
+        for (attempt in 0 until 3) {
+            val createRes = executeHttp("POST", createUrl, token, body, quotaProjectId = projectId)
+            if (createRes.isSuccess) {
+                val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
+                if (opName.isNotBlank()) {
+                    pollGenericOperation(
+                        opUrl = "https://firestore.googleapis.com/v1/${opName.trimStart('/')}",
+                        token = token,
+                        maxAttempts = 16,
+                        quotaProjectId = projectId
+                    )
+                }
+                // Brief settle pause before binding Firestore security rules to the freshly created database
+                delay(1_800L)
+                return
             }
-            // Brief settle pause before binding Firestore security rules to the brand-new database
-            delay(1_500L)
+            if (createRes.code == 409) {
+                // Database already exists or finishing creation -> verify via GET
+                val verify = executeHttp("GET", checkUrl, token, quotaProjectId = projectId, maxAttempts = 2)
+                if (verify.isSuccess) return
+            }
+            if (attempt < 2) {
+                delay(2_500L)
+            }
         }
     }
 

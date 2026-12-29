@@ -813,6 +813,8 @@ class WorkspaceAccessRepository(
                 "firebaseStorageBucket" to normalized.storageBucket,
                 "firebaseGcmSenderId" to normalized.gcmSenderId,
                 "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
+                "byobActivationRequested" to false,
+                "byobActivationNote" to "",
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("superUserLicenses").document(cleanId).update(updateMap).await()
@@ -855,6 +857,99 @@ class WorkspaceAccessRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Master-Only: Sends (or cancels) a Remote BYOB Activation Trigger to a Super User's phone.
+     * When the Super User opens the app on their own device, a 1-tap prompt creates a brand-new
+     * Firebase project under the Super User's own Google account (0% Master quota used).
+     */
+    suspend fun setRemoteByobActivationRequest(
+        license: SuperUserLicense,
+        requested: Boolean,
+        note: String = ""
+    ): Result<Unit> {
+        val cleanId = license.id.trim().ifBlank {
+            StaffAuthConstants.licenseDocumentIdForEmail(license.email)
+        }
+        val path = "superUserLicenses/$cleanId"
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya admin utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat mengirim perintah aktivasi BYOB."
+            }
+            require(cleanId.isNotBlank()) { "ID lisensi Super User tidak valid." }
+
+            val cleanNote = if (requested) {
+                note.trim().ifBlank {
+                    "Super Admin meminta Anda mengaktifkan Server Firebase Pribadi (gratis di akun Google Anda sendiri)."
+                }.take(200)
+            } else {
+                ""
+            }
+            val updateMap = mapOf(
+                "byobActivationRequested" to requested,
+                "byobActivationRequestedAtMillis" to if (requested) System.currentTimeMillis() else 0L,
+                "byobActivationNote" to cleanNote,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("superUserLicenses").document(cleanId).update(updateMap).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Master-Only: Batch-sends Remote BYOB Activation Triggers to all unassigned Super Users
+     * (uses 0% Master Google Cloud project quota; each user creates their own project in 1 tap).
+     */
+    suspend fun requestRemoteByobActivationForLicenses(
+        licenses: List<SuperUserLicense>,
+        note: String = "Super Admin meminta Anda mengaktifkan Server Firebase Pribadi (gratis di akun Google Anda sendiri)."
+    ): Result<Int> {
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya admin utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat mengirim perintah aktivasi BYOB."
+            }
+            val targets = licenses.filter {
+                !it.hasCustomFirebaseBackend() &&
+                    !it.byobActivationRequested &&
+                    it.email.isNotBlank() &&
+                    !StaffAuthConstants.isMasterGoogleAccount(it.email)
+            }
+            if (targets.isEmpty()) return Result.success(0)
+
+            val nowMs = System.currentTimeMillis()
+            val cleanNote = note.trim().take(200)
+            val batch = db.batch()
+            targets.forEach { lic ->
+                val cleanId = lic.id.trim().ifBlank { StaffAuthConstants.licenseDocumentIdForEmail(lic.email) }
+                val ref = db.collection("superUserLicenses").document(cleanId)
+                batch.update(
+                    ref,
+                    mapOf(
+                        "byobActivationRequested" to true,
+                        "byobActivationRequestedAtMillis" to nowMs,
+                        "byobActivationNote" to cleanNote,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(targets.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "superUserLicenses")
             Result.failure(e)
         }
     }

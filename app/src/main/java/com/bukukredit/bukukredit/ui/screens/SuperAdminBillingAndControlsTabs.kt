@@ -870,6 +870,7 @@ fun SuperAdminControlsTab(
     onClearAuditLog: () -> Unit,
     onSwitchToAppMode: (AppOperatingMode) -> Unit,
     onSaveDedicatedByobForLicense: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onRequestRemoteByobForUnassigned: (List<SuperUserLicense>, () -> Unit) -> Unit = { _, done -> done() },
     onUpsertByobPoolServer: (TenantFirebaseBackendConfig, () -> Unit) -> Unit = { _, done -> done() },
     onToggleByobPoolServer: (ByobPoolServer, Boolean) -> Unit = { _, _ -> },
     onDeleteByobPoolServer: (ByobPoolServer) -> Unit = {},
@@ -956,26 +957,62 @@ fun SuperAdminControlsTab(
                         }
                     }
 
+                    val awaitingRemoteCount = remember(unassignedByobLicenses) {
+                        unassignedByobLicenses.count { it.byobActivationRequested }
+                    }
+                    val notYetRequestedCount = remember(unassignedByobLicenses) {
+                        unassignedByobLicenses.count { !it.byobActivationRequested }
+                    }
+
                     Text(
-                        text = "1 Pendaftar Baru = 1 Proyek Firebase BARU (bukan memilih/berbagi server pool). Saat Super User baru mendaftar, sistem otomatis membuatkan proyek Firebase pribadi (bk-nama-xxxx), memasang APK + SHA-1/SHA-256 + Google Sign-In, membuat Firestore Jakarta, dan mengunggah aturan keamanan secara otomatis.",
+                        text = "1 Pendaftar Baru = 1 Proyek Firebase BARU di akun Google pendaftar sendiri (0% kuota admin). Jika database dihapus pengguna untuk reset data, aplikasi otomatis membuat ulang database baru yang bersih saat dibuka/diinstal lagi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
                     if (unassignedByobLicenses.isNotEmpty()) {
                         Button(
+                            onClick = { onRequestRemoteByobForUnassigned(unassignedByobLicenses) {} },
+                            enabled = !isMutating && notYetRequestedCount > 0,
+                            colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("sa_controls_remote_request_byob_button")
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (notYetRequestedCount > 0) {
+                                    "Minta $notYetRequestedCount Akun Aktifkan Sendiri (0% Kuota Admin)"
+                                } else {
+                                    "Menunggu $awaitingRemoteCount Akun Mengaktifkan Server Pribadi"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        if (awaitingRemoteCount > 0 && notYetRequestedCount > 0) {
+                            Text(
+                                text = "$awaitingRemoteCount akun lainnya sudah menerima perintah aktivasi jarak jauh.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LedgerTokens.DueSoonAmber
+                            )
+                        }
+
+                        FilledTonalButton(
                             onClick = { showBatchCreateByobDialog = true },
                             enabled = !isMutating,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 50.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("sa_controls_batch_create_new_byob_button")
                         ) {
                             Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Buatkan Proyek Baru Otomatis ($pendingDedicatedCount Akun Lama)",
-                                fontWeight = FontWeight.Bold
+                                text = "Buatkan Manual via Kuota Admin ($pendingDedicatedCount Akun)",
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }

@@ -498,6 +498,9 @@ data class SuperUserLicense(
     val firebaseWebClientId: String = "",
     val firebaseStorageBucket: String = "",
     val firebaseGcmSenderId: String = "",
+    val byobActivationRequested: Boolean = false,
+    val byobActivationRequestedAtMillis: Long = 0L,
+    val byobActivationNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

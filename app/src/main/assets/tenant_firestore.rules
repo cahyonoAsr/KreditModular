@@ -443,7 +443,10 @@ service cloud.firestore {
              (!('firebaseDatabaseId' in data) || (data.firebaseDatabaseId is string && data.firebaseDatabaseId.size() <= 128 && (data.firebaseDatabaseId == '' || data.firebaseDatabaseId == '(default)' || data.firebaseDatabaseId.matches('^[a-z][a-z0-9\\-]{2,62}$')))) &&
              (!('firebaseWebClientId' in data) || (data.firebaseWebClientId is string && data.firebaseWebClientId.size() <= 160)) &&
              (!('firebaseStorageBucket' in data) || (data.firebaseStorageBucket is string && data.firebaseStorageBucket.size() <= 160)) &&
-             (!('firebaseGcmSenderId' in data) || (data.firebaseGcmSenderId is string && data.firebaseGcmSenderId.size() <= 64));
+             (!('firebaseGcmSenderId' in data) || (data.firebaseGcmSenderId is string && data.firebaseGcmSenderId.size() <= 64)) &&
+             (!('byobActivationRequested' in data) || data.byobActivationRequested is bool) &&
+             (!('byobActivationRequestedAtMillis' in data) || (data.byobActivationRequestedAtMillis is int && data.byobActivationRequestedAtMillis >= 0)) &&
+             (!('byobActivationNote' in data) || (data.byobActivationNote is string && data.byobActivationNote.size() <= 200));
     }
 
     function isValidTenantBackendRoute(data, routeId) {
@@ -557,6 +560,7 @@ service cloud.firestore {
                    'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
                    'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
                    'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
+                   'byobActivationRequested', 'byobActivationRequestedAtMillis', 'byobActivationNote',
                    'createdAt', 'updatedAt'
                  ])
                ) ||
@@ -587,6 +591,53 @@ service cloud.firestore {
                      )
                    )
                  )
+               )
+             );
+    }
+
+    function isValidSuperUserLicenseUpdate(licenseId, prev, data) {
+      return isValidId(licenseId) &&
+             data.email == prev.email &&
+             data.managedByEmail == prev.managedByEmail &&
+             data.createdAt == prev.createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             (
+               (
+                 isMasterOwner() &&
+                 isValidSuperUserLicense(data) &&
+                 data.diff(prev).affectedKeys().hasOnly([
+                   'displayName', 'passwordHash', 'phone', 'notes',
+                   'durationDays', 'expiresAtMillis', 'active',
+                   'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
+                   'canUseCalculator', 'suspendReason', 'adminTag', 'allowedAiFeatures',
+                   'firebaseAppCheckDebugToken',
+                   'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
+                   'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
+                   'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
+                   'byobActivationRequested', 'byobActivationRequestedAtMillis', 'byobActivationNote',
+                   'updatedAt'
+                 ])
+               ) ||
+               (
+                 // Live license owner self-activates dedicated bk-* project (remote trigger by Master OR auto-rebuild deleted BYOB)
+                 hasVerifiedEmail() &&
+                 prev.email == callerEmailLower() &&
+                 licenseIsLiveForCaller(prev) &&
+                 (
+                   prev.get('byobActivationRequested', false) == true ||
+                   prev.get('firebaseBackendEnabled', false) == true
+                 ) &&
+                 data.get('byobActivationRequested', false) == false &&
+                 isValidSelfProvisionedByob(data) &&
+                 data.diff(prev).affectedKeys().hasOnly([
+                   'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
+                   'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
+                   'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
+                   'firebaseAppCheckDebugToken',
+                   'byobActivationRequested', 'byobActivationNote',
+                   'updatedAt'
+                 ]) &&
+                 licenseId == expectedLicenseIdForCaller()
                )
              );
     }
@@ -1396,24 +1447,7 @@ service cloud.firestore {
 
       allow create: if isValidSuperUserLicenseCreate(licenseId, request.resource.data);
 
-      allow update: if isMasterOwner() &&
-                       isValidId(licenseId) &&
-                       isValidSuperUserLicense(incoming()) &&
-                       incoming().email == existing().email &&
-                       incoming().managedByEmail == existing().managedByEmail &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'passwordHash', 'phone', 'notes',
-                         'durationDays', 'expiresAtMillis', 'active',
-                         'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
-                         'canUseCalculator', 'suspendReason', 'adminTag', 'allowedAiFeatures',
-                         'firebaseAppCheckDebugToken',
-                         'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
-                         'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
-                         'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
-                         'updatedAt'
-                       ]);
+      allow update: if isValidSuperUserLicenseUpdate(licenseId, resource.data, request.resource.data);
 
       allow delete: if isMasterOwner() && isValidId(licenseId);
     }

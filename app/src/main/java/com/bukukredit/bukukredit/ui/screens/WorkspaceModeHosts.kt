@@ -317,6 +317,20 @@ fun SuperAdminWorkspaceHost(
                         )
                     }
                 },
+                onSetRemoteByobActivationRequest = { license, requested, note, onDone ->
+                    viewModel.setRemoteByobActivationRequest(
+                        license = license,
+                        requested = requested,
+                        note = note,
+                        onDone = onDone
+                    )
+                },
+                onRequestRemoteByobActivationForUnassigned = { licenses, onDone ->
+                    viewModel.requestRemoteByobActivationForUnassigned(
+                        licenses = licenses,
+                        onDone = onDone
+                    )
+                },
                 onUpsertByobPoolServer = { cfg, onDone ->
                     onRunWithMasterPinGuard("Aktifkan Server Auto-BYOB (${cfg.projectId})") {
                         viewModel.upsertByobPoolServer(

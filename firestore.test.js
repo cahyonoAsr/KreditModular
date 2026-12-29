@@ -4034,5 +4034,163 @@ test("Auto-BYOB Server Pool: Master manages byobServerPool; new AUTO-7H registra
   );
 });
 
+test("36. Remote BYOB Activation Trigger & Deleted BYOB Auto-Heal self-update rules", async () => {
+  const sha256Hex = (value) =>
+    crypto.createHash("sha256").update(value.trim().toLowerCase()).digest("hex");
+  const masterEmail = "saputragadel@gmail.com";
+  const targetEmail = "remote.byob.user@gmail.com";
+  const otherEmail = "other.byob.user@gmail.com";
+  const targetLicId = sha256Hex(targetEmail);
+  const now = new Date(Date.now() - 2000);
+  const futureExpiry = Date.now() + 30 * 86400000;
+
+  const masterDb = testEnv
+    .authenticatedContext("master_uid_36", { email: masterEmail, email_verified: true })
+    .firestore();
+  const targetDb = testEnv
+    .authenticatedContext("target_uid_36", { email: targetEmail, email_verified: true })
+    .firestore();
+  const otherDb = testEnv
+    .authenticatedContext("other_uid_36", { email: otherEmail, email_verified: true })
+    .firestore();
+
+  // 1. Master creates standard license on main server (no BYOB yet, no remote request yet)
+  await assertSucceeds(
+    masterDb.collection("superUserLicenses").doc(targetLicId).set({
+      email: targetEmail,
+      displayName: "Toko Remote BYOB",
+      passwordHash: "c".repeat(64),
+      phone: "081234567899",
+      notes: "Akun lama di server utama",
+      durationDays: 30,
+      expiresAtMillis: futureExpiry,
+      active: true,
+      managedByEmail: masterEmail,
+      allowedAppMode: "BOTH",
+      maxStaffAccounts: 0,
+      canExportBackup: true,
+      canUseCalculator: true,
+      suspendReason: "",
+      adminTag: "MANUAL",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Without remote trigger and without existing BYOB, user CANNOT self-attach BYOB or request it
+  await assertFails(
+    targetDb.collection("superUserLicenses").doc(targetLicId).update({
+      byobActivationRequested: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    targetDb.collection("superUserLicenses").doc(targetLicId).update({
+      firebaseBackendEnabled: true,
+      firebaseBackendLabel: "Toko Remote BYOB",
+      firebaseProjectId: "bk-toko-remote-1234",
+      firebaseApiKey: "AIzaSyRemoteSelfProvKey1234567890abcd",
+      firebaseApplicationId: "1:111222333444:android:aabbccddeeff0011",
+      firebaseDatabaseId: "(default)",
+      firebaseWebClientId: "111222333444-web.apps.googleusercontent.com",
+      firebaseStorageBucket: "bk-toko-remote-1234.firebasestorage.app",
+      firebaseGcmSenderId: "111222333444",
+      firebaseAppCheckDebugToken: "",
+      byobActivationRequested: false,
+      byobActivationNote: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 3. Master sends Remote BYOB Activation Trigger -> SUCCEEDS
+  await assertSucceeds(
+    masterDb.collection("superUserLicenses").doc(targetLicId).update({
+      byobActivationRequested: true,
+      byobActivationRequestedAtMillis: Date.now() - 500,
+      byobActivationNote: "Aktifkan server pribadi Anda sekarang.",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 4. Other user CANNOT hijack target's license even when requested
+  await assertFails(
+    otherDb.collection("superUserLicenses").doc(targetLicId).update({
+      firebaseBackendEnabled: true,
+      firebaseBackendLabel: "Hijack",
+      firebaseProjectId: "bk-hijack-1234",
+      firebaseApiKey: "AIzaSyRemoteSelfProvKey1234567890abcd",
+      firebaseApplicationId: "1:111222333444:android:aabbccddeeff0011",
+      firebaseDatabaseId: "(default)",
+      firebaseWebClientId: "",
+      firebaseStorageBucket: "",
+      firebaseGcmSenderId: "",
+      firebaseAppCheckDebugToken: "",
+      byobActivationRequested: false,
+      byobActivationNote: "",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // 5. Target user CANNOT tamper expiresAtMillis/durationDays while completing remote activation
+  await assertFails(
+    targetDb.collection("superUserLicenses").doc(targetLicId).update({
+      durationDays: 3650,
+      firebaseBackendEnabled: true,
+      firebaseBackendLabel: "Toko Remote BYOB",
+      firebaseProjectId: "bk-toko-remote-1234",
+      firebaseApiKey: "AIzaSyRemoteSelfProvKey1234567890abcd",
+      firebaseApplicationId: "1:111222333444:android:aabbccddeeff0011",
+      firebaseDatabaseId: "(default)",
+      firebaseWebClientId: "",
+      firebaseStorageBucket: "",
+      firebaseGcmSenderId: "",
+      firebaseAppCheckDebugToken: "",
+      byobActivationRequested: false,
+      byobActivationNote: "",
+      updatedAt: new Date(Date.now() - 350),
+    })
+  );
+
+  // 6. Target user completes Remote BYOB Activation with valid bk-* dedicated project -> SUCCEEDS!
+  await assertSucceeds(
+    targetDb.collection("superUserLicenses").doc(targetLicId).update({
+      firebaseBackendEnabled: true,
+      firebaseBackendLabel: "Toko Remote BYOB",
+      firebaseProjectId: "bk-toko-remote-1234",
+      firebaseApiKey: "AIzaSyRemoteSelfProvKey1234567890abcd",
+      firebaseApplicationId: "1:111222333444:android:aabbccddeeff0011",
+      firebaseDatabaseId: "(default)",
+      firebaseWebClientId: "111222333444-web.apps.googleusercontent.com",
+      firebaseStorageBucket: "bk-toko-remote-1234.firebasestorage.app",
+      firebaseGcmSenderId: "111222333444",
+      firebaseAppCheckDebugToken: "",
+      byobActivationRequested: false,
+      byobActivationNote: "",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // 7. Because target already has active BYOB, if they delete their project and reinstall,
+  //    auto-heal self-rebuilding to a brand-new bk-* project ALSO SUCCEEDS!
+  await assertSucceeds(
+    targetDb.collection("superUserLicenses").doc(targetLicId).update({
+      firebaseBackendEnabled: true,
+      firebaseBackendLabel: "Toko Remote BYOB",
+      firebaseProjectId: "bk-toko-remote-5678",
+      firebaseApiKey: "AIzaSyAutoRebuildNewKey9876543210wxyz",
+      firebaseApplicationId: "1:999888777666:android:1100ffeeddccbbaa",
+      firebaseDatabaseId: "(default)",
+      firebaseWebClientId: "999888777666-web.apps.googleusercontent.com",
+      firebaseStorageBucket: "bk-toko-remote-5678.firebasestorage.app",
+      firebaseGcmSenderId: "999888777666",
+      firebaseAppCheckDebugToken: "",
+      byobActivationRequested: false,
+      byobActivationNote: "",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+
 
 

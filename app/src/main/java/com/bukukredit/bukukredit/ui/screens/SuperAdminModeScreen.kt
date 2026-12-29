@@ -199,6 +199,8 @@ fun SuperAdminModeScreen(
     onReinstallArchivedModule: (com.bukukredit.bukukredit.data.model.ArchivedModuleRecord, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
     onDeleteArchivedModuleForever: (String) -> Unit = {},
     onUpdateSuperUserFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onSetRemoteByobActivationRequest: (SuperUserLicense, Boolean, String, () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onRequestRemoteByobActivationForUnassigned: (List<SuperUserLicense>, () -> Unit) -> Unit = { _, done -> done() },
     onUpsertByobPoolServer: (TenantFirebaseBackendConfig, () -> Unit) -> Unit = { _, done -> done() },
     onToggleByobPoolServer: (ByobPoolServer, Boolean) -> Unit = { _, _ -> },
     onDeleteByobPoolServer: (ByobPoolServer) -> Unit = {},
@@ -428,6 +430,7 @@ fun SuperAdminModeScreen(
                             isMutating = isMutating,
                             byobPoolServers = data.byobServerPool,
                             onUpdateFirebaseBackend = onUpdateSuperUserFirebaseBackend,
+                            onSetRemoteByobActivationRequest = onSetRemoteByobActivationRequest,
                             openAddDialogInitially = openAddUserOnSwitch,
                             onConsumedOpenAdd = { openAddUserOnSwitch = false }
                         )
@@ -500,6 +503,7 @@ fun SuperAdminModeScreen(
                             onClearAuditLog = onClearAuditLog,
                             onSwitchToAppMode = onSwitchToAppMode,
                             onSaveDedicatedByobForLicense = onUpdateSuperUserFirebaseBackend,
+                            onRequestRemoteByobForUnassigned = onRequestRemoteByobActivationForUnassigned,
                             onUpsertByobPoolServer = onUpsertByobPoolServer,
                             onToggleByobPoolServer = onToggleByobPoolServer,
                             onDeleteByobPoolServer = onDeleteByobPoolServer,
