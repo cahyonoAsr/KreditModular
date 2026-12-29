@@ -131,6 +131,7 @@ data class LedgerWorkspaceData(
     val isMasterGoogleOwner: Boolean,
     val isSuperAdminModeActive: Boolean = false,
     val superUserLicenses: List<SuperUserLicense>,
+    val byobServerPool: List<com.bukukredit.bukukredit.data.model.ByobPoolServer> = emptyList(),
     val ownSuperUserLicense: SuperUserLicense?,
     val pendingSuperUserRequests: List<SuperUserRegistrationRequest>,
     val allSuperUserRequests: List<SuperUserRegistrationRequest> = emptyList(),
@@ -558,6 +559,7 @@ private data class TeamMetaStreams(
     val sentInvites: List<WorkspaceInvite>,
     val staffAccounts: List<StaffAccount>,
     val superUserLicenses: List<SuperUserLicense> = emptyList(),
+    val byobServerPool: List<com.bukukredit.bukukredit.data.model.ByobPoolServer> = emptyList(),
     val ownSuperUserLicense: SuperUserLicense? = null,
     val pendingSuperUserRequests: List<SuperUserRegistrationRequest> = emptyList(),
     val allSuperUserRequests: List<SuperUserRegistrationRequest> = emptyList(),
@@ -675,6 +677,7 @@ class MainViewModel(
     private val joinedWorkspacesFlow = accessRepository.observeJoinedWorkspaces(currentUserId).onStart { emit(emptyList()) }
     private val pendingInvitesFlow = accessRepository.observePendingInvitesForCurrentUser().onStart { emit(emptyList()) }
     private val allSuperUserLicensesFlow = accessRepository.observeAllSuperUserLicenses(isMasterGoogleOwner).onStart { emit(emptyList()) }
+    private val byobServerPoolFlow = accessRepository.observeByobServerPool(isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val ownSuperUserLicenseFlow = accessRepository.observeOwnSuperUserLicense(currentUserEmail).onStart { emit(null) }
     private val allSuperUserRequestsFlow = accessRepository.observeAllSuperUserRequests(isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val ownSuperUserRequestsFlow = accessRepository.observeOwnSuperUserRequests(masterUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
@@ -909,6 +912,8 @@ class MainViewModel(
                 teamMeta.copy(archivedModules = archived)
             }.combine(customizationStore.featureChecklistFlow) { teamMeta, checklists ->
                 teamMeta.copy(featureChecklistStates = checklists)
+            }.combine(byobServerPoolFlow) { teamMeta, pool ->
+                teamMeta.copy(byobServerPool = pool)
             }.distinctUntilChanged()
 
             val syncStatusFlow = combine(
@@ -1692,6 +1697,7 @@ class MainViewModel(
             isMasterGoogleOwner = isMasterGoogleOwner,
             isSuperAdminModeActive = effectiveSuperAdminMode,
             superUserLicenses = if (isMasterGoogleOwner) team.superUserLicenses else emptyList(),
+            byobServerPool = if (isMasterGoogleOwner) team.byobServerPool else emptyList(),
             ownSuperUserLicense = team.ownSuperUserLicense,
             pendingSuperUserRequests = if (isMasterGoogleOwner) team.pendingSuperUserRequests else emptyList(),
             allSuperUserRequests = if (isMasterGoogleOwner) team.allSuperUserRequests else emptyList(),
@@ -4444,6 +4450,126 @@ class MainViewModel(
                 emitSound(SoundEvent.WARNING_ERROR)
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal menyimpan Server Firebase BYOB"
             }
+        }
+    }
+
+    fun upsertByobPoolServer(
+        config: TenantFirebaseBackendConfig,
+        autoAssignNewUsers: Boolean = true,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Fitur ini khusus untuk admin utama (${StaffAuthConstants.SUPER_USER_ID})."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.upsertByobPoolServer(
+                rawConfig = config,
+                active = true,
+                autoAssignNewUsers = autoAssignNewUsers
+            )
+            _isMutating.value = false
+            res.onSuccess { saved ->
+                emitSound(SoundEvent.RECORD_SAVED)
+                customizationStore.appendMasterAuditEvent(
+                    action = "Tambah Server Auto-BYOB",
+                    detail = "Pool ${saved.firebaseProjectId} (${saved.firebaseBackendLabel}) aktif otomatis untuk pendaftar baru"
+                )
+                _snackbarMessage.value = "Auto-BYOB aktif (${saved.firebaseProjectId}) — pendaftar baru otomatis diarahkan ke server ini!"
+                onDone()
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal menyimpan Server Auto-BYOB"
+            }
+        }
+    }
+
+    fun toggleByobPoolServer(
+        server: com.bukukredit.bukukredit.data.model.ByobPoolServer,
+        autoAssignNewUsers: Boolean
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.setByobPoolServerStatus(
+                poolId = server.firebaseProjectId.ifBlank { server.id },
+                active = autoAssignNewUsers,
+                autoAssignNewUsers = autoAssignNewUsers
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                _snackbarMessage.value = if (autoAssignNewUsers) {
+                    "Auto-BYOB ${server.firebaseProjectId} diaktifkan untuk pendaftar baru."
+                } else {
+                    "Auto-BYOB ${server.firebaseProjectId} dijeda sementara."
+                }
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal memperbarui status Auto-BYOB"
+            }
+        }
+    }
+
+    fun deleteByobPoolServer(server: com.bukukredit.bukukredit.data.model.ByobPoolServer) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
+        val poolId = server.firebaseProjectId.ifBlank { server.id }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.deleteByobPoolServer(poolId)
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                customizationStore.appendMasterAuditEvent(
+                    action = "Hapus Server Auto-BYOB",
+                    detail = "Server $poolId dihapus dari Pool Otomatis"
+                )
+                _snackbarMessage.value = "Server $poolId dihapus dari Pool Auto-BYOB."
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal menghapus server dari Pool Auto-BYOB"
+            }
+        }
+    }
+
+    fun autoAssignByobPoolToExistingUsers(onDone: () -> Unit = {}) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
+        val data = currentSuccessData() ?: return
+        val activePool = data.byobServerPool.filter { it.isReadyForAutoAssign() }
+        if (activePool.isEmpty()) {
+            _snackbarMessage.value = "Tambahkan minimal 1 Server Auto-BYOB aktif terlebih dahulu."
+            return
+        }
+        val targets = data.superUserLicenses.filter { !it.hasCustomFirebaseBackend() }
+        if (targets.isEmpty()) {
+            _snackbarMessage.value = "Semua akun Super User sudah memakai Server Firebase BYOB."
+            onDone()
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            var updated = 0
+            for (lic in targets) {
+                val chosen = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(lic.email, activePool)
+                    ?: continue
+                val cfg = chosen.toTenantFirebaseBackendConfig(lic.email)
+                val res = accessRepository.updateSuperUserFirebaseBackend(lic, cfg)
+                if (res.isSuccess) updated++
+            }
+            _isMutating.value = false
+            if (updated > 0) {
+                emitSound(SoundEvent.RECORD_SAVED)
+                customizationStore.appendMasterAuditEvent(
+                    action = "Terapkan Auto-BYOB Massal",
+                    detail = "$updated dari ${targets.size} akun Super User diarahkan ke Pool BYOB"
+                )
+                _snackbarMessage.value = "$updated akun Super User otomatis diarahkan ke Server BYOB!"
+            } else {
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = "Tidak ada akun yang berhasil diperbarui."
+            }
+            onDone()
         }
     }
 

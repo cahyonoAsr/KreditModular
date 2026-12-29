@@ -316,6 +316,28 @@ fun SuperAdminWorkspaceHost(
                             onDone = onDone
                         )
                     }
+                },
+                onUpsertByobPoolServer = { cfg, onDone ->
+                    onRunWithMasterPinGuard("Aktifkan Server Auto-BYOB (${cfg.projectId})") {
+                        viewModel.upsertByobPoolServer(
+                            config = cfg,
+                            autoAssignNewUsers = true,
+                            onDone = onDone
+                        )
+                    }
+                },
+                onToggleByobPoolServer = { server, autoAssign ->
+                    viewModel.toggleByobPoolServer(server, autoAssign)
+                },
+                onDeleteByobPoolServer = { server ->
+                    onRunWithMasterPinGuard("Hapus Server Auto-BYOB (${server.firebaseProjectId})") {
+                        viewModel.deleteByobPoolServer(server)
+                    }
+                },
+                onAutoAssignPoolToExistingUsers = { onDone ->
+                    onRunWithMasterPinGuard("Terapkan Auto-BYOB ke Semua Akun Lama") {
+                        viewModel.autoAssignByobPoolToExistingUsers(onDone)
+                    }
                 }
             )
 

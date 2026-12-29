@@ -7,7 +7,13 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,24 +28,31 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NetworkCheck
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,22 +61,27 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bukukredit.bukukredit.data.firebase.FirebaseTenantAutoProvisioner
 import com.bukukredit.bukukredit.data.firebase.GoogleServicesJsonParser
 import com.bukukredit.bukukredit.data.firebase.TenantConnectionTestResult
 import com.bukukredit.bukukredit.data.firebase.TenantFirebaseManager
+import com.bukukredit.bukukredit.data.model.ByobPoolServer
 import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
@@ -73,27 +91,31 @@ import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlin.random.Random
 
 private val CLOUD_PROVISION_SCOPES = listOf(
     Scope("https://www.googleapis.com/auth/cloud-platform"),
-    Scope("https://www.googleapis.com/auth/firebase")
+    Scope("https://www.googleapis.com/auth/firebase"),
+    Scope("https://www.googleapis.com/auth/userinfo.email")
 )
 
 /**
- * Super Admin Multi-Project Firebase (BYOB) Management & 3-Rule Auto-Push Dialog.
+ * Super Admin 1-Click Multi-Project Firebase (BYOB) Dialog.
  *
- * Allows Master Super Admin to:
- *  1) Automatically push all 3 rules directly to a client's Firebase project in one click:
- *       - Rule 1: Register Android App + upload APK SHA-1/SHA-256 + pull config + enable Google Sign-In
- *       - Rule 2: Deploy verified `firestore.rules` + optional App Check Debug Token sync
- *       - Rule 3: Push Hybrid Routing config to Master (`superUserLicenses` + `tenantBackendRoutes`) so
- *                 the target Super User and all of their staff connect automatically with zero settings
- *  2) Or import `google-services.json` (zero-permission SAF picker or paste) + live connection test.
+ * Designed for effortless 1-click operation:
+ *  - Tap "Pilih Proyek Firebase (1 Klik)" -> auto-authorizes Google Cloud, lists the Super Admin's
+ *    real Firebase projects (or creates a new one), and tapping any project immediately applies
+ *    all 3 BYOB rules (APK + SHA-1/SHA-256 + Google Sign-In, firestore.rules, Hybrid Routing)
+ *    and saves live to the target account.
+ *  - Or tap "Impor google-services.json (1 Klik)" -> picks the JSON file and activates BYOB instantly.
+ *  - Advanced/manual settings remain tucked inside a collapsible accordion.
  */
 @Composable
 fun TenantFirebaseBackendDialog(
     license: SuperUserLicense,
     isMutating: Boolean,
+    byobPoolServers: List<ByobPoolServer> = emptyList(),
+    isPoolMode: Boolean = false,
     onDismiss: () -> Unit,
     onOpenGuide: () -> Unit,
     onSaveBackend: (
@@ -124,30 +146,56 @@ fun TenantFirebaseBackendDialog(
     var gcmSenderId by remember(license.id) { mutableStateOf(license.firebaseGcmSenderId) }
     var appCheckDebugToken by remember(license.id) { mutableStateOf(license.firebaseAppCheckDebugToken) }
 
-    // 3-Rule Auto-Push State (access token strictly in volatile memory — never saved!)
-    var applyRule1AuthAndSha by remember { mutableStateOf(true) }
-    var applyRule2FirestoreRules by remember { mutableStateOf(true) }
-    var applyRule3HybridPush by remember { mutableStateOf(true) }
+    // 1-Click Cloud Discovery & Provisioning State (volatile OAuth token in RAM only!)
     var cloudAccessToken by remember { mutableStateOf("") }
-    var cloudAuthStatusText by remember { mutableStateOf<String?>(null) }
-    var showManualTokenBox by remember { mutableStateOf(false) }
-    var isAuthorizingCloud by remember { mutableStateOf(false) }
-    var isAutoProvisioning by remember { mutableStateOf(false) }
+    var authorizedEmail by remember { mutableStateOf<String?>(null) }
+    var isAuthorizingOrLoadingProjects by remember { mutableStateOf(false) }
+    var showProjectPicker by remember { mutableStateOf(false) }
+    var discoveredProjects by remember { mutableStateOf<List<FirebaseTenantAutoProvisioner.FirebaseProjectSummary>>(emptyList()) }
+    var projectDiscoveryError by remember { mutableStateOf<String?>(null) }
+
+    // Auto-create new Firebase project state
+    var showCreateProjectRow by remember { mutableStateOf(false) }
+    var newProjectIdInput by remember(license.id) {
+        mutableStateOf(
+            FirebaseTenantAutoProvisioner.suggestProjectId(
+                clientLabelOrEmail = license.displayName.ifBlank { license.email },
+                randomSuffix = Random.nextInt(1000, 9999).toString()
+            )
+        )
+    }
+
+    // Live 3-step execution state
+    var isProvisioning by remember { mutableStateOf(false) }
+    var activeProvisionStep by remember { mutableIntStateOf(0) }
+    var provisionStatusMessage by remember { mutableStateOf("") }
     var autoProvisionReport by remember { mutableStateOf<FirebaseTenantAutoProvisioner.AutoProvisionReport?>(null) }
 
-    // JSON Import & Live Test State
+    // Collapsible Advanced Settings State
+    var showAdvancedSettings by remember { mutableStateOf(false) }
     var showPasteJsonBox by remember { mutableStateOf(false) }
     var pastedJsonText by remember { mutableStateOf("") }
-    var importFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var showManualTokenBox by remember { mutableStateOf(false) }
     var isTestingConnection by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<TenantConnectionTestResult?>(null) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var statusFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
-    fun currentConfigSnapshot(forceEnabled: Boolean = enabled): TenantFirebaseBackendConfig =
+    // Always wipe volatile OAuth2 token when dialog leaves composition
+    DisposableEffect(Unit) {
+        onDispose {
+            cloudAccessToken = ""
+        }
+    }
+
+    fun currentConfigSnapshot(
+        forceEnabled: Boolean = enabled,
+        overrideProjectId: String = projectId,
+        overrideLabel: String = label
+    ): TenantFirebaseBackendConfig =
         TenantFirebaseBackendConfig(
             enabled = forceEnabled,
-            label = label,
-            projectId = projectId,
+            label = overrideLabel.ifBlank { license.displayName.ifBlank { overrideProjectId } },
+            projectId = overrideProjectId,
             apiKey = apiKey,
             applicationId = applicationId,
             databaseId = databaseId,
@@ -158,48 +206,169 @@ fun TenantFirebaseBackendDialog(
             ownerEmail = license.email
         ).normalized()
 
-    fun applyParsedJson(rawJson: String) {
-        val pkg = TenantFirebaseManager.readAppPackageName(context)
-        GoogleServicesJsonParser.parse(rawJson, expectedPackageName = pkg)
-            .onSuccess { parsed ->
-                val cfg = parsed.config
-                enabled = true
-                if (label.isBlank()) label = license.displayName.ifBlank { cfg.projectId }
-                projectId = cfg.projectId
-                apiKey = cfg.apiKey
-                applicationId = cfg.applicationId
-                webClientId = cfg.webClientId
-                storageBucket = cfg.storageBucket
-                gcmSenderId = cfg.gcmSenderId
-                localError = null
-                testResult = null
-                val warnNote = if (parsed.warnings.isNotEmpty()) {
-                    " Catatan: ${parsed.warnings.joinToString(" ")}"
-                } else ""
-                importFeedback = true to "Berhasil mengimpor proyek '${cfg.projectId}' ($pkg).$warnNote"
-                showPasteJsonBox = false
-                pastedJsonText = ""
+    fun loadRealFirebaseProjects(token: String) {
+        scope.launch {
+            isAuthorizingOrLoadingProjects = true
+            projectDiscoveryError = null
+            showProjectPicker = true
+            val cleanToken = token.trim()
+            authorizedEmail = FirebaseTenantAutoProvisioner.fetchAuthorizedAccountEmail(cleanToken)
+            val result = FirebaseTenantAutoProvisioner.listAccessibleFirebaseProjects(cleanToken)
+            isAuthorizingOrLoadingProjects = false
+            result.onSuccess { list ->
+                discoveredProjects = list
+                if (list.isEmpty()) {
+                    showCreateProjectRow = true
+                }
+            }.onFailure { err ->
+                projectDiscoveryError = err.localizedMessage ?: "Gagal memuat daftar proyek Firebase."
+                showManualTokenBox = true
             }
-            .onFailure { err ->
-                importFeedback = false to (err.localizedMessage ?: "Gagal membaca file google-services.json")
-            }
+        }
     }
 
-    // Zero-permission SAF Document Picker for google-services.json
-    val jsonFilePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-        }.onSuccess { text ->
-            if (text.isBlank()) {
-                importFeedback = false to "File yang dipilih kosong."
+    fun runOneClickProvisionForProject(
+        targetProjectId: String,
+        targetLabel: String,
+        tokenToUse: String
+    ) {
+        if (isProvisioning || isMutating) return
+        val cleanPid = targetProjectId.trim().lowercase()
+        val cleanLbl = targetLabel.trim().ifBlank { license.displayName.ifBlank { cleanPid } }
+        scope.launch {
+            isProvisioning = true
+            activeProvisionStep = 0
+            provisionStatusMessage = "Menghubungkan ke proyek $cleanPid..."
+            statusFeedback = null
+            autoProvisionReport = null
+            projectId = cleanPid
+            label = cleanLbl
+            enabled = true
+
+            val baseCfg = currentConfigSnapshot(
+                forceEnabled = true,
+                overrideProjectId = cleanPid,
+                overrideLabel = cleanLbl
+            )
+            val report = FirebaseTenantAutoProvisioner.provisionTargetFirebaseProject(
+                context = context,
+                accessToken = tokenToUse,
+                baseConfig = baseCfg,
+                applyRule1AuthAndSha = true,
+                applyRule2FirestoreRules = true,
+                onProgress = { idx, msg ->
+                    activeProvisionStep = idx
+                    provisionStatusMessage = msg
+                }
+            )
+
+            // Sync pulled Firebase config into local state
+            val resolved = report.resolvedConfig
+            projectId = resolved.projectId
+            apiKey = resolved.apiKey
+            applicationId = resolved.applicationId
+            webClientId = resolved.webClientId
+            storageBucket = resolved.storageBucket
+            gcmSenderId = resolved.gcmSenderId
+
+            val stepsCollector = report.steps.toMutableList()
+            val validForHybrid = resolved.validateForSave()
+            if (validForHybrid.isSuccess) {
+                activeProvisionStep = 3
+                provisionStatusMessage = "Aturan 3/3: Mengaktifkan server untuk ${license.email}..."
+                stepsCollector += FirebaseTenantAutoProvisioner.ProvisionStepOutcome(
+                    ruleNumber = 3,
+                    title = "Hybrid Lisensi, Routing Staf & Push",
+                    status = FirebaseTenantAutoProvisioner.ProvisionStepStatus.SUCCESS,
+                    detail = "Server khusus aktif otomatis untuk ${license.email} dan semua stafnya tanpa pengaturan manual."
+                )
+                val finalSuccess = report.overallSuccess
+                autoProvisionReport = FirebaseTenantAutoProvisioner.AutoProvisionReport(
+                    overallSuccess = finalSuccess,
+                    resolvedConfig = resolved,
+                    steps = stepsCollector,
+                    summary = if (finalSuccess) {
+                        "Selesai! Semua 3 aturan berhasil diterapkan ke $cleanPid."
+                    } else {
+                        "Server berhasil disimpan, periksa catatan kecil di bawah."
+                    }
+                )
+                // Wipe volatile token right after successful cloud push
+                if (finalSuccess) {
+                    cloudAccessToken = ""
+                }
+                isProvisioning = false
+                onSaveBackend(resolved, appCheckDebugToken.trim()) {
+                    if (finalSuccess) {
+                        Toast.makeText(
+                            context,
+                            "Server Firebase '$cleanPid' langsung aktif untuk ${license.email}!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        onDismiss()
+                    }
+                }
             } else {
-                applyParsedJson(text)
+                // Rule 1 couldn't pull config (e.g. 403/404) -> explain clearly without confusing cascade
+                val hasRule1Failure = stepsCollector.any {
+                    it.ruleNumber == 1 && it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED
+                }
+                if (!hasRule1Failure) {
+                    stepsCollector += FirebaseTenantAutoProvisioner.ProvisionStepOutcome(
+                        ruleNumber = 3,
+                        title = "Hybrid Lisensi, Routing Staf & Push",
+                        status = FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED,
+                        detail = validForHybrid.exceptionOrNull()?.message
+                            ?: "Konfigurasi Android belum lengkap. Coba impor google-services.json."
+                    )
+                }
+                autoProvisionReport = FirebaseTenantAutoProvisioner.AutoProvisionReport(
+                    overallSuccess = false,
+                    resolvedConfig = resolved,
+                    steps = stepsCollector,
+                    summary = report.summary
+                )
+                isProvisioning = false
             }
-        }.onFailure { err ->
-            importFeedback = false to (err.localizedMessage ?: "Tidak dapat membaca file JSON.")
+        }
+    }
+
+    fun runOneClickCreateAndProvision() {
+        if (isProvisioning || isMutating) return
+        val cleanPid = newProjectIdInput.trim().lowercase()
+        if (!FirebaseTenantAutoProvisioner.isValidProjectId(cleanPid)) {
+            projectDiscoveryError = "ID Proyek harus 6-30 karakter (huruf kecil, angka, tanda hubung)."
+            return
+        }
+        if (cloudAccessToken.trim().length < 20) {
+            projectDiscoveryError = "Otorisasi Google Cloud diperlukan terlebih dahulu."
+            return
+        }
+        scope.launch {
+            isProvisioning = true
+            activeProvisionStep = 0
+            projectDiscoveryError = null
+            autoProvisionReport = null
+            provisionStatusMessage = "Membuat proyek Firebase baru '$cleanPid'..."
+            val createRes = FirebaseTenantAutoProvisioner.createNewFirebaseProject(
+                accessToken = cloudAccessToken,
+                projectId = cleanPid,
+                displayName = label.ifBlank { license.displayName.ifBlank { cleanPid } },
+                onStatus = { msg -> provisionStatusMessage = msg }
+            )
+            createRes.onSuccess { created ->
+                discoveredProjects = (discoveredProjects + created).distinctBy { it.projectId }
+                showCreateProjectRow = false
+                isProvisioning = false
+                runOneClickProvisionForProject(
+                    targetProjectId = created.projectId,
+                    targetLabel = created.displayName,
+                    tokenToUse = cloudAccessToken
+                )
+            }.onFailure { err ->
+                isProvisioning = false
+                projectDiscoveryError = err.localizedMessage ?: "Gagal membuat proyek baru."
+            }
         }
     }
 
@@ -207,7 +376,6 @@ fun TenantFirebaseBackendDialog(
     val cloudAuthResolutionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
-        isAuthorizingCloud = false
         if (activityResult.resultCode == Activity.RESULT_OK && activityResult.data != null) {
             runCatching {
                 Identity.getAuthorizationClient(context)
@@ -216,26 +384,37 @@ fun TenantFirebaseBackendDialog(
                 val token = authResult.accessToken.orEmpty()
                 if (token.isNotBlank()) {
                     cloudAccessToken = token
-                    cloudAuthStatusText = "Otorisasi Google Cloud siap (token aktif di memori sementara)."
-                    localError = null
+                    loadRealFirebaseProjects(token)
                 } else {
-                    cloudAuthStatusText = "Token belum diterima. Anda dapat memakai opsi tempel Token Akses di bawah."
+                    isAuthorizingOrLoadingProjects = false
+                    projectDiscoveryError = "Token belum diterima dari Google. Coba ulangi atau gunakan Impor JSON."
+                    showAdvancedSettings = true
                     showManualTokenBox = true
                 }
             }.onFailure { err ->
-                cloudAuthStatusText = "Otorisasi dibatalkan/gagal: ${err.localizedMessage ?: "Coba opsi tempel token."}"
-                showManualTokenBox = true
+                isAuthorizingOrLoadingProjects = false
+                projectDiscoveryError = "Otorisasi gagal: ${err.localizedMessage ?: "Coba lagi."}"
             }
         } else {
-            cloudAuthStatusText = "Otorisasi Google Cloud dibatalkan."
+            isAuthorizingOrLoadingProjects = false
+            projectDiscoveryError = "Otorisasi Google dibatalkan."
         }
     }
 
-    fun requestGoogleCloudAuthorization() {
-        if (isAuthorizingCloud) return
+    fun startOneClickFirebasePicker() {
+        if (isAuthorizingOrLoadingProjects || isProvisioning) return
+        projectDiscoveryError = null
+        autoProvisionReport = null
+        statusFeedback = null
+
+        // If we already have a fresh volatile token, load projects immediately!
+        if (cloudAccessToken.trim().length >= 20) {
+            loadRealFirebaseProjects(cloudAccessToken)
+            return
+        }
+
         scope.launch {
-            isAuthorizingCloud = true
-            localError = null
+            isAuthorizingOrLoadingProjects = true
             runCatching {
                 val request = AuthorizationRequest.builder()
                     .setRequestedScopes(CLOUD_PROVISION_SCOPES)
@@ -249,49 +428,120 @@ fun TenantFirebaseBackendDialog(
                             IntentSenderRequest.Builder(intentSender).build()
                         )
                     } else {
-                        isAuthorizingCloud = false
-                        showManualTokenBox = true
-                        cloudAuthStatusText = "Perlu persetujuan manual — tempel Token Akses Google Cloud di bawah."
+                        isAuthorizingOrLoadingProjects = false
+                        projectDiscoveryError = "Izin Google Cloud tidak tersedia otomatis. Gunakan Impor google-services.json."
                     }
                 } else {
-                    isAuthorizingCloud = false
                     val token = authResult.accessToken.orEmpty()
                     if (token.isNotBlank()) {
                         cloudAccessToken = token
-                        cloudAuthStatusText = "Otorisasi Google Cloud aktif — siap kirim 3 aturan otomatis!"
+                        loadRealFirebaseProjects(token)
                     } else {
-                        showManualTokenBox = true
-                        cloudAuthStatusText = "Token tidak tersedia otomatis — gunakan tempel Token Akses."
+                        isAuthorizingOrLoadingProjects = false
+                        projectDiscoveryError = "Token Google Cloud kosong. Coba Impor google-services.json."
                     }
                 }
             }.onFailure { err ->
-                isAuthorizingCloud = false
-                showManualTokenBox = true
-                cloudAuthStatusText = "Otorisasi Play Services tidak tersedia (${err.localizedMessage ?: "perlu verifikasi OAuth"}). Gunakan tombol 'Tempel Token Akses' di bawah."
+                isAuthorizingOrLoadingProjects = false
+                projectDiscoveryError =
+                    "Layanan otorisasi cepat belum siap (${err.localizedMessage ?: "perlu login"}). Anda tetap bisa memakai 1-Klik Impor google-services.json di bawah."
             }
         }
     }
 
+    // 1-Click JSON Import: parses AND immediately saves & activates BYOB!
+    fun importJsonAndActivateImmediately(rawJson: String, autoSave: Boolean = true) {
+        val pkg = TenantFirebaseManager.readAppPackageName(context)
+        GoogleServicesJsonParser.parse(rawJson, expectedPackageName = pkg)
+            .onSuccess { parsed ->
+                val cfg = parsed.config.copy(
+                    enabled = true,
+                    label = label.ifBlank { license.displayName.ifBlank { parsed.config.projectId } },
+                    databaseId = databaseId.ifBlank { TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID },
+                    appCheckDebugToken = appCheckDebugToken.trim(),
+                    ownerEmail = license.email
+                ).normalized()
+
+                enabled = true
+                label = cfg.label
+                projectId = cfg.projectId
+                apiKey = cfg.apiKey
+                applicationId = cfg.applicationId
+                webClientId = cfg.webClientId
+                storageBucket = cfg.storageBucket
+                gcmSenderId = cfg.gcmSenderId
+                showPasteJsonBox = false
+                pastedJsonText = ""
+                testResult = null
+
+                if (autoSave && cfg.validateForSave().isSuccess) {
+                    onSaveBackend(cfg, appCheckDebugToken.trim()) {
+                        Toast.makeText(
+                            context,
+                            "Server '${cfg.projectId}' aktif otomatis untuk ${license.email}!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        onDismiss()
+                    }
+                } else {
+                    val warnNote = if (parsed.warnings.isNotEmpty()) " ${parsed.warnings.joinToString(" ")}" else ""
+                    statusFeedback = true to "Konfigurasi '${cfg.projectId}' berhasil dibaca.$warnNote"
+                }
+            }
+            .onFailure { err ->
+                statusFeedback = false to (err.localizedMessage ?: "File google-services.json tidak valid.")
+            }
+    }
+
+    // Zero-permission SAF Document Picker for 1-click google-services.json import
+    val jsonFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.onSuccess { text ->
+            if (text.isBlank()) {
+                statusFeedback = false to "File yang dipilih kosong."
+            } else {
+                importJsonAndActivateImmediately(text, autoSave = true)
+            }
+        }.onFailure { err ->
+            statusFeedback = false to (err.localizedMessage ?: "Tidak dapat membaca file JSON.")
+        }
+    }
+
+    val isCurrentlyActiveByob = !isPoolMode && license.firebaseBackendEnabled && license.firebaseProjectId.isNotBlank()
+    val recommendedPoolServer = remember(license.email, byobPoolServers, isPoolMode) {
+        if (isPoolMode) null else ByobPoolServer.pickForEmail(license.email, byobPoolServers)
+    }
+
     AlertDialog(
-        onDismissRequest = { if (!isMutating && !isAutoProvisioning) onDismiss() },
+        onDismissRequest = { if (!isMutating && !isProvisioning) onDismiss() },
         icon = {
             Icon(
                 imageVector = Icons.Rounded.CloudDone,
-                contentDescription = "Server Firebase Khusus BYOB",
+                contentDescription = if (isPoolMode) "Tambah Server Auto-BYOB" else "Server Firebase Khusus BYOB",
                 tint = MaterialTheme.colorScheme.primary
             )
         },
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Server Firebase Khusus (BYOB)",
+                    text = if (isPoolMode) "Server Auto-BYOB (1 Klik)" else "Server Firebase Khusus",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${license.displayName.ifBlank { license.email }} • ${license.email}",
+                    text = if (isPoolMode) {
+                        "Siapkan sekali — semua pendaftar Super User baru otomatis langsung memakai server ini."
+                    } else {
+                        "${license.displayName.ifBlank { license.email }} • ${license.email}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         },
@@ -299,23 +549,26 @@ fun TenantFirebaseBackendDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 540.dp)
+                    .heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Master Enable Toggle + Guide Shortcut
+                // =========================================================================
+                // 1. COMPACT STATUS CARD
+                // =========================================================================
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    color = if (isCurrentlyActiveByob) {
+                        LedgerTokens.InflowGreen.copy(alpha = 0.12f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        if (isCurrentlyActiveByob) LedgerTokens.InflowGreen.copy(alpha = 0.4f)
                         else MaterialTheme.colorScheme.outlineVariant
-                    )
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
@@ -324,347 +577,377 @@ fun TenantFirebaseBackendDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Aktifkan Multi-Project Firebase",
+                                text = when {
+                                    isPoolMode -> "Otomatis untuk Semua Pendaftar Baru"
+                                    isCurrentlyActiveByob -> "BYOB Aktif • ${license.firebaseProjectId}"
+                                    else -> "Mode Server Utama"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = if (isCurrentlyActiveByob) LedgerTokens.InflowGreen
+                                else MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (enabled) {
-                                    "100% data bisnis akun & stafnya terisolasi di Firebase tujuan (tanpa setting di HP klien)"
-                                } else {
-                                    "Nonaktif — akun memakai Server Utama bersama"
+                                text = when {
+                                    isPoolMode -> "Pilih 1 proyek Firebase (atau buat baru). Aturan APK, Google Sign-In & Keamanan dipasang otomatis sekali."
+                                    isCurrentlyActiveByob -> "100% data bisnis akun & stafnya terpisah di Firebase khusus."
+                                    else -> "Ketuk 1 tombol di bawah untuk memindahkan akun ini ke Firebase khusus."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        if (isCurrentlyActiveByob) {
+                            Spacer(Modifier.width(6.dp))
+                            TextButton(
+                                onClick = {
+                                    if (isMutating || isProvisioning) return@TextButton
+                                    val disabledCfg = currentConfigSnapshot(forceEnabled = false)
+                                    onSaveBackend(disabledCfg, null) {
+                                        Toast.makeText(
+                                            context,
+                                            "Server khusus dinonaktifkan — kembali ke Server Utama.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        onDismiss()
+                                    }
+                                },
+                                enabled = !isMutating && !isProvisioning,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("byob_quick_disable_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CloudOff,
+                                    contentDescription = "Nonaktifkan BYOB",
+                                    tint = LedgerTokens.OutflowRed,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Matikan", color = LedgerTokens.OutflowRed)
+                            }
+                        }
+                    }
+                }
+
+                // =========================================================================
+                // 1B. INSTANT 1-TAP POOL ASSIGNMENT (Zero OAuth if Master already has Auto-BYOB Pool)
+                // =========================================================================
+                if (recommendedPoolServer != null && !isCurrentlyActiveByob) {
+                    Button(
+                        onClick = {
+                            if (isMutating || isProvisioning) return@Button
+                            val poolCfg = recommendedPoolServer.toTenantFirebaseBackendConfig(license.email)
+                            onSaveBackend(poolCfg, poolCfg.appCheckDebugToken.ifBlank { null }) {
+                                Toast.makeText(
+                                    context,
+                                    "Langsung aktif di Server Pool ${poolCfg.projectId}!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                onDismiss()
+                            }
+                        },
+                        enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("byob_instant_pool_assign_button")
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = {
-                                enabled = it
-                                localError = null
-                            },
-                            modifier = Modifier.testTag("byob_enable_switch")
+                        Text(
+                            text = "Pakai Server Pool (${recommendedPoolServer.firebaseProjectId}) • 1 Klik",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
                 // =========================================================================
-                // 3-RULE AUTOMATIC PUSH SECTION (Direct from Super Admin to Target Project)
+                // 2. ONE-CLICK HERO ACTION (Auto-Auth -> Pick Project -> Auto-Apply 3 Rules!)
                 // =========================================================================
-                Surface(
+                Button(
+                    onClick = { startOneClickFirebasePicker() },
+                    enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .testTag("byob_one_click_setup_button")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RocketLaunch,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Kirim & Terapkan 3 Aturan Otomatis",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                    if (isAuthorizingOrLoadingProjects) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Memuat Proyek Firebase Anda...", fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Cukup isi Project ID klien di bawah lalu kirim semua aturan langsung dari menu Super Admin ini:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = when {
+                                isPoolMode -> "Pilih Proyek Firebase untuk Auto-BYOB (1 Klik)"
+                                isCurrentlyActiveByob -> "Ganti / Perbarui Proyek (1 Klik)"
+                                else -> "Pilih Proyek Firebase & Aktifkan (1 Klik)"
+                            },
+                            fontWeight = FontWeight.Bold
                         )
+                    }
+                }
 
-                        // Rule 1 checkbox
-                        RuleToggleRow(
-                            checked = applyRule1AuthAndSha,
-                            onCheckedChange = { applyRule1AuthAndSha = it },
-                            title = "Aturan 1 • Google Sign-In & Sertifikat APK",
-                            subtitle = "Daftarkan APK + upload SHA-1 & SHA-256 + tarik config + aktifkan login Google",
-                            testTag = "byob_rule1_checkbox"
-                        )
-                        // Rule 2 checkbox
-                        RuleToggleRow(
-                            checked = applyRule2FirestoreRules,
-                            onCheckedChange = { applyRule2FirestoreRules = it },
-                            title = "Aturan 2 • Keamanan Database & App Check",
-                            subtitle = "Pasang firestore.rules resmi & sinkronkan token App Check ke tujuan",
-                            testTag = "byob_rule2_checkbox"
-                        )
-                        // Rule 3 checkbox
-                        RuleToggleRow(
-                            checked = applyRule3HybridPush,
-                            onCheckedChange = { applyRule3HybridPush = it },
-                            title = "Aturan 3 • Hybrid Lisensi, Routing Staf & Push",
-                            subtitle = "Terapkan ke akun tujuan & semua stafnya secara real-time (tanpa setting)",
-                            testTag = "byob_rule3_checkbox"
-                        )
-
-                        if (applyRule1AuthAndSha || applyRule2FirestoreRules) {
+                // =========================================================================
+                // 3. LIVE 3-STEP PROGRESS INDICATOR
+                // =========================================================================
+                AnimatedVisibility(
+                    visible = isProvisioning,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FilledTonalButton(
-                                    onClick = { requestGoogleCloudAuthorization() },
-                                    enabled = !isAuthorizingCloud && !isAutoProvisioning,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("byob_authorize_cloud_button")
-                                ) {
-                                    if (isAuthorizingCloud) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (cloudAccessToken.isNotBlank()) "Terotorisasi" else "Otorisasi Cloud")
-                                }
-                                OutlinedButton(
-                                    onClick = { showManualTokenBox = !showManualTokenBox },
-                                    enabled = !isAutoProvisioning,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("byob_toggle_token_button")
-                                ) {
-                                    Text(if (showManualTokenBox) "Tutup Token" else "Tempel Token")
-                                }
-                            }
-
-                            if (!cloudAuthStatusText.isNullOrBlank()) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Text(
-                                    text = cloudAuthStatusText!!,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (cloudAccessToken.isNotBlank()) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = provisionStatusMessage.ifBlank { "Menyiapkan server Firebase..." },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
-
-                            if (showManualTokenBox) {
-                                OutlinedTextField(
-                                    value = cloudAccessToken,
-                                    onValueChange = { cloudAccessToken = it },
-                                    label = { Text("OAuth2 Access Token Google Cloud (Sementara)") },
-                                    placeholder = { Text("ya29.a0...") },
-                                    visualTransformation = PasswordVisualTransformation(),
-                                    singleLine = true,
-                                    supportingText = {
-                                        Text("Tidak pernah disimpan ke database — hanya dipakai sekali untuk mengirim Aturan 1 & 2 via API resmi Google.")
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("byob_cloud_token_input")
-                                )
-                                TextButton(
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent(
-                                                    Intent.ACTION_VIEW,
-                                                    Uri.parse("https://developers.google.com/oauthplayground")
-                                                )
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text("Ambil Token Sementara di Google OAuth Playground")
-                                }
-                            }
+                            LinearProgressIndicator(
+                                progress = { ((activeProvisionStep.coerceIn(0, 3) + 1) / 4f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Text(
+                                text = "Otomatis: APK + SHA-1/256 + Google Sign-In • Keamanan Firestore • Aktivasi Akun",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    }
+                }
 
-                        // Primary 1-Click Auto-Push CTA
-                        Button(
-                            onClick = {
-                                if (isAutoProvisioning || isMutating) return@Button
-                                localError = null
-                                autoProvisionReport = null
-                                val cleanPid = projectId.trim()
-                                if (!FirebaseTenantAutoProvisioner.isValidProjectId(cleanPid)) {
-                                    localError = "Isi Project ID Firebase tujuan terlebih dahulu (contoh: bisnis-klien-123)."
-                                    return@Button
-                                }
-                                val needsCloudApi = applyRule1AuthAndSha || applyRule2FirestoreRules
-                                if (needsCloudApi && cloudAccessToken.trim().length < 20) {
-                                    localError = "Ketuk 'Otorisasi Cloud' atau tempel Token Akses Google Cloud untuk mengirim Aturan 1 & 2 otomatis, atau nonaktifkan centang Aturan 1 & 2 jika proyek sudah siap."
-                                    return@Button
-                                }
-
-                                scope.launch {
-                                    isAutoProvisioning = true
-                                    enabled = true
-                                    var finalConfig = currentConfigSnapshot(forceEnabled = true)
-                                    val stepsCollector = mutableListOf<FirebaseTenantAutoProvisioner.ProvisionStepOutcome>()
-                                    var cloudSuccess = true
-
-                                    if (needsCloudApi) {
-                                        val report = FirebaseTenantAutoProvisioner.provisionTargetFirebaseProject(
-                                            context = context,
-                                            accessToken = cloudAccessToken,
-                                            baseConfig = finalConfig,
-                                            applyRule1AuthAndSha = applyRule1AuthAndSha,
-                                            applyRule2FirestoreRules = applyRule2FirestoreRules
-                                        )
-                                        // Clear volatile token right after API sequence completes
-                                        cloudAccessToken = ""
-                                        finalConfig = report.resolvedConfig
-                                        // Reflect freshly pulled config into UI fields immediately
-                                        projectId = finalConfig.projectId
-                                        apiKey = finalConfig.apiKey
-                                        applicationId = finalConfig.applicationId
-                                        webClientId = finalConfig.webClientId
-                                        storageBucket = finalConfig.storageBucket
-                                        gcmSenderId = finalConfig.gcmSenderId
-                                        stepsCollector += report.steps
-                                        cloudSuccess = report.overallSuccess
-                                    }
-
-                                    if (applyRule3HybridPush) {
-                                        val validResult = finalConfig.validateForSave()
-                                        if (validResult.isSuccess) {
-                                            stepsCollector += FirebaseTenantAutoProvisioner.ProvisionStepOutcome(
-                                                ruleNumber = 3,
-                                                title = "Hybrid Lisensi, Routing Staf & Push",
-                                                status = FirebaseTenantAutoProvisioner.ProvisionStepStatus.SUCCESS,
-                                                detail = "Konfigurasi Hybrid & App Check dikirim ke akun ${license.email} serta seluruh stafnya secara otomatis."
-                                            )
-                                            autoProvisionReport = FirebaseTenantAutoProvisioner.AutoProvisionReport(
-                                                overallSuccess = cloudSuccess,
-                                                resolvedConfig = finalConfig,
-                                                steps = stepsCollector,
-                                                summary = if (cloudSuccess) {
-                                                    "Ketiga aturan berhasil diterapkan & dikirim ke akun tujuan!"
-                                                } else {
-                                                    "Konfigurasi Hybrid terkirim, namun periksa catatan pada Aturan 1/2 di atas."
-                                                }
-                                            )
-                                            isAutoProvisioning = false
-                                            onSaveBackend(
-                                                finalConfig,
-                                                appCheckDebugToken.trim()
-                                            ) {
-                                                if (cloudSuccess) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "3 Aturan BYOB diterapkan otomatis ke ${license.email}!",
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                            }
-                                            return@launch
-                                        } else {
-                                            stepsCollector += FirebaseTenantAutoProvisioner.ProvisionStepOutcome(
-                                                ruleNumber = 3,
-                                                title = "Hybrid Lisensi, Routing Staf & Push",
-                                                status = FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED,
-                                                detail = validResult.exceptionOrNull()?.message
-                                                    ?: "API Key / App ID belum lengkap — impor google-services.json atau lengkapi field di bawah."
-                                            )
-                                            cloudSuccess = false
-                                        }
-                                    }
-
-                                    autoProvisionReport = FirebaseTenantAutoProvisioner.AutoProvisionReport(
-                                        overallSuccess = cloudSuccess,
-                                        resolvedConfig = finalConfig,
-                                        steps = stepsCollector,
-                                        summary = if (cloudSuccess) {
-                                            "Aturan cloud berhasil diterapkan ke proyek $cleanPid."
-                                        } else {
-                                            "Sebagian aturan membutuhkan perbaikan — periksa rincian di bawah."
-                                        }
-                                    )
-                                    isAutoProvisioning = false
-                                }
-                            },
-                            enabled = !isAutoProvisioning && !isMutating &&
-                                (applyRule1AuthAndSha || applyRule2FirestoreRules || applyRule3HybridPush),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("byob_auto_push_all_rules_button"),
-                            shape = RoundedCornerShape(14.dp)
+                // =========================================================================
+                // 4. REAL FIREBASE PROJECT PICKER (1 Tap on any project -> Auto-Applies All 3 Rules!)
+                // =========================================================================
+                AnimatedVisibility(
+                    visible = showProjectPicker && !isProvisioning,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (isAutoProvisioning) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Menerapkan Aturan ke Firebase...")
-                            } else {
-                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Kirim & Terapkan 3 Aturan ke Tujuan", fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        // Step-by-step Auto-Provision Result Card
-                        autoProvisionReport?.let { report ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (report.overallSuccess) {
-                                    LedgerTokens.InflowGreen.copy(alpha = 0.12f)
-                                } else {
-                                    LedgerTokens.DueSoonAmber.copy(alpha = 0.14f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (report.overallSuccess) LedgerTokens.InflowGreen.copy(alpha = 0.45f)
-                                    else LedgerTokens.DueSoonAmber.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = report.summary,
-                                        style = MaterialTheme.typography.labelLarge,
+                                        text = "Ketuk Proyek Firebase Tujuan",
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    report.steps.forEach { st ->
-                                        val (icon, tint) = when (st.status) {
-                                            FirebaseTenantAutoProvisioner.ProvisionStepStatus.SUCCESS ->
-                                                Icons.Rounded.CheckCircle to LedgerTokens.InflowGreen
-                                            FirebaseTenantAutoProvisioner.ProvisionStepStatus.WARNING ->
-                                                Icons.Rounded.Warning to LedgerTokens.DueSoonAmber
-                                            FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED ->
-                                                Icons.Rounded.ErrorOutline to LedgerTokens.OutflowRed
-                                            FirebaseTenantAutoProvisioner.ProvisionStepStatus.SKIPPED ->
-                                                Icons.Rounded.AutoAwesome to MaterialTheme.colorScheme.onSurfaceVariant
+                                    if (!authorizedEmail.isNullOrBlank()) {
+                                        Text(
+                                            text = "Akun Google: $authorizedEmail",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LedgerTokens.InflowGreen
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (cloudAccessToken.isNotBlank()) {
+                                            loadRealFirebaseProjects(cloudAccessToken)
+                                        } else {
+                                            startOneClickFirebasePicker()
                                         }
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.Top
+                                    },
+                                    modifier = Modifier.testTag("byob_refresh_projects_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Muat ulang daftar proyek",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            if (!projectDiscoveryError.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = projectDiscoveryError!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            if (discoveredProjects.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    discoveredProjects.forEach { proj ->
+                                        val isSelectedCurrent = proj.projectId.equals(license.firebaseProjectId, ignoreCase = true)
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSelectedCurrent) {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSelectedCurrent) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable(enabled = !isProvisioning && !isMutating) {
+                                                    runOneClickProvisionForProject(
+                                                        targetProjectId = proj.projectId,
+                                                        targetLabel = proj.displayName,
+                                                        tokenToUse = cloudAccessToken
+                                                    )
+                                                }
+                                                .testTag("byob_project_item_${proj.projectId}")
                                         ) {
-                                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Aturan ${st.ruleNumber}: ${st.title}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = tint
-                                                )
-                                                Text(
-                                                    text = st.detail,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 52.dp)
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.FolderShared,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Column {
+                                                        Text(
+                                                            text = proj.displayName,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = proj.projectId,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                    contentDescription = "Terapkan ke ${proj.projectId}",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            } else if (!isAuthorizingOrLoadingProjects && projectDiscoveryError.isNullOrBlank()) {
+                                Text(
+                                    text = "Belum ada proyek Firebase pada akun Google ini. Buat proyek baru otomatis di bawah atau buka Firebase Console.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            // Quick "+ Buat Proyek Firebase Baru" Toggle & 1-Click Creator
+                            if (!showCreateProjectRow) {
+                                OutlinedButton(
+                                    onClick = { showCreateProjectRow = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("byob_show_create_project_button")
+                                ) {
+                                    Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Buat Proyek Firebase Baru Otomatis")
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = newProjectIdInput,
+                                        onValueChange = { newProjectIdInput = it.lowercase().filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '-' }.take(30) },
+                                        label = { Text("ID Proyek Firebase Baru") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("byob_new_project_id_input")
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { runOneClickCreateAndProvision() },
+                                            enabled = !isProvisioning && cloudAccessToken.length >= 20,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("byob_create_and_activate_button")
+                                        ) {
+                                            Text("Buat & Aktifkan", fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://console.firebase.google.com/"))
+                                                    )
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Console")
                                         }
                                     }
                                 }
@@ -674,70 +957,89 @@ fun TenantFirebaseBackendDialog(
                 }
 
                 // =========================================================================
-                // QUICK IMPORT google-services.json + GUIDE BUTTONS
+                // 5. SECONDARY 1-CLICK OPTION: IMPORT google-services.json DIRECTLY
                 // =========================================================================
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FilledTonalButton(
+                    onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    enabled = !isProvisioning && !isMutating,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("byob_import_json_file_button")
                 ) {
-                    FilledTonalButton(
-                        onClick = { jsonFilePicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        enabled = !isAutoProvisioning,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("byob_import_json_file_button")
+                    Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Impor File google-services.json (1 Klik)", fontWeight = FontWeight.SemiBold)
+                }
+
+                // =========================================================================
+                // 6. RESULT / FEEDBACK CARD (ONLY WHEN RELEVANT)
+                // =========================================================================
+                autoProvisionReport?.let { report ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (report.overallSuccess) {
+                            LedgerTokens.InflowGreen.copy(alpha = 0.12f)
+                        } else {
+                            LedgerTokens.DueSoonAmber.copy(alpha = 0.14f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (report.overallSuccess) LedgerTokens.InflowGreen.copy(alpha = 0.45f)
+                            else LedgerTokens.DueSoonAmber.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Impor JSON")
-                    }
-                    OutlinedButton(
-                        onClick = { showPasteJsonBox = !showPasteJsonBox },
-                        enabled = !isAutoProvisioning,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("byob_paste_json_toggle_button")
-                    ) {
-                        Text(if (showPasteJsonBox) "Tutup" else "Tempel JSON")
-                    }
-                    OutlinedButton(
-                        onClick = onOpenGuide,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("byob_open_guide_button")
-                    ) {
-                        Icon(Icons.Rounded.MenuBook, contentDescription = "Panduan BYOB", modifier = Modifier.size(16.dp))
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = report.summary,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            report.steps.forEach { st ->
+                                val (icon, tint) = when (st.status) {
+                                    FirebaseTenantAutoProvisioner.ProvisionStepStatus.SUCCESS ->
+                                        Icons.Rounded.CheckCircle to LedgerTokens.InflowGreen
+                                    FirebaseTenantAutoProvisioner.ProvisionStepStatus.WARNING ->
+                                        Icons.Rounded.Warning to LedgerTokens.DueSoonAmber
+                                    FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED ->
+                                        Icons.Rounded.ErrorOutline to LedgerTokens.OutflowRed
+                                    FirebaseTenantAutoProvisioner.ProvisionStepStatus.SKIPPED ->
+                                        Icons.Rounded.AutoAwesome to MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Aturan ${st.ruleNumber}: ${st.title}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = tint
+                                        )
+                                        Text(
+                                            text = st.detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                if (showPasteJsonBox) {
-                    OutlinedTextField(
-                        value = pastedJsonText,
-                        onValueChange = { pastedJsonText = it },
-                        label = { Text("Tempel isi google-services.json") },
-                        minLines = 3,
-                        maxLines = 5,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("byob_paste_json_input")
-                    )
-                    Button(
-                        onClick = { applyParsedJson(pastedJsonText) },
-                        enabled = pastedJsonText.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("byob_parse_pasted_json_button")
-                    ) {
-                        Text("Baca & Isi Otomatis dari JSON")
-                    }
-                }
-
-                importFeedback?.let { (ok, msg) ->
+                statusFeedback?.let { (ok, msg) ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (ok) LedgerTokens.InflowGreen.copy(alpha = 0.12f) else MaterialTheme.colorScheme.errorContainer,
+                        color = if (ok) LedgerTokens.InflowGreen.copy(alpha = 0.12f)
+                        else MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -749,250 +1051,313 @@ fun TenantFirebaseBackendDialog(
                     }
                 }
 
-                HorizontalDivider()
-
                 // =========================================================================
-                // CONFIGURATION FIELDS
+                // 7. COMPACT FOOTER SHORTCUTS: PANDUAN & PENGATURAN LANJUTAN (COLLAPSED)
                 // =========================================================================
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it.take(60) },
-                    label = { Text("Label Server Klien") },
-                    placeholder = { Text("Contoh: Server Toko Makmur") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_label_input")
-                )
-                OutlinedTextField(
-                    value = projectId,
-                    onValueChange = { projectId = it.trim().take(80); testResult = null },
-                    label = { Text("Firebase Project ID *") },
-                    placeholder = { Text("contoh: bukukredit-klien-01") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_project_id_input")
-                )
-                OutlinedTextField(
-                    value = databaseId,
-                    onValueChange = { databaseId = it.trim().take(128); testResult = null },
-                    label = { Text("Firestore Database ID") },
-                    placeholder = { Text("(default)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_database_id_input")
-                )
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it.trim().take(128); testResult = null },
-                    label = { Text("Firebase API Key (AIza...) *") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_api_key_input")
-                )
-                OutlinedTextField(
-                    value = applicationId,
-                    onValueChange = { applicationId = it.trim().take(128); testResult = null },
-                    label = { Text("Android App ID (1:...:android:...) *") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_app_id_input")
-                )
-                OutlinedTextField(
-                    value = webClientId,
-                    onValueChange = { webClientId = it.trim().take(180) },
-                    label = { Text("OAuth Web Client ID (Google Sign-In)") },
-                    placeholder = { Text("....apps.googleusercontent.com") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_web_client_id_input")
-                )
-                OutlinedTextField(
-                    value = storageBucket,
-                    onValueChange = { storageBucket = it.trim().take(160) },
-                    label = { Text("Storage Bucket (Opsional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = gcmSenderId,
-                    onValueChange = { gcmSenderId = it.filter { ch -> ch.isDigit() }.take(32) },
-                    label = { Text("Project Number / GCM Sender ID (Opsional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = appCheckDebugToken,
-                    onValueChange = { appCheckDebugToken = it.trim().take(64) },
-                    label = { Text("App Check Debug Token UUID (Opsional)") },
-                    placeholder = { Text("Kosongkan jika tidak memakai debug token") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("byob_appcheck_token_input")
-                )
-
-                // Live Server Connection Test
-                OutlinedButton(
-                    onClick = {
-                        if (isTestingConnection) return@OutlinedButton
-                        scope.launch {
-                            isTestingConnection = true
-                            testResult = null
-                            localError = null
-                            testResult = TenantFirebaseManager.testTenantConnection(
-                                context = context,
-                                rawConfig = currentConfigSnapshot(forceEnabled = true)
-                            )
-                            isTestingConnection = false
-                        }
-                    },
-                    enabled = !isTestingConnection && !isAutoProvisioning,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("byob_test_connection_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isTestingConnection) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                    OutlinedButton(
+                        onClick = onOpenGuide,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("byob_open_guide_button")
+                    ) {
+                        Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Panduan")
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text("Uji Koneksi & Cek Rules Server")
+                    OutlinedButton(
+                        onClick = { showAdvancedSettings = !showAdvancedSettings },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("byob_toggle_advanced_button")
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Lanjutan")
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            imageVector = if (showAdvancedSettings) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
-                testResult?.let { res ->
-                    val tint = when {
-                        res.reachable && res.rulesProtected -> LedgerTokens.InflowGreen
-                        res.reachable -> LedgerTokens.DueSoonAmber
-                        else -> LedgerTokens.OutflowRed
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = tint.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
+                // =========================================================================
+                // 8. COLLAPSIBLE ADVANCED / MANUAL SETTINGS (HIDDEN BY DEFAULT)
+                // =========================================================================
+                AnimatedVisibility(
+                    visible = showAdvancedSettings,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Text(
+                                text = "Aktifkan Server BYOB",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { enabled = it },
+                                modifier = Modifier.testTag("byob_enable_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showPasteJsonBox = !showPasteJsonBox },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("byob_paste_json_toggle_button")
                             ) {
-                                Icon(
-                                    imageVector = if (res.reachable) Icons.Rounded.Security else Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Text(if (showPasteJsonBox) "Tutup JSON" else "Tempel JSON")
+                            }
+                            OutlinedButton(
+                                onClick = { showManualTokenBox = !showManualTokenBox },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("byob_toggle_token_button")
+                            ) {
+                                Text(if (showManualTokenBox) "Tutup Token" else "Token Manual")
+                            }
+                        }
+
+                        if (showPasteJsonBox) {
+                            OutlinedTextField(
+                                value = pastedJsonText,
+                                onValueChange = { pastedJsonText = it },
+                                label = { Text("Tempel isi google-services.json") },
+                                minLines = 3,
+                                maxLines = 5,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("byob_paste_json_input")
+                            )
+                            Button(
+                                onClick = { importJsonAndActivateImmediately(pastedJsonText, autoSave = false) },
+                                enabled = pastedJsonText.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("byob_parse_pasted_json_button")
+                            ) {
+                                Text("Isi Form dari JSON")
+                            }
+                        }
+
+                        if (showManualTokenBox) {
+                            OutlinedTextField(
+                                value = cloudAccessToken,
+                                onValueChange = { cloudAccessToken = it },
+                                label = { Text("OAuth2 Access Token Sementara") },
+                                placeholder = { Text("ya29.a0...") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("byob_cloud_token_input")
+                            )
+                            if (cloudAccessToken.trim().length >= 20) {
+                                FilledTonalButton(
+                                    onClick = { loadRealFirebaseProjects(cloudAccessToken) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Text("Muat Proyek dari Token")
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = label,
+                            onValueChange = { label = it.take(60) },
+                            label = { Text("Label Server Klien") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_label_input")
+                        )
+                        OutlinedTextField(
+                            value = projectId,
+                            onValueChange = { projectId = it.trim().take(80); testResult = null },
+                            label = { Text("Firebase Project ID *") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_project_id_input")
+                        )
+                        OutlinedTextField(
+                            value = databaseId,
+                            onValueChange = { databaseId = it.trim().take(128); testResult = null },
+                            label = { Text("Firestore Database ID") },
+                            placeholder = { Text("(default)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_database_id_input")
+                        )
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it.trim().take(128); testResult = null },
+                            label = { Text("Firebase API Key *") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_api_key_input")
+                        )
+                        OutlinedTextField(
+                            value = applicationId,
+                            onValueChange = { applicationId = it.trim().take(128); testResult = null },
+                            label = { Text("Android App ID *") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_app_id_input")
+                        )
+                        OutlinedTextField(
+                            value = webClientId,
+                            onValueChange = { webClientId = it.trim().take(180) },
+                            label = { Text("OAuth Web Client ID") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_web_client_id_input")
+                        )
+                        OutlinedTextField(
+                            value = storageBucket,
+                            onValueChange = { storageBucket = it.trim().take(160) },
+                            label = { Text("Storage Bucket (Opsional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = gcmSenderId,
+                            onValueChange = { gcmSenderId = it.filter { ch -> ch.isDigit() }.take(32) },
+                            label = { Text("GCM Sender ID (Opsional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = appCheckDebugToken,
+                            onValueChange = { appCheckDebugToken = it.trim().take(64) },
+                            label = { Text("App Check Debug Token UUID (Opsional)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("byob_appcheck_token_input")
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                if (isTestingConnection) return@OutlinedButton
+                                val cfg = currentConfigSnapshot(forceEnabled = true)
+                                val validation = cfg.validateForSave()
+                                if (validation.isFailure) {
+                                    statusFeedback = false to (validation.exceptionOrNull()?.message ?: "Data belum lengkap.")
+                                    return@OutlinedButton
+                                }
+                                scope.launch {
+                                    isTestingConnection = true
+                                    testResult = null
+                                    testResult = TenantFirebaseManager.testTenantConnection(context, validation.getOrThrow())
+                                    isTestingConnection = false
+                                }
+                            },
+                            enabled = !isTestingConnection && !isProvisioning,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("byob_test_connection_button")
+                        ) {
+                            if (isTestingConnection) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Menguji Koneksi...")
+                            } else {
+                                Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Tes Koneksi Server")
+                            }
+                        }
+
+                        testResult?.let { res ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (res.reachable) LedgerTokens.InflowGreen.copy(alpha = 0.12f)
+                                else MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
-                                    text = res.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = tint
+                                    text = "${res.title}\n${res.detail}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (res.reachable) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
                                 )
                             }
-                            Text(
-                                text = res.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
                         }
-                    }
-                }
 
-                if (!localError.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = localError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Button(
+                            onClick = {
+                                if (isMutating || isProvisioning) return@Button
+                                val cfg = currentConfigSnapshot(forceEnabled = enabled)
+                                val validation = cfg.validateForSave()
+                                if (validation.isFailure) {
+                                    statusFeedback = false to (validation.exceptionOrNull()?.message ?: "Data belum valid.")
+                                    return@Button
+                                }
+                                onSaveBackend(validation.getOrThrow(), appCheckDebugToken.trim()) {
+                                    Toast.makeText(
+                                        context,
+                                        if (enabled) "Konfigurasi Server Khusus disimpan!" else "Kembali ke Server Utama.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    onDismiss()
+                                }
+                            },
+                            enabled = !isMutating && !isProvisioning,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("byob_save_manual_button")
+                        ) {
+                            Text("Simpan Pengaturan Manual", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    val snapshot = currentConfigSnapshot(forceEnabled = enabled)
-                    val validation = snapshot.validateForSave()
-                    if (validation.isFailure) {
-                        localError = validation.exceptionOrNull()?.message ?: "Konfigurasi belum lengkap."
-                        return@Button
-                    }
-                    localError = null
-                    onSaveBackend(snapshot, appCheckDebugToken.trim()) {
-                        onDismiss()
-                    }
-                },
-                enabled = !isMutating && !isAutoProvisioning,
+            TextButton(
+                onClick = { if (!isMutating && !isProvisioning) onDismiss() },
+                enabled = !isMutating && !isProvisioning,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("byob_save_button")
+                    .testTag("byob_close_dialog_button")
             ) {
-                Text(if (enabled) "Simpan & Terapkan" else "Simpan (Server Utama)")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isMutating && !isAutoProvisioning,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Batal")
+                Text("Tutup")
             }
         }
     )
-}
-
-@Composable
-private fun RuleToggleRow(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    title: String,
-    subtitle: String,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag)
-        )
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(top = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
 }

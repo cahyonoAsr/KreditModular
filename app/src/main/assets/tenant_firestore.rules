@@ -485,6 +485,46 @@ service cloud.firestore {
              get(licPath).data.get('firebaseGcmSenderId', '') == data.firebaseGcmSenderId;
     }
 
+    function isValidByobPoolServer(data, poolId) {
+      return data.firebaseProjectId is string && data.firebaseProjectId == poolId &&
+             data.firebaseProjectId.size() >= 3 && data.firebaseProjectId.size() <= 128 &&
+             data.firebaseProjectId.matches('^[a-z][a-z0-9\\-]{2,127}$') &&
+             data.firebaseBackendLabel is string && data.firebaseBackendLabel.size() <= 80 &&
+             data.firebaseApiKey is string && data.firebaseApiKey.size() >= 20 && data.firebaseApiKey.size() <= 128 &&
+             data.firebaseApplicationId is string && data.firebaseApplicationId.size() >= 15 && data.firebaseApplicationId.size() <= 128 &&
+             data.firebaseDatabaseId is string && data.firebaseDatabaseId.size() >= 1 && data.firebaseDatabaseId.size() <= 128 &&
+             (data.firebaseDatabaseId == '(default)' || data.firebaseDatabaseId.matches('^[a-z][a-z0-9\\-]{2,62}$')) &&
+             data.firebaseWebClientId is string && data.firebaseWebClientId.size() <= 160 &&
+             data.firebaseStorageBucket is string && data.firebaseStorageBucket.size() <= 160 &&
+             data.firebaseGcmSenderId is string && data.firebaseGcmSenderId.size() <= 64 &&
+             data.firebaseAppCheckDebugToken is string && data.firebaseAppCheckDebugToken.size() <= 64 &&
+             data.active is bool &&
+             data.autoAssignNewUsers is bool &&
+             data.managedByEmail is string && data.managedByEmail == 'saputragadel@gmail.com';
+    }
+
+    function matchesApprovedByobPoolServer(data) {
+      let poolPath = /databases/$(database)/documents/byobServerPool/$(data.firebaseProjectId);
+      return data.firebaseBackendEnabled == true &&
+             isValidId(data.firebaseProjectId) &&
+             exists(poolPath) &&
+             matchesPoolDoc(data, get(poolPath).data);
+    }
+
+    function matchesPoolDoc(data, pool) {
+      return pool.active == true &&
+             pool.autoAssignNewUsers == true &&
+             pool.firebaseProjectId == data.firebaseProjectId &&
+             pool.firebaseBackendLabel == data.firebaseBackendLabel &&
+             pool.firebaseApiKey == data.firebaseApiKey &&
+             pool.firebaseApplicationId == data.firebaseApplicationId &&
+             pool.firebaseDatabaseId == data.firebaseDatabaseId &&
+             pool.firebaseWebClientId == data.firebaseWebClientId &&
+             pool.firebaseStorageBucket == data.firebaseStorageBucket &&
+             pool.firebaseGcmSenderId == data.firebaseGcmSenderId &&
+             pool.firebaseAppCheckDebugToken == data.firebaseAppCheckDebugToken;
+    }
+
     function isValidSuperUserRequest(data) {
       return data.requesterUid is string && isValidId(data.requesterUid) &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
@@ -1330,20 +1370,13 @@ service cloud.firestore {
                            incoming().canUseCalculator == true &&
                            incoming().suspendReason == '' &&
                            incoming().adminTag == 'AUTO-7H' &&
-                           incoming().keys().hasAll([
-                             'email', 'displayName', 'passwordHash', 'phone', 'notes',
-                             'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
-                             'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
-                             'canUseCalculator', 'suspendReason', 'adminTag',
-                             'createdAt', 'updatedAt'
-                           ]) &&
-                           incoming().keys().hasOnly([
-                             'email', 'displayName', 'passwordHash', 'phone', 'notes',
-                             'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
-                             'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
-                             'canUseCalculator', 'suspendReason', 'adminTag',
-                             'createdAt', 'updatedAt'
-                           ])
+                           (
+                             incoming().size() == 17 ||
+                             (
+                               incoming().size() == 27 &&
+                               matchesApprovedByobPoolServer(incoming())
+                             )
+                           )
                          )
                        );
 
@@ -1431,6 +1464,55 @@ service cloud.firestore {
                          isMasterOwner() ||
                          (hasVerifiedEmail() && existing().ownerEmail == callerEmailLower())
                        );
+    }
+
+    // Master-managed Auto-BYOB Server Pool: Firebase projects pre-provisioned once by saputragadel@gmail.com
+    // so every newly registered Super User automatically receives an isolated BYOB Firebase server without manual steps.
+    match /byobServerPool/{poolId} {
+      allow get: if isValidId(poolId) &&
+                    (
+                      isMasterOwner() ||
+                      (hasVerifiedEmail() && resource != null && existing().active == true && existing().autoAssignNewUsers == true)
+                    );
+
+      allow list: if isMasterOwner() ||
+                     (hasVerifiedEmail() && existing().active == true && existing().autoAssignNewUsers == true);
+
+      allow create: if isMasterOwner() &&
+                       isValidId(poolId) &&
+                       isValidByobPoolServer(incoming(), poolId) &&
+                       incoming().keys().hasAll([
+                         'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
+                         'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
+                         'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                         'active', 'autoAssignNewUsers', 'managedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
+                         'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
+                         'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                         'active', 'autoAssignNewUsers', 'managedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isMasterOwner() &&
+                       isValidId(poolId) &&
+                       isValidByobPoolServer(incoming(), poolId) &&
+                       incoming().firebaseProjectId == existing().firebaseProjectId &&
+                       incoming().managedByEmail == existing().managedByEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firebaseBackendLabel', 'firebaseApiKey', 'firebaseApplicationId',
+                         'firebaseDatabaseId', 'firebaseWebClientId', 'firebaseStorageBucket',
+                         'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                         'active', 'autoAssignNewUsers', 'updatedAt'
+                       ]);
+
+      allow delete: if isMasterOwner() && isValidId(poolId);
     }
 
     // Super User registration log submitted from the login screen (auto-activated for 7 days; managed by saputragadel@gmail.com)

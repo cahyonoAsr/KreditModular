@@ -19,9 +19,11 @@ import java.nio.charset.StandardCharsets
 /**
  * Automates all 3 required BYOB rules from the Super Admin menu directly to a target client's
  * Firebase project using official Google/Firebase REST APIs:
+ *   0) Auto-discovers accessible Firebase projects (or creates a new free-tier Firebase project),
+ *      enables required Google APIs, and ensures Firestore `(default)` exists.
  *   1) Android App registration + APK SHA-1 & SHA-256 certificate upload + live google-services.json
  *      fetch + Google Sign-In Identity Provider activation.
- *   2) Firestore Security Rules (`assets/tenant_firestore.rules`) upload & live release + App Check sync.
+ *   2) Firestore Security Rules (`assets/tenant_firestore.rules`) upload & live release.
  *   3) Returns the ready-to-push [TenantFirebaseBackendConfig] for Master Hybrid routing (`superUserLicenses`
  *      + `tenantBackendRoutes`).
  *
@@ -32,9 +34,17 @@ object FirebaseTenantAutoProvisioner {
 
     const val ASSET_TENANT_FIRESTORE_RULES = "tenant_firestore.rules"
     private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 20_000
+    private const val READ_TIMEOUT_MS = 22_000
+    private const val DEFAULT_FIRESTORE_LOCATION = "asia-southeast2" // Jakarta
     private val PROJECT_ID_REGEX = Regex("^[a-z][a-z0-9-]{4,30}[a-z0-9]$")
     private val DATABASE_ID_REGEX = Regex("^(\\(default\\)|[a-z][a-z0-9-]{2,62})$")
+
+    data class FirebaseProjectSummary(
+        val projectId: String,
+        val displayName: String,
+        val projectNumber: String = "",
+        val state: String = "ACTIVE"
+    )
 
     enum class ProvisionStepStatus {
         SUCCESS,
@@ -75,12 +85,167 @@ object FirebaseTenantAutoProvisioner {
     fun isValidProjectId(projectId: String): Boolean =
         PROJECT_ID_REGEX.matches(projectId.trim())
 
+    /**
+     * Generates a clean, valid Firebase Project ID suggestion derived from the client's name/email.
+     */
+    fun suggestProjectId(clientLabelOrEmail: String, randomSuffix: String): String {
+        val rawBase = clientLabelOrEmail
+            .substringBefore("@")
+            .lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .take(14)
+            .ifBlank { "klien" }
+        val cleanSuffix = randomSuffix.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(5).ifBlank { "01" }
+        val candidate = "bk-$rawBase-$cleanSuffix"
+            .replace(Regex("-+"), "-")
+            .trim('-')
+            .take(28)
+            .trimEnd('-')
+        return if (isValidProjectId(candidate)) candidate else "bk-klien-$cleanSuffix"
+    }
+
+    /**
+     * Reads the email address of the currently authorized Google Cloud OAuth2 token so Super Admin
+     * can immediately confirm which Google account owns the target Firebase project.
+     */
+    suspend fun fetchAuthorizedAccountEmail(accessToken: String): String? = withContext(Dispatchers.IO) {
+        val token = accessToken.trim().removePrefix("Bearer ").trim()
+        if (token.length < 20) return@withContext null
+        val res = executeHttp("GET", "https://www.googleapis.com/oauth2/v2/userinfo", token)
+        if (!res.isSuccess) return@withContext null
+        runCatching {
+            JSONObject(res.body).optString("email").trim().takeIf { it.contains("@") }
+        }.getOrNull()
+    }
+
+    /**
+     * Lists all active Firebase projects accessible to the authorized Google account so the Super Admin
+     * can simply tap a project with zero manual typing and zero 403 mismatch errors.
+     */
+    suspend fun listAccessibleFirebaseProjects(accessToken: String): Result<List<FirebaseProjectSummary>> =
+        withContext(Dispatchers.IO) {
+            val token = accessToken.trim().removePrefix("Bearer ").trim()
+            if (token.length < 20) {
+                return@withContext Result.failure(IllegalArgumentException("Token otorisasi Google Cloud tidak valid."))
+            }
+            val url = "https://firebase.googleapis.com/v1beta1/projects?pageSize=50"
+            val res = executeHttp("GET", url, token)
+            if (!res.isSuccess) {
+                val msg = extractGoogleApiError(res.body)
+                return@withContext Result.failure(
+                    IllegalStateException("Gagal memuat daftar proyek Firebase (HTTP ${res.code}): $msg")
+                )
+            }
+            Result.success(parseFirebaseProjectsResponse(res.body))
+        }
+
+    internal fun parseFirebaseProjectsResponse(rawJson: String): List<FirebaseProjectSummary> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("results") ?: return emptyList()
+        val items = mutableListOf<FirebaseProjectSummary>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val pid = obj.optString("projectId").trim()
+            if (pid.isBlank()) continue
+            val state = obj.optString("state", "ACTIVE").trim()
+            if (state.equals("DELETED", ignoreCase = true)) continue
+            val displayName = obj.optString("displayName").trim().ifBlank { pid }
+            val number = obj.optString("projectNumber").trim()
+            items += FirebaseProjectSummary(
+                projectId = pid,
+                displayName = displayName,
+                projectNumber = number,
+                state = state
+            )
+        }
+        return items.sortedBy { it.displayName.lowercase() }
+    }
+
+    /**
+     * Creates a brand-new Google Cloud project and attaches Firebase to it in one sequence so
+     * Super Admin does not even need to open a browser console when creating a new client server.
+     */
+    suspend fun createNewFirebaseProject(
+        accessToken: String,
+        projectId: String,
+        displayName: String,
+        onStatus: (String) -> Unit = {}
+    ): Result<FirebaseProjectSummary> = withContext(Dispatchers.IO) {
+        val token = accessToken.trim().removePrefix("Bearer ").trim()
+        val cleanPid = projectId.trim().lowercase()
+        val cleanName = displayName.trim().ifBlank { cleanPid }.take(30)
+        if (token.length < 20) {
+            return@withContext Result.failure(IllegalArgumentException("Token otorisasi Google Cloud belum siap."))
+        }
+        if (!isValidProjectId(cleanPid)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("ID Proyek tidak valid (6-30 karakter, huruf kecil, angka, tanda hubung).")
+            )
+        }
+
+        // Step A: Create GCP Project via Cloud Resource Manager v3
+        onStatus("Membuat proyek Google Cloud '$cleanPid'...")
+        val createProjectBody = JSONObject().apply {
+            put("projectId", cleanPid)
+            put("displayName", cleanName)
+        }.toString()
+        val crmRes = executeHttp("POST", "https://cloudresourcemanager.googleapis.com/v3/projects", token, createProjectBody)
+        if (!crmRes.isSuccess && crmRes.code != 409) {
+            val err = extractGoogleApiError(crmRes.body)
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "Tidak bisa membuat proyek otomatis (HTTP ${crmRes.code}): $err. " +
+                        "Anda bisa membuat proyek 1x di console.firebase.google.com lalu pilih di daftar proyek."
+                )
+            )
+        }
+        if (crmRes.isSuccess) {
+            val opName = runCatching { JSONObject(crmRes.body).optString("name") }.getOrDefault("")
+            if (opName.isNotBlank()) {
+                pollGenericOperation("https://cloudresourcemanager.googleapis.com/v3/${opName.trimStart('/')}", token, maxAttempts = 12)
+            }
+        }
+
+        // Step B: Attach Firebase to the newly created GCP Project
+        onStatus("Mengaktifkan Firebase pada '$cleanPid'...")
+        val addFbRes = executeHttp(
+            "POST",
+            "https://firebase.googleapis.com/v1beta1/projects/$cleanPid:addFirebase",
+            token,
+            "{}"
+        )
+        if (!addFbRes.isSuccess && addFbRes.code != 409) {
+            val err = extractGoogleApiError(addFbRes.body)
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "Proyek cloud dibuat tetapi aktivasi Firebase gagal (HTTP ${addFbRes.code}): $err. " +
+                        "Buka console.firebase.google.com sekali untuk menyetujui syarat Firebase."
+                )
+            )
+        }
+        if (addFbRes.isSuccess) {
+            val opName = runCatching { JSONObject(addFbRes.body).optString("name") }.getOrDefault("")
+            if (opName.isNotBlank()) {
+                pollGenericOperation("https://firebase.googleapis.com/v1beta1/${opName.trimStart('/')}", token, maxAttempts = 12)
+            }
+        }
+
+        Result.success(
+            FirebaseProjectSummary(
+                projectId = cleanPid,
+                displayName = cleanName
+            )
+        )
+    }
+
     suspend fun provisionTargetFirebaseProject(
         context: Context,
         accessToken: String,
         baseConfig: TenantFirebaseBackendConfig,
         applyRule1AuthAndSha: Boolean = true,
-        applyRule2FirestoreRules: Boolean = true
+        applyRule2FirestoreRules: Boolean = true,
+        onProgress: (stepIndex: Int, message: String) -> Unit = { _, _ -> }
     ): AutoProvisionReport = withContext(Dispatchers.IO) {
         val token = accessToken.trim().removePrefix("Bearer ").trim()
         val initial = baseConfig.normalized()
@@ -98,7 +263,7 @@ object FirebaseTenantAutoProvisioner {
                         ruleNumber = 1,
                         title = "Otorisasi Google Cloud",
                         status = ProvisionStepStatus.FAILED,
-                        detail = "Token otorisasi Google Cloud belum tersedia. Ketuk 'Otorisasi Google Cloud' atau tempel token akses."
+                        detail = "Token otorisasi Google Cloud belum tersedia. Ketuk tombol 1-Klik untuk memberi izin Google."
                     )
                 ),
                 summary = "Token otorisasi Google Cloud belum valid."
@@ -141,10 +306,16 @@ object FirebaseTenantAutoProvisioner {
         val runtimeSha1 = TenantFirebaseManager.readRuntimeSigningSha1(context)
         val runtimeSha256 = TenantFirebaseManager.readRuntimeSigningSha256(context)
 
+        // Best-effort: enable required Firebase/Firestore/Auth APIs automatically on fresh projects
+        onProgress(0, "Menyiapkan layanan API pada $projectId...")
+        ensureRequiredServicesEnabled(token, projectId)
+
         // =========================================================================
         // ATURAN 1: Daftar Aplikasi Android + Upload SHA-1/SHA-256 + Ambil Config + Aktifkan Google Sign-In
         // =========================================================================
+        var rule1FailedWithPermission = false
         if (applyRule1AuthAndSha) {
+            onProgress(1, "Aturan 1/3: Mendaftarkan APK, SHA-1/SHA-256 & Google Sign-In...")
             val rule1Result = executeRule1AndroidAppShaAndGoogleSignIn(
                 token = token,
                 projectId = projectId,
@@ -155,6 +326,11 @@ object FirebaseTenantAutoProvisioner {
             )
             workingConfig = rule1Result.first
             steps += rule1Result.second
+            if (rule1Result.second.status == ProvisionStepStatus.FAILED &&
+                (rule1Result.second.detail.contains("HTTP 403") || rule1Result.second.detail.contains("HTTP 404"))
+            ) {
+                rule1FailedWithPermission = true
+            }
         } else {
             steps += ProvisionStepOutcome(
                 ruleNumber = 1,
@@ -165,16 +341,27 @@ object FirebaseTenantAutoProvisioner {
         }
 
         // =========================================================================
-        // ATURAN 2: Deploy Firestore Security Rules (`tenant_firestore.rules`)
+        // ATURAN 2: Pastikan Firestore Database ada + Deploy Security Rules (`tenant_firestore.rules`)
         // =========================================================================
         if (applyRule2FirestoreRules) {
-            val rulesContent = loadBundledTenantRules(context)
-            steps += executeRule2DeployFirestoreRules(
-                token = token,
-                projectId = projectId,
-                databaseId = databaseId,
-                rulesContent = rulesContent
-            )
+            if (rule1FailedWithPermission) {
+                steps += ProvisionStepOutcome(
+                    ruleNumber = 2,
+                    title = "Aturan Keamanan Database (firestore.rules)",
+                    status = ProvisionStepStatus.SKIPPED,
+                    detail = "Ditunda karena akun Google yang dipilih belum memiliki akses ke proyek '$projectId'. Pilih proyek dari daftar milik Anda."
+                )
+            } else {
+                onProgress(2, "Aturan 2/3: Menyiapkan Firestore & memasang firestore.rules...")
+                ensureFirestoreDatabaseExists(token, projectId, databaseId)
+                val rulesContent = loadBundledTenantRules(context)
+                steps += executeRule2DeployFirestoreRules(
+                    token = token,
+                    projectId = projectId,
+                    databaseId = databaseId,
+                    rulesContent = rulesContent
+                )
+            }
         } else {
             steps += ProvisionStepOutcome(
                 ruleNumber = 2,
@@ -188,11 +375,13 @@ object FirebaseTenantAutoProvisioner {
         val hasWarning = steps.any { it.status == ProvisionStepStatus.WARNING }
         val summary = when {
             !hasFailure && !hasWarning ->
-                "Aturan 1 & 2 berhasil diterapkan otomatis ke proyek $projectId. Siap kirim Hybrid ke akun tujuan."
+                "Aturan 1 & 2 berhasil diterapkan otomatis ke proyek $projectId."
             !hasFailure ->
-                "Penerapan otomatis selesai dengan catatan kecil — periksa detail langkah di bawah."
+                "Penerapan otomatis selesai dengan catatan kecil — periksa detail di bawah."
+            rule1FailedWithPermission ->
+                "Akun Google yang diotorisasi tidak memiliki akses ke proyek '$projectId'. Pilih proyek langsung dari daftar milik Anda."
             else ->
-                "Sebagian aturan gagal diterapkan otomatis. Periksa izin akun Google pada proyek $projectId."
+                "Sebagian aturan gagal diterapkan otomatis. Periksa rincian di bawah."
         }
 
         AutoProvisionReport(
@@ -201,6 +390,55 @@ object FirebaseTenantAutoProvisioner {
             steps = steps,
             summary = summary
         )
+    }
+
+    private suspend fun ensureRequiredServicesEnabled(token: String, projectId: String) {
+        val url = "https://serviceusage.googleapis.com/v1/projects/$projectId/services:batchEnable"
+        val body = JSONObject().apply {
+            put(
+                "serviceIds",
+                JSONArray().apply {
+                    put("firebase.googleapis.com")
+                    put("firebaserules.googleapis.com")
+                    put("firestore.googleapis.com")
+                    put("identitytoolkit.googleapis.com")
+                }
+            )
+        }.toString()
+        val res = executeHttp("POST", url, token, body)
+        if (res.isSuccess) {
+            val opName = runCatching { JSONObject(res.body).optString("name") }.getOrDefault("")
+            if (opName.isNotBlank() && !runCatching { JSONObject(res.body).optBoolean("done", false) }.getOrDefault(false)) {
+                pollGenericOperation("https://serviceusage.googleapis.com/v1/${opName.trimStart('/')}", token, maxAttempts = 4)
+            }
+        }
+    }
+
+    private suspend fun ensureFirestoreDatabaseExists(
+        token: String,
+        projectId: String,
+        databaseId: String
+    ) {
+        val targetDb = databaseId.ifBlank { "(default)" }
+        val encodedDb = URLEncoder.encode(targetDb, "UTF-8")
+        val checkUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$encodedDb"
+        val checkRes = executeHttp("GET", checkUrl, token)
+        if (checkRes.isSuccess) return
+        if (checkRes.code != 404) return
+
+        // Auto-create Firestore Native database in Jakarta (asia-southeast2)
+        val createUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases?databaseId=$encodedDb"
+        val body = JSONObject().apply {
+            put("type", "FIRESTORE_NATIVE")
+            put("locationId", DEFAULT_FIRESTORE_LOCATION)
+        }.toString()
+        val createRes = executeHttp("POST", createUrl, token, body)
+        if (createRes.isSuccess) {
+            val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
+            if (opName.isNotBlank()) {
+                pollGenericOperation("https://firestore.googleapis.com/v1/${opName.trimStart('/')}", token, maxAttempts = 10)
+            }
+        }
     }
 
     private suspend fun executeRule1AndroidAppShaAndGoogleSignIn(
@@ -219,11 +457,16 @@ object FirebaseTenantAutoProvisioner {
         val listRes = executeHttp("GET", listUrl, token)
         if (!listRes.isSuccess) {
             val apiMsg = extractGoogleApiError(listRes.body)
+            val friendlyHint = when (listRes.code) {
+                403 -> "Proyek '$projectId' bukan milik akun Google yang sedang diotorisasi atau izin Owner/Editor belum diberikan."
+                404 -> "Proyek Firebase '$projectId' belum ada di Firebase Console Anda."
+                else -> "Pastikan proyek '$projectId' aktif di Firebase Console."
+            }
             return updatedConfig to ProvisionStepOutcome(
                 ruleNumber = 1,
                 title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
                 status = ProvisionStepStatus.FAILED,
-                detail = "Gagal mengakses Firebase Management API pada $projectId (HTTP ${listRes.code}): $apiMsg. Pastikan akun Google Anda adalah Owner/Editor proyek tersebut."
+                detail = "$friendlyHint (HTTP ${listRes.code}: $apiMsg)"
             )
         }
 
@@ -254,7 +497,7 @@ object FirebaseTenantAutoProvisioner {
                     ruleNumber = 1,
                     title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
                     status = ProvisionStepStatus.FAILED,
-                    detail = "Aplikasi Android baru dibuat namun ID aplikasi belum selesai diproses. Coba ulangi dalam beberapa detik."
+                    detail = "Aplikasi Android baru dibuat namun ID aplikasi belum selesai diproses. Coba ketuk ulang dalam beberapa detik."
                 )
             }
             notes += "Aplikasi $packageName didaftarkan"
@@ -333,11 +576,11 @@ object FirebaseTenantAutoProvisioner {
                 notes += "Provider Google Sign-In dibuat & aktif"
             } else {
                 authWarning =
-                    "Provider Google Sign-In perlu diaktifkan 1 klik di Firebase Console -> Authentication -> Sign-in method -> Google (${extractGoogleApiError(createIdpRes.body)})."
+                    "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google (${extractGoogleApiError(createIdpRes.body)})."
             }
         } else {
             authWarning =
-                "Status Google Sign-In belum bisa diubah via API (${extractGoogleApiError(patchRes.body)}). Pastikan Authentication -> Google aktif di Firebase Console."
+                "Pastikan Authentication -> Google aktif di Firebase Console (${extractGoogleApiError(patchRes.body)})."
         }
 
         val allWarnings = buildList {
@@ -467,7 +710,7 @@ object FirebaseTenantAutoProvisioner {
                 ruleNumber = 2,
                 title = "Aturan Keamanan Database (firestore.rules)",
                 status = ProvisionStepStatus.FAILED,
-                detail = "Gagal mengaktifkan rilis firestore.rules (HTTP ${createReleaseRes.code}): ${extractGoogleApiError(createReleaseRes.body)}. Pastikan Firestore Database sudah dibuat di proyek $projectId."
+                detail = "Gagal mengaktifkan rilis firestore.rules (HTTP ${createReleaseRes.code}): ${extractGoogleApiError(createReleaseRes.body)}. Pastikan Firestore Database sudah aktif di $projectId."
             )
         }
 
@@ -477,6 +720,20 @@ object FirebaseTenantAutoProvisioner {
             status = ProvisionStepStatus.FAILED,
             detail = "Gagal merilis firestore.rules (HTTP ${patchRes.code}): ${extractGoogleApiError(patchRes.body)}"
         )
+    }
+
+    private suspend fun pollGenericOperation(opUrl: String, token: String, maxAttempts: Int = 8): Boolean {
+        repeat(maxAttempts) {
+            delay(1_200L)
+            val res = executeHttp("GET", opUrl, token)
+            if (res.isSuccess) {
+                val json = runCatching { JSONObject(res.body) }.getOrNull() ?: return@repeat
+                if (json.optBoolean("done", false)) {
+                    return json.optJSONObject("error") == null
+                }
+            }
+        }
+        return false
     }
 
     private suspend fun pollOperationForAppId(token: String, opName: String): String {
@@ -558,9 +815,34 @@ object FirebaseTenantAutoProvisioner {
     internal fun extractGoogleApiError(rawBody: String): String {
         val parsed = runCatching {
             val root = JSONObject(rawBody)
-            val err = root.optJSONObject("error")
-            err?.optString("message")?.takeIf { it.isNotBlank() }
+            val err = root.optJSONObject("error") ?: return@runCatching null
+            val baseMsg = err.optString("message").trim()
+            val details = err.optJSONArray("details")
+            val detailPieces = mutableListOf<String>()
+            if (details != null) {
+                for (i in 0 until details.length()) {
+                    val d = details.optJSONObject(i) ?: continue
+                    val issues = d.optJSONArray("issues")
+                    if (issues != null && issues.length() > 0) {
+                        val firstIssue = issues.optJSONObject(0)?.optString("description").orEmpty().trim()
+                        if (firstIssue.isNotBlank()) detailPieces += firstIssue
+                    }
+                    val violations = d.optJSONArray("fieldViolations")
+                    if (violations != null && violations.length() > 0) {
+                        val firstDesc = violations.optJSONObject(0)?.optString("description").orEmpty().trim()
+                        if (firstDesc.isNotBlank()) detailPieces += firstDesc
+                    }
+                    val detailMsg = d.optString("detail").trim().ifBlank { d.optString("reason").trim() }
+                    if (detailMsg.isNotBlank() && detailPieces.isEmpty()) detailPieces += detailMsg
+                }
+            }
+            when {
+                baseMsg.isNotBlank() && detailPieces.isNotEmpty() -> "$baseMsg (${detailPieces.first()})"
+                baseMsg.isNotBlank() -> baseMsg
+                detailPieces.isNotEmpty() -> detailPieces.first()
+                else -> null
+            }
         }.getOrNull()
-        return parsed ?: rawBody.take(180).ifBlank { "Kesalahan tidak diketahui" }
+        return parsed ?: rawBody.take(200).ifBlank { "Kesalahan tidak diketahui" }
     }
 }

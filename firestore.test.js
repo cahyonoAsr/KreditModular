@@ -3812,4 +3812,179 @@ test("Multi-Project Firebase (BYOB): Master configures SuperUserLicense BYOB fie
   await assertSucceeds(masterDb.collection("tenantBackendRoutes").doc(staffRouteId).delete());
 });
 
+test("Auto-BYOB Server Pool: Master manages byobServerPool; new AUTO-7H registrants auto-attach only Master-approved pool config", async () => {
+  const now = new Date(Date.now() - 2000);
+  const sha256Hex = (value) =>
+    crypto.createHash("sha256").update(value.trim().toLowerCase()).digest("hex");
+
+  const masterEmail = "saputragadel@gmail.com";
+  const newUserEmail = "auto.byob.user1@gmail.com";
+  const plainUserEmail = "auto.plain.user2@gmail.com";
+  const forgedUserEmail = "auto.forged.user3@gmail.com";
+
+  const masterDb = testEnv
+    .authenticatedContext("master_uid_pool", { email: masterEmail, email_verified: true })
+    .firestore();
+  const newUserDb = testEnv
+    .authenticatedContext("new_user_pool_uid", { email: newUserEmail, email_verified: true })
+    .firestore();
+  const plainUserDb = testEnv
+    .authenticatedContext("plain_user_pool_uid", { email: plainUserEmail, email_verified: true })
+    .firestore();
+  const forgedUserDb = testEnv
+    .authenticatedContext("forged_user_pool_uid", { email: forgedUserEmail, email_verified: true })
+    .firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const poolId = "bukukredit-pool-01";
+  const poolDoc = {
+    firebaseBackendLabel: "Pool Server 01",
+    firebaseProjectId: poolId,
+    firebaseApiKey: "AIzaSyPoolServerKeyExample1234567890",
+    firebaseApplicationId: "1:111222333444:android:aabbccddeeff0011",
+    firebaseDatabaseId: "(default)",
+    firebaseWebClientId: "111222333444-pool.apps.googleusercontent.com",
+    firebaseStorageBucket: "bukukredit-pool-01.firebasestorage.app",
+    firebaseGcmSenderId: "111222333444",
+    firebaseAppCheckDebugToken: "",
+    active: true,
+    autoAssignNewUsers: true,
+    managedByEmail: masterEmail,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // 1. Non-master CANNOT create a byobServerPool entry
+  await assertFails(newUserDb.collection("byobServerPool").doc(poolId).set(poolDoc));
+
+  // 2. Master CAN create a valid byobServerPool entry
+  await assertSucceeds(masterDb.collection("byobServerPool").doc(poolId).set(poolDoc));
+
+  // 3. Verified user CAN query active autoAssignNewUsers pool servers; unauth CANNOT
+  await assertSucceeds(
+    newUserDb
+      .collection("byobServerPool")
+      .where("active", "==", true)
+      .where("autoAssignNewUsers", "==", true)
+      .get()
+  );
+  await assertFails(unauthDb.collection("byobServerPool").doc(poolId).get());
+
+  // 4. Master creates an inactive pool server; non-master CANNOT read it
+  const inactivePoolId = "bukukredit-pool-off";
+  await assertSucceeds(
+    masterDb.collection("byobServerPool").doc(inactivePoolId).set({
+      ...poolDoc,
+      firebaseBackendLabel: "Pool Nonaktif",
+      firebaseProjectId: inactivePoolId,
+      active: false,
+      autoAssignNewUsers: false,
+    })
+  );
+  await assertFails(newUserDb.collection("byobServerPool").doc(inactivePoolId).get());
+
+  const autoExpires = Date.now() + 7 * 86400000;
+  const baseAutoLicense = (email, name) => ({
+    email,
+    displayName: name,
+    passwordHash: "b".repeat(64),
+    phone: "081234567890",
+    notes: "Aktif otomatis 7 hari dari pendaftaran Super User",
+    durationDays: 7,
+    expiresAtMillis: autoExpires,
+    active: true,
+    managedByEmail: masterEmail,
+    allowedAppMode: "BOTH",
+    maxStaffAccounts: 0,
+    canExportBackup: true,
+    canUseCalculator: true,
+    suspendReason: "",
+    adminTag: "AUTO-7H",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // 5. New user AUTO-7H self-registration WITH exact Master-approved pool BYOB config SUCCEEDS
+  await assertSucceeds(
+    newUserDb
+      .collection("superUserLicenses")
+      .doc(sha256Hex(newUserEmail))
+      .set({
+        ...baseAutoLicense(newUserEmail, "Toko Otomatis BYOB"),
+        firebaseBackendEnabled: true,
+        firebaseBackendLabel: poolDoc.firebaseBackendLabel,
+        firebaseProjectId: poolDoc.firebaseProjectId,
+        firebaseApiKey: poolDoc.firebaseApiKey,
+        firebaseApplicationId: poolDoc.firebaseApplicationId,
+        firebaseDatabaseId: poolDoc.firebaseDatabaseId,
+        firebaseWebClientId: poolDoc.firebaseWebClientId,
+        firebaseStorageBucket: poolDoc.firebaseStorageBucket,
+        firebaseGcmSenderId: poolDoc.firebaseGcmSenderId,
+        firebaseAppCheckDebugToken: poolDoc.firebaseAppCheckDebugToken,
+      })
+  );
+
+  // 6. New user AUTO-7H self-registration WITH forged API key or inactive pool FAILS
+  await assertFails(
+    forgedUserDb
+      .collection("superUserLicenses")
+      .doc(sha256Hex(forgedUserEmail))
+      .set({
+        ...baseAutoLicense(forgedUserEmail, "Toko Palsu"),
+        firebaseBackendEnabled: true,
+        firebaseBackendLabel: poolDoc.firebaseBackendLabel,
+        firebaseProjectId: poolDoc.firebaseProjectId,
+        firebaseApiKey: "AIzaSyFORGEDKEY999999999999999999999",
+        firebaseApplicationId: poolDoc.firebaseApplicationId,
+        firebaseDatabaseId: poolDoc.firebaseDatabaseId,
+        firebaseWebClientId: poolDoc.firebaseWebClientId,
+        firebaseStorageBucket: poolDoc.firebaseStorageBucket,
+        firebaseGcmSenderId: poolDoc.firebaseGcmSenderId,
+        firebaseAppCheckDebugToken: "",
+      })
+  );
+  await assertFails(
+    forgedUserDb
+      .collection("superUserLicenses")
+      .doc(sha256Hex(forgedUserEmail))
+      .set({
+        ...baseAutoLicense(forgedUserEmail, "Toko Pool Nonaktif"),
+        firebaseBackendEnabled: true,
+        firebaseBackendLabel: "Pool Nonaktif",
+        firebaseProjectId: inactivePoolId,
+        firebaseApiKey: poolDoc.firebaseApiKey,
+        firebaseApplicationId: poolDoc.firebaseApplicationId,
+        firebaseDatabaseId: poolDoc.firebaseDatabaseId,
+        firebaseWebClientId: poolDoc.firebaseWebClientId,
+        firebaseStorageBucket: poolDoc.firebaseStorageBucket,
+        firebaseGcmSenderId: poolDoc.firebaseGcmSenderId,
+        firebaseAppCheckDebugToken: "",
+      })
+  );
+
+  // 7. New user AUTO-7H self-registration WITHOUT BYOB fields (fallback when pool empty) STILL SUCCEEDS
+  await assertSucceeds(
+    plainUserDb
+      .collection("superUserLicenses")
+      .doc(sha256Hex(plainUserEmail))
+      .set(baseAutoLicense(plainUserEmail, "Toko Standar"))
+  );
+
+  // 8. Master CAN toggle & delete pool entries; non-master CANNOT
+  await assertFails(
+    newUserDb.collection("byobServerPool").doc(poolId).update({
+      autoAssignNewUsers: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(
+    masterDb.collection("byobServerPool").doc(poolId).update({
+      autoAssignNewUsers: false,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(masterDb.collection("byobServerPool").doc(inactivePoolId).delete());
+});
+
+
 

@@ -175,5 +175,75 @@ class MultiProjectByobTest {
             """{"error":{"code":403,"message":"Caller does not have permission"}}"""
         )
         assertEquals("Caller does not have permission", errMsg)
+
+        val detailedErr = FirebaseTenantAutoProvisioner.extractGoogleApiError(
+            """{"error":{"code":400,"message":"Request contains an invalid argument.","details":[{"fieldViolations":[{"description":"Invalid ruleset source"}]}]}}"""
+        )
+        assertTrue(detailedErr.contains("Invalid ruleset source"))
+    }
+
+    @Test
+    fun autoProvisioner_parsesAccessibleProjectsAndSuggestsValidProjectIds() {
+        val sampleResponse = """
+            {
+              "results": [
+                {"projectId": "z-toko-jaya", "displayName": "Z Toko Jaya", "projectNumber": "111", "state": "ACTIVE"},
+                {"projectId": "a-kredit-pro", "displayName": "A Kredit Pro", "projectNumber": "222", "state": "ACTIVE"},
+                {"projectId": "old-deleted", "displayName": "Deleted One", "projectNumber": "333", "state": "DELETED"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = FirebaseTenantAutoProvisioner.parseFirebaseProjectsResponse(sampleResponse)
+        assertEquals(2, parsed.size)
+        assertEquals("a-kredit-pro", parsed[0].projectId)
+        assertEquals("z-toko-jaya", parsed[1].projectId)
+
+        val suggested = FirebaseTenantAutoProvisioner.suggestProjectId("Rayan Hadi Saputra!", "4821")
+        assertTrue(FirebaseTenantAutoProvisioner.isValidProjectId(suggested))
+        assertTrue(suggested.startsWith("bk-"))
+    }
+
+    @Test
+    fun byobPoolServer_deterministicallyLoadBalancesActiveServersOnly() {
+        val poolA = com.bukukredit.bukukredit.data.model.ByobPoolServer(
+            id = "bk-pool-a",
+            firebaseBackendLabel = "Pool A",
+            firebaseProjectId = "bk-pool-a",
+            firebaseApiKey = "AIzaSyPoolAKey12345678901234567890",
+            firebaseApplicationId = "1:111:android:aaa111222333",
+            active = true,
+            autoAssignNewUsers = true
+        )
+        val poolB = poolA.copy(
+            id = "bk-pool-b",
+            firebaseBackendLabel = "Pool B",
+            firebaseProjectId = "bk-pool-b"
+        )
+        val pausedPool = poolA.copy(
+            id = "bk-pool-off",
+            firebaseProjectId = "bk-pool-off",
+            active = true,
+            autoAssignNewUsers = false
+        )
+
+        val picked1 = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
+            "klien.baru@gmail.com",
+            listOf(poolB, pausedPool, poolA)
+        )
+        val picked2 = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
+            "KLIEN.BARU@GMAIL.COM ",
+            listOf(poolA, poolB, pausedPool)
+        )
+        assertNotNull(picked1)
+        assertEquals(picked1!!.firebaseProjectId, picked2!!.firebaseProjectId)
+        assertTrue(picked1.firebaseProjectId == "bk-pool-a" || picked1.firebaseProjectId == "bk-pool-b")
+
+        // When only paused pool exists, returns null
+        assertNull(
+            com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
+                "klien@gmail.com",
+                listOf(pausedPool)
+            )
+        )
     }
 }

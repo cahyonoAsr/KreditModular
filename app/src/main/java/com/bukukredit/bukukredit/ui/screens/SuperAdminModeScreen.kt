@@ -94,6 +94,7 @@ import com.bukukredit.bukukredit.data.model.AppCatalogModule
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.AppUpdateRelease
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
+import com.bukukredit.bukukredit.data.model.ByobPoolServer
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.ModuleTargetSpec
 import com.bukukredit.bukukredit.data.model.StaffAllowedAppMode
@@ -197,7 +198,11 @@ fun SuperAdminModeScreen(
     onPermanentUninstallCatalogModule: (AppCatalogModule) -> Unit = onDeleteCatalogModule,
     onReinstallArchivedModule: (com.bukukredit.bukukredit.data.model.ArchivedModuleRecord, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
     onDeleteArchivedModuleForever: (String) -> Unit = {},
-    onUpdateSuperUserFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() }
+    onUpdateSuperUserFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() },
+    onUpsertByobPoolServer: (TenantFirebaseBackendConfig, () -> Unit) -> Unit = { _, done -> done() },
+    onToggleByobPoolServer: (ByobPoolServer, Boolean) -> Unit = { _, _ -> },
+    onDeleteByobPoolServer: (ByobPoolServer) -> Unit = {},
+    onAutoAssignPoolToExistingUsers: (() -> Unit) -> Unit = { done -> done() }
 ) {
     // Hard fail-closed guard: Mode Super Admin is EXCLUSIVELY for Super User Utama
     if (!data.isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
@@ -421,6 +426,7 @@ fun SuperAdminModeScreen(
                             onSendExpiryReminders = onSendExpiryReminders,
                             onOpenDirectChat = { email -> onOpenChat(email) },
                             isMutating = isMutating,
+                            byobPoolServers = data.byobServerPool,
                             onUpdateFirebaseBackend = onUpdateSuperUserFirebaseBackend,
                             openAddDialogInitially = openAddUserOnSwitch,
                             onConsumedOpenAdd = { openAddUserOnSwitch = false }
@@ -477,6 +483,8 @@ fun SuperAdminModeScreen(
                             masterSecurityPrefs = masterSecurityPrefs,
                             appUpdateReleases = data.appUpdateReleases,
                             customByobCount = data.superUserLicenses.count { it.hasCustomFirebaseBackend() },
+                            unassignedByobLicenseCount = data.superUserLicenses.count { !it.hasCustomFirebaseBackend() },
+                            byobServerPool = data.byobServerPool,
                             isMutating = isMutating,
                             onSaveGlobalControls = onSaveGlobalControls,
                             onSaveAutoReply = onSaveAutoReply,
@@ -489,7 +497,11 @@ fun SuperAdminModeScreen(
                             onConfigureMasterPin = onConfigureMasterPin,
                             onUpdateSecurityToggles = onUpdateSecurityToggles,
                             onClearAuditLog = onClearAuditLog,
-                            onSwitchToAppMode = onSwitchToAppMode
+                            onSwitchToAppMode = onSwitchToAppMode,
+                            onUpsertByobPoolServer = onUpsertByobPoolServer,
+                            onToggleByobPoolServer = onToggleByobPoolServer,
+                            onDeleteByobPoolServer = onDeleteByobPoolServer,
+                            onAutoAssignPoolToExistingUsers = onAutoAssignPoolToExistingUsers
                         )
                     }
                 }

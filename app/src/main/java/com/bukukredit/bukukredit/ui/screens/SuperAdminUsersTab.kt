@@ -96,6 +96,7 @@ import androidx.compose.material.icons.rounded.MenuBook
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.StaffAllowedAppMode
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
+import com.bukukredit.bukukredit.data.model.ByobPoolServer
 import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
@@ -153,6 +154,7 @@ fun SuperAdminUsersTab(
     onSendExpiryReminders: (Int) -> Unit,
     onOpenDirectChat: (String) -> Unit,
     isMutating: Boolean = false,
+    byobPoolServers: List<ByobPoolServer> = emptyList(),
     onUpdateFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() },
     openAddDialogInitially: Boolean = false,
     onConsumedOpenAdd: () -> Unit = {}
@@ -557,6 +559,7 @@ fun SuperAdminUsersTab(
         TenantFirebaseBackendDialog(
             license = target,
             isMutating = isMutating,
+            byobPoolServers = byobPoolServers,
             onDismiss = { firebaseBackendTarget = null },
             onOpenGuide = { showByobGuideDialog = true },
             onSaveBackend = { cfg, appCheckToken, done ->

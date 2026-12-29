@@ -970,6 +970,153 @@ class WorkspaceAccessRepository(
         }
     }
 
+    /**
+     * Observes the Master-configured Auto-BYOB Server Pool (`byobServerPool`).
+     */
+    fun observeByobServerPool(isMasterOwner: Boolean): Flow<List<com.bukukredit.bukukredit.data.model.ByobPoolServer>> {
+        if (!isMasterOwner) return flowOf(emptyList())
+        return flow {
+            requireSignedInUid()
+            emitAll(
+                db.collection("byobServerPool")
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(
+                            com.bukukredit.bukukredit.data.model.ByobPoolServer::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ).sortedBy { it.firebaseProjectId.lowercase() }
+                    }
+                    .catch { err ->
+                        android.util.Log.w("WorkspaceAccessRepo", "observeByobServerPool warning: ${err.message}")
+                        emit(emptyList())
+                    }
+            )
+        }
+    }
+
+    /**
+     * Fetches all active auto-assign servers in `byobServerPool` so newly registering Super Users
+     * automatically receive a Master-approved BYOB Firebase project with zero manual setup.
+     */
+    suspend fun fetchActiveAutoAssignByobPool(): List<com.bukukredit.bukukredit.data.model.ByobPoolServer> {
+        return runCatching {
+            requireSignedInUid()
+            val snap = db.collection("byobServerPool")
+                .whereEqualTo("active", true)
+                .whereEqualTo("autoAssignNewUsers", true)
+                .get()
+                .await()
+            snap.toObjects(
+                com.bukukredit.bukukredit.data.model.ByobPoolServer::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).filter { it.isReadyForAutoAssign() }
+                .sortedBy { it.firebaseProjectId.lowercase() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun upsertByobPoolServer(
+        rawConfig: TenantFirebaseBackendConfig,
+        active: Boolean = true,
+        autoAssignNewUsers: Boolean = true
+    ): Result<com.bukukredit.bukukredit.data.model.ByobPoolServer> {
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya Super Admin Utama yang dapat mengatur Pool Server Otomatis BYOB."
+            }
+            val normalized = rawConfig.copy(enabled = true).validateForSave().getOrThrow()
+            val poolId = normalized.projectId
+            val docRef = db.collection("byobServerPool").document(poolId)
+            val existing = runCatching { docRef.get().await() }.getOrNull()
+            val baseFields = mapOf(
+                "firebaseBackendLabel" to normalized.label.ifBlank { poolId },
+                "firebaseProjectId" to normalized.projectId,
+                "firebaseApiKey" to normalized.apiKey,
+                "firebaseApplicationId" to normalized.applicationId,
+                "firebaseDatabaseId" to normalized.effectiveDatabaseId(),
+                "firebaseWebClientId" to normalized.webClientId,
+                "firebaseStorageBucket" to normalized.storageBucket,
+                "firebaseGcmSenderId" to normalized.gcmSenderId,
+                "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
+                "active" to active,
+                "autoAssignNewUsers" to autoAssignNewUsers,
+                "managedByEmail" to StaffAuthConstants.SUPER_USER_ID,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing != null && existing.exists()) {
+                docRef.update(baseFields).await()
+            } else {
+                docRef.set(baseFields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            }
+            Result.success(
+                com.bukukredit.bukukredit.data.model.ByobPoolServer(
+                    id = poolId,
+                    firebaseBackendLabel = normalized.label.ifBlank { poolId },
+                    firebaseProjectId = normalized.projectId,
+                    firebaseApiKey = normalized.apiKey,
+                    firebaseApplicationId = normalized.applicationId,
+                    firebaseDatabaseId = normalized.effectiveDatabaseId(),
+                    firebaseWebClientId = normalized.webClientId,
+                    firebaseStorageBucket = normalized.storageBucket,
+                    firebaseGcmSenderId = normalized.gcmSenderId,
+                    firebaseAppCheckDebugToken = normalized.appCheckDebugToken,
+                    active = active,
+                    autoAssignNewUsers = autoAssignNewUsers
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "byobServerPool")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setByobPoolServerStatus(
+        poolId: String,
+        active: Boolean,
+        autoAssignNewUsers: Boolean
+    ): Result<Unit> {
+        val cleanId = poolId.trim()
+        return try {
+            requireSignedInUid()
+            require(StaffAuthConstants.isMasterGoogleAccount(currentEmailNormalized())) {
+                "Hanya Super Admin Utama yang dapat mengubah status Pool BYOB."
+            }
+            db.collection("byobServerPool").document(cleanId).update(
+                mapOf(
+                    "active" to active,
+                    "autoAssignNewUsers" to autoAssignNewUsers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "byobServerPool/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteByobPoolServer(poolId: String): Result<Unit> {
+        val cleanId = poolId.trim()
+        return try {
+            requireSignedInUid()
+            require(StaffAuthConstants.isMasterGoogleAccount(currentEmailNormalized())) {
+                "Hanya Super Admin Utama yang dapat menghapus server dari Pool BYOB."
+            }
+            db.collection("byobServerPool").document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "byobServerPool/$cleanId")
+            Result.failure(e)
+        }
+    }
+
     suspend fun bulkUpdateSuperUserFirebaseAppCheckToken(
         licenses: List<SuperUserLicense>,
         rawToken: String,
@@ -1373,29 +1520,47 @@ class WorkspaceAccessRepository(
             val expiresAtMillis = now + trialDays.toLong() * StaffAuthConstants.MILLIS_PER_DAY
             val reqRef = db.collection("superUserRequests").document()
 
-            val batch = db.batch()
-            batch.set(
-                licenseRef,
-                mapOf(
-                    "email" to signedInEmail.take(120),
-                    "displayName" to cleanName,
-                    "passwordHash" to passwordHash,
-                    "phone" to cleanWa,
-                    "notes" to "Aktif otomatis $trialDays hari dari pendaftaran Super User",
-                    "durationDays" to trialDays,
-                    "expiresAtMillis" to expiresAtMillis,
-                    "active" to true,
-                    "managedByEmail" to StaffAuthConstants.SUPER_USER_ID,
-                    "allowedAppMode" to StaffAllowedAppMode.BOTH.name,
-                    "maxStaffAccounts" to 0,
-                    "canExportBackup" to true,
-                    "canUseCalculator" to true,
-                    "suspendReason" to "",
-                    "adminTag" to "AUTO-7H",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            // Zero-Touch Auto-BYOB: automatically assign an active Master-approved pool server
+            // alongside the automatic 7-day license confirmation!
+            val autoPoolServer = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
+                email = signedInEmail,
+                pool = fetchActiveAutoAssignByobPool()
             )
+            val licensePayload = linkedMapOf<String, Any>(
+                "email" to signedInEmail.take(120),
+                "displayName" to cleanName,
+                "passwordHash" to passwordHash,
+                "phone" to cleanWa,
+                "notes" to "Aktif otomatis $trialDays hari dari pendaftaran Super User",
+                "durationDays" to trialDays,
+                "expiresAtMillis" to expiresAtMillis,
+                "active" to true,
+                "managedByEmail" to StaffAuthConstants.SUPER_USER_ID,
+                "allowedAppMode" to StaffAllowedAppMode.BOTH.name,
+                "maxStaffAccounts" to 0,
+                "canExportBackup" to true,
+                "canUseCalculator" to true,
+                "suspendReason" to "",
+                "adminTag" to "AUTO-7H",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (autoPoolServer != null) {
+                val cfg = autoPoolServer.toTenantFirebaseBackendConfig(signedInEmail)
+                licensePayload["firebaseBackendEnabled"] = true
+                licensePayload["firebaseBackendLabel"] = cfg.label
+                licensePayload["firebaseProjectId"] = cfg.projectId
+                licensePayload["firebaseApiKey"] = cfg.apiKey
+                licensePayload["firebaseApplicationId"] = cfg.applicationId
+                licensePayload["firebaseDatabaseId"] = cfg.effectiveDatabaseId()
+                licensePayload["firebaseWebClientId"] = cfg.webClientId
+                licensePayload["firebaseStorageBucket"] = cfg.storageBucket
+                licensePayload["firebaseGcmSenderId"] = cfg.gcmSenderId
+                licensePayload["firebaseAppCheckDebugToken"] = cfg.appCheckDebugToken
+            }
+
+            val batch = db.batch()
+            batch.set(licenseRef, licensePayload)
             batch.set(
                 reqRef,
                 mapOf(
@@ -1463,28 +1628,43 @@ class WorkspaceAccessRepository(
                     val createdMs = req.createdAt?.toDate()?.time?.takeIf { it > 0L } ?: now
                     val autoExpiry = (createdMs + trialDays.toLong() * StaffAuthConstants.MILLIS_PER_DAY)
                         .coerceAtLeast(now + 60_000L)
-                    batch.set(
-                        licenseRef,
-                        mapOf(
-                            "email" to cleanEmail,
-                            "displayName" to req.displayName.trim().ifEmpty { cleanEmail.substringBefore("@") }.take(80),
-                            "passwordHash" to req.passwordHash.take(128),
-                            "phone" to req.whatsappNumber.trim().take(30),
-                            "notes" to "Aktif otomatis $trialDays hari dari pendaftaran Super User",
-                            "durationDays" to trialDays,
-                            "expiresAtMillis" to autoExpiry,
-                            "active" to true,
-                            "allowedAppMode" to StaffAllowedAppMode.BOTH.name,
-                            "maxStaffAccounts" to 0,
-                            "canExportBackup" to true,
-                            "canUseCalculator" to true,
-                            "suspendReason" to "",
-                            "adminTag" to "AUTO-7H",
-                            "managedByEmail" to StaffAuthConstants.SUPER_USER_ID,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                    val autoPoolServer = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
+                        email = cleanEmail,
+                        pool = fetchActiveAutoAssignByobPool()
                     )
+                    val legacyLicensePayload = linkedMapOf<String, Any>(
+                        "email" to cleanEmail,
+                        "displayName" to req.displayName.trim().ifEmpty { cleanEmail.substringBefore("@") }.take(80),
+                        "passwordHash" to req.passwordHash.take(128),
+                        "phone" to req.whatsappNumber.trim().take(30),
+                        "notes" to "Aktif otomatis $trialDays hari dari pendaftaran Super User",
+                        "durationDays" to trialDays,
+                        "expiresAtMillis" to autoExpiry,
+                        "active" to true,
+                        "allowedAppMode" to StaffAllowedAppMode.BOTH.name,
+                        "maxStaffAccounts" to 0,
+                        "canExportBackup" to true,
+                        "canUseCalculator" to true,
+                        "suspendReason" to "",
+                        "adminTag" to "AUTO-7H",
+                        "managedByEmail" to StaffAuthConstants.SUPER_USER_ID,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (autoPoolServer != null) {
+                        val cfg = autoPoolServer.toTenantFirebaseBackendConfig(cleanEmail)
+                        legacyLicensePayload["firebaseBackendEnabled"] = true
+                        legacyLicensePayload["firebaseBackendLabel"] = cfg.label
+                        legacyLicensePayload["firebaseProjectId"] = cfg.projectId
+                        legacyLicensePayload["firebaseApiKey"] = cfg.apiKey
+                        legacyLicensePayload["firebaseApplicationId"] = cfg.applicationId
+                        legacyLicensePayload["firebaseDatabaseId"] = cfg.effectiveDatabaseId()
+                        legacyLicensePayload["firebaseWebClientId"] = cfg.webClientId
+                        legacyLicensePayload["firebaseStorageBucket"] = cfg.storageBucket
+                        legacyLicensePayload["firebaseGcmSenderId"] = cfg.gcmSenderId
+                        legacyLicensePayload["firebaseAppCheckDebugToken"] = cfg.appCheckDebugToken
+                    }
+                    batch.set(licenseRef, legacyLicensePayload)
                     hasWrites = true
                     targetStatus = SuperUserRequestStatus.APPROVED.name
                 }

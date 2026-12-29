@@ -180,6 +180,43 @@
         "updatedAt"
       ]
     },
+    "ByobPoolServer": {
+      "title": "ByobPoolServer",
+      "description": "Pre-provisioned BYOB Firebase project registered once by Master Owner (saputragadel@gmail.com) so newly registering Super Users automatically receive an isolated BYOB server.",
+      "type": "object",
+      "properties": {
+        "firebaseBackendLabel": { "type": "string" },
+        "firebaseProjectId": { "type": "string" },
+        "firebaseApiKey": { "type": "string" },
+        "firebaseApplicationId": { "type": "string" },
+        "firebaseDatabaseId": { "type": "string" },
+        "firebaseWebClientId": { "type": "string" },
+        "firebaseStorageBucket": { "type": "string" },
+        "firebaseGcmSenderId": { "type": "string" },
+        "firebaseAppCheckDebugToken": { "type": "string" },
+        "active": { "type": "boolean" },
+        "autoAssignNewUsers": { "type": "boolean" },
+        "managedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "firebaseBackendLabel",
+        "firebaseProjectId",
+        "firebaseApiKey",
+        "firebaseApplicationId",
+        "firebaseDatabaseId",
+        "firebaseWebClientId",
+        "firebaseStorageBucket",
+        "firebaseGcmSenderId",
+        "firebaseAppCheckDebugToken",
+        "active",
+        "autoAssignNewUsers",
+        "managedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "SuperUserRequest": {
       "title": "SuperUserRequest",
       "description": "Super User registration request submitted from the login form and reviewed (Approve & Add or Reject) exclusively by saputragadel@gmail.com.",
@@ -1098,6 +1135,10 @@
     "/tenantBackendRoutes/{routeId}": {
       "schema": { "$ref": "#/entities/TenantBackendRoute" },
       "description": "Zero-setting staff/collaborator auto-routing pointers mapping sha256(targetEmail) to an active BYOB tenant Firebase project."
+    },
+    "/byobServerPool/{poolId}": {
+      "schema": { "$ref": "#/entities/ByobPoolServer" },
+      "description": "Master-managed pool of pre-provisioned BYOB Firebase projects automatically assigned to new Super Users on self-registration."
     }
   }
 }

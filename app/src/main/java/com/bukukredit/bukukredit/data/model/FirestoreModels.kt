@@ -677,6 +677,71 @@ data class TenantBackendRoute(
     }
 }
 
+/**
+ * Master-approved Firebase server registered in the Auto-BYOB Server Pool (`byobServerPool/{projectId}`).
+ * Once Master Super Admin adds 1 or more Firebase projects to this pool (1 click), every new Super User
+ * who registers automatically receives a pre-configured BYOB server alongside their auto-confirmed license,
+ * with zero manual per-client setup.
+ */
+@Keep
+@IgnoreExtraProperties
+data class ByobPoolServer(
+    @DocumentId val id: String = "",
+    val firebaseBackendLabel: String = "",
+    val firebaseProjectId: String = "",
+    val firebaseApiKey: String = "",
+    val firebaseApplicationId: String = "",
+    val firebaseDatabaseId: String = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+    val firebaseWebClientId: String = "",
+    val firebaseStorageBucket: String = "",
+    val firebaseGcmSenderId: String = "",
+    val firebaseAppCheckDebugToken: String = "",
+    val active: Boolean = true,
+    val autoAssignNewUsers: Boolean = true,
+    val managedByEmail: String = StaffAuthConstants.SUPER_USER_ID,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isReadyForAutoAssign(): Boolean =
+        active && autoAssignNewUsers &&
+            firebaseProjectId.isNotBlank() &&
+            firebaseApiKey.isNotBlank() &&
+            firebaseApplicationId.isNotBlank()
+
+    fun toTenantFirebaseBackendConfig(ownerEmail: String = ""): TenantFirebaseBackendConfig =
+        TenantFirebaseBackendConfig(
+            enabled = true,
+            label = firebaseBackendLabel.trim().ifBlank { firebaseProjectId.trim() },
+            projectId = firebaseProjectId.trim(),
+            apiKey = firebaseApiKey.trim(),
+            applicationId = firebaseApplicationId.trim(),
+            databaseId = firebaseDatabaseId.trim().ifBlank { TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID },
+            webClientId = firebaseWebClientId.trim(),
+            storageBucket = firebaseStorageBucket.trim(),
+            gcmSenderId = firebaseGcmSenderId.trim(),
+            appCheckDebugToken = firebaseAppCheckDebugToken.trim(),
+            ownerEmail = ownerEmail.trim().lowercase()
+        ).normalized()
+
+    companion object {
+        /**
+         * Deterministically picks one active auto-assign server from [pool] for [email],
+         * evenly distributing new Super Users across multiple free Spark Firebase projects.
+         */
+        fun pickForEmail(email: String, pool: List<ByobPoolServer>): ByobPoolServer? {
+            val eligible = pool
+                .filter { it.isReadyForAutoAssign() }
+                .sortedBy { it.firebaseProjectId.trim().lowercase() }
+            if (eligible.isEmpty()) return null
+            if (eligible.size == 1) return eligible.first()
+            val hash = StaffAuthConstants.licenseDocumentIdForEmail(email)
+            val bucket = hash.take(8).toLongOrNull(16) ?: 0L
+            val index = ((bucket % eligible.size.toLong()) + eligible.size.toLong()).toInt() % eligible.size
+            return eligible[index]
+        }
+    }
+}
+
 enum class SuperUserRequestStatus(val labelId: String) {
     PENDING("Menunggu Persetujuan"),
     APPROVED("Diterima"),
