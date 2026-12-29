@@ -14,12 +14,16 @@ fi
 
 echo "==> BukuKredit Advanced R8 Build (BYOB Ready): v${VERSION_NAME} (Build ${VERSION_CODE})"
 
-if [[ ! -s "firestore.rules" || ! -s "app/src/main/assets/tenant_firestore.rules" ]]; then
-  echo "ERROR: firestore.rules atau app/src/main/assets/tenant_firestore.rules tidak ditemukan!" >&2
+if [[ ! -s "firestore.rules" ]]; then
+  echo "ERROR: firestore.rules tidak ditemukan atau kosong!" >&2
   exit 1
 fi
+if [[ ! -s "app/src/main/assets/tenant_firestore.rules" ]] || ! cmp -s "firestore.rules" "app/src/main/assets/tenant_firestore.rules"; then
+  echo "==> Menyelaraskan otomatis app/src/main/assets/tenant_firestore.rules dari firestore.rules..."
+  cp -f "firestore.rules" "app/src/main/assets/tenant_firestore.rules"
+fi
 if ! cmp -s "firestore.rules" "app/src/main/assets/tenant_firestore.rules"; then
-  echo "ERROR: app/src/main/assets/tenant_firestore.rules tidak sinkron dengan firestore.rules!" >&2
+  echo "ERROR: app/src/main/assets/tenant_firestore.rules tetap tidak sinkron dengan firestore.rules!" >&2
   exit 1
 fi
 echo "==> Verifikasi sinkronisasi aturan BYOB (firestore.rules == assets/tenant_firestore.rules): OK"

@@ -527,19 +527,68 @@ service cloud.firestore {
 
     function isValidSelfProvisionedByob(data) {
       return data.firebaseBackendEnabled == true &&
-             data.firebaseProjectId is string &&
-             data.firebaseProjectId.size() >= 6 && data.firebaseProjectId.size() <= 32 &&
              data.firebaseProjectId.matches('^bk-[a-z0-9\\-]{2,28}[a-z0-9]$') &&
-             data.firebaseBackendLabel is string && data.firebaseBackendLabel.size() >= 1 && data.firebaseBackendLabel.size() <= 80 &&
-             data.firebaseApiKey is string && data.firebaseApiKey.size() >= 20 && data.firebaseApiKey.size() <= 128 &&
+             data.firebaseBackendLabel.size() >= 1 &&
              data.firebaseApiKey.matches('^AIza[0-9A-Za-z_\\-]{16,124}$') &&
-             data.firebaseApplicationId is string && data.firebaseApplicationId.size() >= 15 && data.firebaseApplicationId.size() <= 128 &&
              data.firebaseApplicationId.matches('^1:[0-9]+:android:[a-fA-F0-9]+$') &&
              data.firebaseDatabaseId == '(default)' &&
-             data.firebaseWebClientId is string && data.firebaseWebClientId.size() <= 160 &&
-             data.firebaseStorageBucket is string && data.firebaseStorageBucket.size() <= 160 &&
-             data.firebaseGcmSenderId is string && data.firebaseGcmSenderId.size() <= 64 &&
              data.firebaseAppCheckDebugToken == '';
+    }
+
+    function isValidSuperUserLicenseCreate(licenseId, data) {
+      return isValidId(licenseId) &&
+             isValidSuperUserLicense(data) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             (
+               (
+                 isMasterOwner() &&
+                 data.keys().hasAll([
+                   'email', 'displayName', 'passwordHash', 'phone', 'notes',
+                   'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
+                   'createdAt', 'updatedAt'
+                 ]) &&
+                 data.keys().hasOnly([
+                   'email', 'displayName', 'passwordHash', 'phone', 'notes',
+                   'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
+                   'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
+                   'canUseCalculator', 'suspendReason', 'adminTag', 'allowedAiFeatures',
+                   'firebaseAppCheckDebugToken',
+                   'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
+                   'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
+                   'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
+                   'createdAt', 'updatedAt'
+                 ])
+               ) ||
+               (
+                 hasVerifiedEmail() &&
+                 !isMasterOwner() &&
+                 licenseId == expectedLicenseIdForCaller() &&
+                 data.email == callerEmailLower() &&
+                 data.active == true &&
+                 data.durationDays == 7 &&
+                 data.expiresAtMillis > request.time.toMillis() &&
+                 data.expiresAtMillis <= request.time.toMillis() + 604800000 + 300000 &&
+                 data.passwordHash.size() >= 16 &&
+                 data.managedByEmail == 'saputragadel@gmail.com' &&
+                 data.allowedAppMode == 'BOTH' &&
+                 data.maxStaffAccounts == 0 &&
+                 data.canExportBackup == true &&
+                 data.canUseCalculator == true &&
+                 data.suspendReason == '' &&
+                 data.adminTag == 'AUTO-7H' &&
+                 (
+                   data.size() == 17 ||
+                   (
+                     data.size() == 27 &&
+                     (
+                       isValidSelfProvisionedByob(data) ||
+                       matchesApprovedByobPoolServer(data)
+                     )
+                   )
+                 )
+               )
+             );
     }
 
     function isValidSuperUserRequest(data) {
@@ -1345,60 +1394,7 @@ service cloud.firestore {
       allow list: if isMasterOwner() ||
                      (hasVerifiedEmail() && existing().email == callerEmailLower());
 
-      allow create: if isValidId(licenseId) &&
-                       isValidSuperUserLicense(incoming()) &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       (
-                         (
-                           isMasterOwner() &&
-                           incoming().keys().hasAll([
-                             'email', 'displayName', 'passwordHash', 'phone', 'notes',
-                             'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
-                             'createdAt', 'updatedAt'
-                           ]) &&
-                           incoming().keys().hasOnly([
-                             'email', 'displayName', 'passwordHash', 'phone', 'notes',
-                             'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
-                             'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
-                             'canUseCalculator', 'suspendReason', 'adminTag', 'allowedAiFeatures',
-                             'firebaseAppCheckDebugToken',
-                             'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
-                             'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
-                             'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
-                             'createdAt', 'updatedAt'
-                           ])
-                         ) ||
-                         (
-                           // One-time automatic 7-day Super User trial (cannot overwrite existing/blocked/expired license)
-                           hasVerifiedEmail() &&
-                           !isMasterOwner() &&
-                           licenseId == expectedLicenseIdForCaller() &&
-                           incoming().email == callerEmailLower() &&
-                           incoming().active == true &&
-                           incoming().durationDays == 7 &&
-                           incoming().expiresAtMillis > request.time.toMillis() &&
-                           incoming().expiresAtMillis <= request.time.toMillis() + 604800000 + 300000 &&
-                           incoming().passwordHash.size() >= 16 &&
-                           incoming().managedByEmail == 'saputragadel@gmail.com' &&
-                           incoming().allowedAppMode == 'BOTH' &&
-                           incoming().maxStaffAccounts == 0 &&
-                           incoming().canExportBackup == true &&
-                           incoming().canUseCalculator == true &&
-                           incoming().suspendReason == '' &&
-                           incoming().adminTag == 'AUTO-7H' &&
-                           (
-                             incoming().size() == 17 ||
-                             (
-                               incoming().size() == 27 &&
-                               (
-                                 isValidSelfProvisionedByob(incoming()) ||
-                                 matchesApprovedByobPoolServer(incoming())
-                               )
-                             )
-                           )
-                         )
-                       );
+      allow create: if isValidSuperUserLicenseCreate(licenseId, request.resource.data);
 
       allow update: if isMasterOwner() &&
                        isValidId(licenseId) &&
