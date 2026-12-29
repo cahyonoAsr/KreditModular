@@ -4927,6 +4927,7 @@ class MainViewModel(
         fullAddress: String = "",
         additionalNotes: String = "",
         autoLoginAfterRegister: Boolean = true,
+        dedicatedByobConfig: TenantFirebaseBackendConfig? = null,
         onResult: (Boolean, String) -> Unit
     ) {
         val currentData = currentSuccessData()
@@ -4973,7 +4974,8 @@ class MainViewModel(
                 displayName = combinedDisplayName.ifBlank { displayName.trim().take(80) },
                 passwordPlain = passwordPlain,
                 requestedDays = effectiveDays,
-                whatsappNumber = whatsappNumber
+                whatsappNumber = whatsappNumber,
+                dedicatedByobConfig = dedicatedByobConfig
             )
             if (res.isSuccess) {
                 val pbkdf2Hash = withContext(Dispatchers.Default) {

@@ -3984,6 +3984,54 @@ test("Auto-BYOB Server Pool: Master manages byobServerPool; new AUTO-7H registra
     })
   );
   await assertSucceeds(masterDb.collection("byobServerPool").doc(inactivePoolId).delete());
+
+  // 9. New user AUTO-7H self-registration WITH brand-new dedicated bk-* project SUCCEEDS (no shared pool needed!)
+  const dedicatedEmail = "auto.dedicated.user4@gmail.com";
+  const dedicatedDb = testEnv
+    .authenticatedContext("dedicated_user_uid", { email: dedicatedEmail, email_verified: true })
+    .firestore();
+  await assertSucceeds(
+    dedicatedDb
+      .collection("superUserLicenses")
+      .doc(sha256Hex(dedicatedEmail))
+      .set({
+        ...baseAutoLicense(dedicatedEmail, "Toko Pribadi Baru"),
+        firebaseBackendEnabled: true,
+        firebaseBackendLabel: "Toko Pribadi Baru",
+        firebaseProjectId: "bk-toko-pribadi-4821",
+        firebaseApiKey: "AIzaSyDedicatedNewProjectKey1234567890",
+        firebaseApplicationId: "1:555666777888:android:1122334455667788",
+        firebaseDatabaseId: "(default)",
+        firebaseWebClientId: "555666777888-web.apps.googleusercontent.com",
+        firebaseStorageBucket: "bk-toko-pribadi-4821.firebasestorage.app",
+        firebaseGcmSenderId: "555666777888",
+        firebaseAppCheckDebugToken: "",
+      })
+  );
+
+  // 10. Dedicated self-registration rejects spoofed non-bk projectId or injected debug token
+  const badDedicatedEmail = "auto.bad.dedicated@gmail.com";
+  const badDedicatedDb = testEnv
+    .authenticatedContext("bad_dedicated_uid", { email: badDedicatedEmail, email_verified: true })
+    .firestore();
+  await assertFails(
+    badDedicatedDb
+      .collection("superUserLicenses")
+      .doc(sha256Hex(badDedicatedEmail))
+      .set({
+        ...baseAutoLicense(badDedicatedEmail, "Toko Palsu"),
+        firebaseBackendEnabled: true,
+        firebaseBackendLabel: "Toko Palsu",
+        firebaseProjectId: "bk-toko-palsu-9999",
+        firebaseApiKey: "AIzaSyDedicatedNewProjectKey1234567890",
+        firebaseApplicationId: "1:555666777888:android:1122334455667788",
+        firebaseDatabaseId: "(default)",
+        firebaseWebClientId: "",
+        firebaseStorageBucket: "",
+        firebaseGcmSenderId: "",
+        firebaseAppCheckDebugToken: "injected-debug-token",
+      })
+  );
 });
 
 

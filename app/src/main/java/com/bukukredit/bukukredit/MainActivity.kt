@@ -16,8 +16,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.bukukredit.bukukredit.data.firebase.AutoByobRegistrationOrchestrator
+import com.google.android.gms.auth.api.identity.Identity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -1239,6 +1242,20 @@ private fun KeepAliveTabHost(
     )
 }
 
+private data class PendingDedicatedByobRegistration(
+    val emailInput: String,
+    val displayName: String,
+    val passwordPlain: String,
+    val requestedDays: Int,
+    val whatsappNumber: String,
+    val storeName: String,
+    val businessType: String,
+    val businessLocation: String,
+    val fullAddress: String,
+    val additionalNotes: String,
+    val onResult: (Boolean, String) -> Unit
+)
+
 @Composable
 fun BukuKreditWorkspace(
     currentUserId: String,
@@ -1375,34 +1392,149 @@ fun BukuKreditWorkspace(
     var filterOverdueOnCredits by remember { mutableStateOf(false) }
 
     var isAutoSubmittingPreLoginReg by remember { mutableStateOf(false) }
+    var autoRegProgressMessage by remember { mutableStateOf<String?>(null) }
     var autoRegistrationFeedbackError by remember { mutableStateOf<String?>(null) }
 
-    // Auto-submit pre-login 7-day Super User registration immediately after Google authentication
+    var pendingDedicatedByobReg by remember { mutableStateOf<PendingDedicatedByobRegistration?>(null) }
+
+    fun finishDedicatedRegistration(
+        req: PendingDedicatedByobRegistration,
+        dedicatedConfig: TenantFirebaseBackendConfig?
+    ) {
+        autoRegProgressMessage = if (dedicatedConfig != null) {
+            "4/4 Mengaktifkan akun & Server Pribadi (${dedicatedConfig.projectId})..."
+        } else {
+            "4/4 Mengaktifkan akun Super User 7 hari..."
+        }
+        viewModel.submitSuperUserRegistration(
+            emailInput = req.emailInput,
+            displayName = req.displayName,
+            passwordPlain = req.passwordPlain,
+            requestedDays = req.requestedDays,
+            whatsappNumber = req.whatsappNumber,
+            storeName = req.storeName,
+            businessType = req.businessType,
+            businessLocation = req.businessLocation,
+            fullAddress = req.fullAddress,
+            additionalNotes = req.additionalNotes,
+            autoLoginAfterRegister = true,
+            dedicatedByobConfig = dedicatedConfig
+        ) { ok, msg ->
+            isAutoSubmittingPreLoginReg = false
+            autoRegProgressMessage = null
+            if (!ok) {
+                autoRegistrationFeedbackError = msg
+            }
+            val finalMsg = if (ok && dedicatedConfig != null) {
+                "Pendaftaran berhasil! Server Firebase baru (${dedicatedConfig.projectId}) otomatis aktif."
+            } else {
+                msg
+            }
+            req.onResult(ok, finalMsg)
+        }
+    }
+
+    fun runProvisionAndFinishDedicatedReg(
+        req: PendingDedicatedByobRegistration,
+        cloudToken: String?
+    ) {
+        if (cloudToken.isNullOrBlank() || cloudToken.length < 20) {
+            finishDedicatedRegistration(req, dedicatedConfig = null)
+            return
+        }
+        coroutineScope.launch {
+            val outcome = runCatching {
+                AutoByobRegistrationOrchestrator.createAndProvisionBrandNewProject(
+                    context = context,
+                    accessToken = cloudToken,
+                    displayName = req.storeName.ifBlank { req.displayName },
+                    email = req.emailInput.ifBlank { googleEmail },
+                    onProgress = { progressText ->
+                        autoRegProgressMessage = progressText
+                    }
+                )
+            }.getOrNull()
+            finishDedicatedRegistration(req, dedicatedConfig = outcome?.config)
+        }
+    }
+
+    val byobRegAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val req = pendingDedicatedByobReg ?: return@rememberLauncherForActivityResult
+        pendingDedicatedByobReg = null
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val token = runCatching {
+                Identity.getAuthorizationClient(context)
+                    .getAuthorizationResultFromIntent(result.data)
+                    .accessToken
+            }.getOrNull()
+            runProvisionAndFinishDedicatedReg(req, token)
+        } else {
+            // User declined Google Cloud permission — still complete 7-day auto registration smoothly
+            finishDedicatedRegistration(req, dedicatedConfig = null)
+        }
+    }
+
+    fun startRegistrationWithAutoNewByob(req: PendingDedicatedByobRegistration) {
+        isAutoSubmittingPreLoginReg = true
+        autoRegistrationFeedbackError = null
+        autoRegProgressMessage = "Menyiapkan Proyek Firebase BARU khusus akun Anda..."
+        runCatching {
+            val authReq = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest()
+            Identity.getAuthorizationClient(context)
+                .authorize(authReq)
+                .addOnSuccessListener { authResult ->
+                    val resolution = authResult.pendingIntent
+                    val directToken = authResult.accessToken
+                    when {
+                        authResult.hasResolution() && resolution != null -> {
+                            pendingDedicatedByobReg = req
+                            runCatching {
+                                byobRegAuthLauncher.launch(
+                                    IntentSenderRequest.Builder(resolution.intentSender).build()
+                                )
+                            }.onFailure {
+                                pendingDedicatedByobReg = null
+                                finishDedicatedRegistration(req, dedicatedConfig = null)
+                            }
+                        }
+                        !directToken.isNullOrBlank() -> {
+                            runProvisionAndFinishDedicatedReg(req, directToken)
+                        }
+                        else -> {
+                            finishDedicatedRegistration(req, dedicatedConfig = null)
+                        }
+                    }
+                }
+                .addOnFailureListener {
+                    finishDedicatedRegistration(req, dedicatedConfig = null)
+                }
+        }.onFailure {
+            finishDedicatedRegistration(req, dedicatedConfig = null)
+        }
+    }
+
+    // Auto-submit pre-login 7-day Super User registration + brand-new dedicated Firebase project immediately after Google auth
     LaunchedEffect(pendingPreLoginRegistration, currentUserId, googleEmail) {
         val reg = pendingPreLoginRegistration ?: return@LaunchedEffect
         if (googleEmail.isNotBlank() && !StaffAuthConstants.isMasterGoogleAccount(googleEmail)) {
             onConsumePendingRegistration()
-            isAutoSubmittingPreLoginReg = true
-            autoRegistrationFeedbackError = null
-            viewModel.submitSuperUserRegistration(
-                emailInput = googleEmail,
-                displayName = reg.fullName,
-                passwordPlain = reg.passwordPlain,
-                requestedDays = StaffAuthConstants.AUTO_TRIAL_SUPER_USER_DAYS,
-                whatsappNumber = reg.whatsappNumber,
-                storeName = reg.storeName,
-                businessType = reg.businessType,
-                businessLocation = reg.businessLocation,
-                fullAddress = reg.fullAddress,
-                additionalNotes = reg.additionalNotes,
-                autoLoginAfterRegister = true
-            ) { ok, msg ->
-                isAutoSubmittingPreLoginReg = false
-                if (!ok) {
-                    autoRegistrationFeedbackError = msg
-                }
-                viewModel.postMessage(msg)
-            }
+            startRegistrationWithAutoNewByob(
+                PendingDedicatedByobRegistration(
+                    emailInput = googleEmail,
+                    displayName = reg.fullName,
+                    passwordPlain = reg.passwordPlain,
+                    requestedDays = StaffAuthConstants.AUTO_TRIAL_SUPER_USER_DAYS,
+                    whatsappNumber = reg.whatsappNumber,
+                    storeName = reg.storeName,
+                    businessType = reg.businessType,
+                    businessLocation = reg.businessLocation,
+                    fullAddress = reg.fullAddress,
+                    additionalNotes = reg.additionalNotes,
+                    onResult = { _, msg -> viewModel.postMessage(msg) }
+                )
+            )
         } else if (StaffAuthConstants.isMasterGoogleAccount(googleEmail)) {
             onConsumePendingRegistration()
         }
@@ -2167,19 +2299,20 @@ fun BukuKreditWorkspace(
                     }
                 },
                 onSubmitSuperUserRequest = { email, name, password, days, wa, storeName, businessType, businessLocation, fullAddress, additionalNotes, onResult ->
-                    viewModel.submitSuperUserRegistration(
-                        emailInput = email,
-                        displayName = name,
-                        passwordPlain = password,
-                        requestedDays = days,
-                        whatsappNumber = wa,
-                        storeName = storeName,
-                        businessType = businessType,
-                        businessLocation = businessLocation,
-                        fullAddress = fullAddress,
-                        additionalNotes = additionalNotes,
-                        autoLoginAfterRegister = true,
-                        onResult = onResult
+                    startRegistrationWithAutoNewByob(
+                        PendingDedicatedByobRegistration(
+                            emailInput = email,
+                            displayName = name,
+                            passwordPlain = password,
+                            requestedDays = days,
+                            whatsappNumber = wa,
+                            storeName = storeName,
+                            businessType = businessType,
+                            businessLocation = businessLocation,
+                            fullAddress = fullAddress,
+                            additionalNotes = additionalNotes,
+                            onResult = onResult
+                        )
                     )
                 },
                 onOpenRenewalSheet = { showSuperUserRenewalSheet = true },
@@ -2195,7 +2328,7 @@ fun BukuKreditWorkspace(
                     color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(24.dp)) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = RoundedCornerShape(20.dp),
@@ -2208,7 +2341,7 @@ fun BukuKreditWorkspace(
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
                                 Text(
-                                    text = "Mengaktifkan akun Super User 7 hari...",
+                                    text = autoRegProgressMessage ?: "Menyiapkan akun & Proyek Firebase baru...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )

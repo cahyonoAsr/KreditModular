@@ -1452,7 +1452,8 @@ class WorkspaceAccessRepository(
         displayName: String,
         passwordPlain: String,
         requestedDays: Int,
-        whatsappNumber: String
+        whatsappNumber: String,
+        dedicatedByobConfig: TenantFirebaseBackendConfig? = null
     ): Result<Unit> {
         val path = "superUserLicenses"
         return try {
@@ -1520,18 +1521,28 @@ class WorkspaceAccessRepository(
             val expiresAtMillis = now + trialDays.toLong() * StaffAuthConstants.MILLIS_PER_DAY
             val reqRef = db.collection("superUserRequests").document()
 
-            // Zero-Touch Auto-BYOB: automatically assign an active Master-approved pool server
-            // alongside the automatic 7-day license confirmation!
-            val autoPoolServer = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
-                email = signedInEmail,
-                pool = fetchActiveAutoAssignByobPool()
-            )
+            // Zero-Touch Dedicated Auto-BYOB: attach the brand-new dedicated Firebase project
+            // created specifically for this registrant (never shared from a pool).
+            val validatedDedicatedByob = dedicatedByobConfig
+                ?.copy(
+                    enabled = true,
+                    databaseId = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                    appCheckDebugToken = ""
+                )
+                ?.validateForSave()
+                ?.getOrNull()
+                ?.takeIf { it.projectId.startsWith("bk-") }
+
             val licensePayload = linkedMapOf<String, Any>(
                 "email" to signedInEmail.take(120),
                 "displayName" to cleanName,
                 "passwordHash" to passwordHash,
                 "phone" to cleanWa,
-                "notes" to "Aktif otomatis $trialDays hari dari pendaftaran Super User",
+                "notes" to if (validatedDedicatedByob != null) {
+                    "Aktif otomatis $trialDays hari • Server pribadi baru (${validatedDedicatedByob.projectId})"
+                } else {
+                    "Aktif otomatis $trialDays hari dari pendaftaran Super User"
+                },
                 "durationDays" to trialDays,
                 "expiresAtMillis" to expiresAtMillis,
                 "active" to true,
@@ -1545,18 +1556,17 @@ class WorkspaceAccessRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (autoPoolServer != null) {
-                val cfg = autoPoolServer.toTenantFirebaseBackendConfig(signedInEmail)
+            if (validatedDedicatedByob != null) {
                 licensePayload["firebaseBackendEnabled"] = true
-                licensePayload["firebaseBackendLabel"] = cfg.label
-                licensePayload["firebaseProjectId"] = cfg.projectId
-                licensePayload["firebaseApiKey"] = cfg.apiKey
-                licensePayload["firebaseApplicationId"] = cfg.applicationId
-                licensePayload["firebaseDatabaseId"] = cfg.effectiveDatabaseId()
-                licensePayload["firebaseWebClientId"] = cfg.webClientId
-                licensePayload["firebaseStorageBucket"] = cfg.storageBucket
-                licensePayload["firebaseGcmSenderId"] = cfg.gcmSenderId
-                licensePayload["firebaseAppCheckDebugToken"] = cfg.appCheckDebugToken
+                licensePayload["firebaseBackendLabel"] = validatedDedicatedByob.label.ifBlank { cleanName }.take(80)
+                licensePayload["firebaseProjectId"] = validatedDedicatedByob.projectId
+                licensePayload["firebaseApiKey"] = validatedDedicatedByob.apiKey
+                licensePayload["firebaseApplicationId"] = validatedDedicatedByob.applicationId
+                licensePayload["firebaseDatabaseId"] = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID
+                licensePayload["firebaseWebClientId"] = validatedDedicatedByob.webClientId
+                licensePayload["firebaseStorageBucket"] = validatedDedicatedByob.storageBucket
+                licensePayload["firebaseGcmSenderId"] = validatedDedicatedByob.gcmSenderId
+                licensePayload["firebaseAppCheckDebugToken"] = ""
             }
 
             val batch = db.batch()
@@ -1628,10 +1638,6 @@ class WorkspaceAccessRepository(
                     val createdMs = req.createdAt?.toDate()?.time?.takeIf { it > 0L } ?: now
                     val autoExpiry = (createdMs + trialDays.toLong() * StaffAuthConstants.MILLIS_PER_DAY)
                         .coerceAtLeast(now + 60_000L)
-                    val autoPoolServer = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(
-                        email = cleanEmail,
-                        pool = fetchActiveAutoAssignByobPool()
-                    )
                     val legacyLicensePayload = linkedMapOf<String, Any>(
                         "email" to cleanEmail,
                         "displayName" to req.displayName.trim().ifEmpty { cleanEmail.substringBefore("@") }.take(80),
@@ -1651,19 +1657,6 @@ class WorkspaceAccessRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                    if (autoPoolServer != null) {
-                        val cfg = autoPoolServer.toTenantFirebaseBackendConfig(cleanEmail)
-                        legacyLicensePayload["firebaseBackendEnabled"] = true
-                        legacyLicensePayload["firebaseBackendLabel"] = cfg.label
-                        legacyLicensePayload["firebaseProjectId"] = cfg.projectId
-                        legacyLicensePayload["firebaseApiKey"] = cfg.apiKey
-                        legacyLicensePayload["firebaseApplicationId"] = cfg.applicationId
-                        legacyLicensePayload["firebaseDatabaseId"] = cfg.effectiveDatabaseId()
-                        legacyLicensePayload["firebaseWebClientId"] = cfg.webClientId
-                        legacyLicensePayload["firebaseStorageBucket"] = cfg.storageBucket
-                        legacyLicensePayload["firebaseGcmSenderId"] = cfg.gcmSenderId
-                        legacyLicensePayload["firebaseAppCheckDebugToken"] = cfg.appCheckDebugToken
-                    }
                     batch.set(licenseRef, legacyLicensePayload)
                     hasWrites = true
                     targetStatus = SuperUserRequestStatus.APPROVED.name

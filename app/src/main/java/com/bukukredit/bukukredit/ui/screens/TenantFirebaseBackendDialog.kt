@@ -372,10 +372,14 @@ fun TenantFirebaseBackendDialog(
         }
     }
 
+    var pendingAutoCreateBrandNew by remember { mutableStateOf(false) }
+
     // 1-Tap Google Play Services AuthorizationClient consent result handler
     val cloudAuthResolutionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
+        val shouldAutoCreate = pendingAutoCreateBrandNew
+        pendingAutoCreateBrandNew = false
         if (activityResult.resultCode == Activity.RESULT_OK && activityResult.data != null) {
             runCatching {
                 Identity.getAuthorizationClient(context)
@@ -384,7 +388,12 @@ fun TenantFirebaseBackendDialog(
                 val token = authResult.accessToken.orEmpty()
                 if (token.isNotBlank()) {
                     cloudAccessToken = token
-                    loadRealFirebaseProjects(token)
+                    if (shouldAutoCreate) {
+                        isAuthorizingOrLoadingProjects = false
+                        runOneClickCreateAndProvision()
+                    } else {
+                        loadRealFirebaseProjects(token)
+                    }
                 } else {
                     isAuthorizingOrLoadingProjects = false
                     projectDiscoveryError = "Token belum diterima dari Google. Coba ulangi atau gunakan Impor JSON."
@@ -401,20 +410,25 @@ fun TenantFirebaseBackendDialog(
         }
     }
 
-    fun startOneClickFirebasePicker() {
+    fun startOneClickFirebasePicker(autoCreateNewProject: Boolean = false) {
         if (isAuthorizingOrLoadingProjects || isProvisioning) return
         projectDiscoveryError = null
         autoProvisionReport = null
         statusFeedback = null
 
-        // If we already have a fresh volatile token, load projects immediately!
+        // If we already have a fresh volatile token, proceed immediately!
         if (cloudAccessToken.trim().length >= 20) {
-            loadRealFirebaseProjects(cloudAccessToken)
+            if (autoCreateNewProject) {
+                runOneClickCreateAndProvision()
+            } else {
+                loadRealFirebaseProjects(cloudAccessToken)
+            }
             return
         }
 
         scope.launch {
             isAuthorizingOrLoadingProjects = true
+            pendingAutoCreateBrandNew = autoCreateNewProject
             runCatching {
                 val request = AuthorizationRequest.builder()
                     .setRequestedScopes(CLOUD_PROVISION_SCOPES)
@@ -428,20 +442,28 @@ fun TenantFirebaseBackendDialog(
                             IntentSenderRequest.Builder(intentSender).build()
                         )
                     } else {
+                        pendingAutoCreateBrandNew = false
                         isAuthorizingOrLoadingProjects = false
                         projectDiscoveryError = "Izin Google Cloud tidak tersedia otomatis. Gunakan Impor google-services.json."
                     }
                 } else {
+                    pendingAutoCreateBrandNew = false
                     val token = authResult.accessToken.orEmpty()
                     if (token.isNotBlank()) {
                         cloudAccessToken = token
-                        loadRealFirebaseProjects(token)
+                        if (autoCreateNewProject) {
+                            isAuthorizingOrLoadingProjects = false
+                            runOneClickCreateAndProvision()
+                        } else {
+                            loadRealFirebaseProjects(token)
+                        }
                     } else {
                         isAuthorizingOrLoadingProjects = false
                         projectDiscoveryError = "Token Google Cloud kosong. Coba Impor google-services.json."
                     }
                 }
             }.onFailure { err ->
+                pendingAutoCreateBrandNew = false
                 isAuthorizingOrLoadingProjects = false
                 projectDiscoveryError =
                     "Layanan otorisasi cepat belum siap (${err.localizedMessage ?: "perlu login"}). Anda tetap bisa memakai 1-Klik Impor google-services.json di bawah."
@@ -512,9 +534,6 @@ fun TenantFirebaseBackendDialog(
     }
 
     val isCurrentlyActiveByob = !isPoolMode && license.firebaseBackendEnabled && license.firebaseProjectId.isNotBlank()
-    val recommendedPoolServer = remember(license.email, byobPoolServers, isPoolMode) {
-        if (isPoolMode) null else ByobPoolServer.pickForEmail(license.email, byobPoolServers)
-    }
 
     AlertDialog(
         onDismissRequest = { if (!isMutating && !isProvisioning) onDismiss() },
@@ -633,34 +652,27 @@ fun TenantFirebaseBackendDialog(
                 }
 
                 // =========================================================================
-                // 1B. INSTANT 1-TAP POOL ASSIGNMENT (Zero OAuth if Master already has Auto-BYOB Pool)
+                // 1B. ONE-CLICK BRAND-NEW DEDICATED PROJECT CREATION (1 Akun = 1 Proyek Baru)
                 // =========================================================================
-                if (recommendedPoolServer != null && !isCurrentlyActiveByob) {
+                if (!isPoolMode) {
                     Button(
-                        onClick = {
-                            if (isMutating || isProvisioning) return@Button
-                            val poolCfg = recommendedPoolServer.toTenantFirebaseBackendConfig(license.email)
-                            onSaveBackend(poolCfg, poolCfg.appCheckDebugToken.ifBlank { null }) {
-                                Toast.makeText(
-                                    context,
-                                    "Langsung aktif di Server Pool ${poolCfg.projectId}!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                onDismiss()
-                            }
-                        },
+                        onClick = { startOneClickFirebasePicker(autoCreateNewProject = true) },
                         enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("byob_instant_pool_assign_button")
+                            .heightIn(min = 54.dp)
+                            .testTag("byob_one_click_create_new_project_button")
                     ) {
-                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Pakai Server Pool (${recommendedPoolServer.firebaseProjectId}) • 1 Klik",
+                            text = if (isCurrentlyActiveByob) {
+                                "Buatkan Proyek BARU Otomatis (1 Klik)"
+                            } else {
+                                "Buat Proyek Firebase BARU Otomatis (1 Klik)"
+                            },
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -669,22 +681,21 @@ fun TenantFirebaseBackendDialog(
                 }
 
                 // =========================================================================
-                // 2. ONE-CLICK HERO ACTION (Auto-Auth -> Pick Project -> Auto-Apply 3 Rules!)
+                // 2. SECONDARY: PICK EXISTING FIREBASE PROJECT (Auto-Apply 3 Rules)
                 // =========================================================================
-                Button(
-                    onClick = { startOneClickFirebasePicker() },
+                FilledTonalButton(
+                    onClick = { startOneClickFirebasePicker(autoCreateNewProject = false) },
                     enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 54.dp)
+                        .heightIn(min = 50.dp)
                         .testTag("byob_one_click_setup_button")
                 ) {
                     if (isAuthorizingOrLoadingProjects) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            strokeWidth = 2.dp
                         )
                         Spacer(Modifier.width(10.dp))
                         Text("Memuat Proyek Firebase Anda...", fontWeight = FontWeight.Bold)
@@ -693,11 +704,11 @@ fun TenantFirebaseBackendDialog(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when {
-                                isPoolMode -> "Pilih Proyek Firebase untuk Auto-BYOB (1 Klik)"
-                                isCurrentlyActiveByob -> "Ganti / Perbarui Proyek (1 Klik)"
-                                else -> "Pilih Proyek Firebase & Aktifkan (1 Klik)"
+                                isPoolMode -> "Pilih Proyek Firebase (1 Klik)"
+                                isCurrentlyActiveByob -> "Atau Pilih Proyek Lain yang Sudah Ada"
+                                else -> "Atau Pilih Proyek yang Sudah Ada"
                             },
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
