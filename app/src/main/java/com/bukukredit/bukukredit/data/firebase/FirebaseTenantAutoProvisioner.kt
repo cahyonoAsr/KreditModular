@@ -6,15 +6,21 @@ import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Automates all 3 required BYOB rules from the Super Admin menu directly to a target client's
@@ -22,10 +28,17 @@ import java.nio.charset.StandardCharsets
  *   0) Auto-discovers accessible Firebase projects (or creates a new free-tier Firebase project),
  *      enables required Google APIs, and ensures Firestore `(default)` exists.
  *   1) Android App registration + APK SHA-1 & SHA-256 certificate upload + live google-services.json
- *      fetch + Google Sign-In Identity Provider activation.
+ *      fetch + Firebase Auth initialization & Google Sign-In Identity Provider activation.
  *   2) Firestore Security Rules (`assets/tenant_firestore.rules`) upload & live release.
  *   3) Returns the ready-to-push [TenantFirebaseBackendConfig] for Master Hybrid routing (`superUserLicenses`
  *      + `tenantBackendRoutes`).
+ *
+ * Networking reliability:
+ * - Uses OkHttp with native HTTP `PATCH`, HTTP/2 pooling, and exponential-backoff retries on
+ *   transient DNS/network failures and newly-enabled Google API propagation delays.
+ * - Includes an automatic DNS-over-HTTPS fallback directly over IP (`8.8.8.8` / `1.1.1.1`) so
+ *   carrier/ISP/Private-DNS lookup failures on `identitytoolkit.googleapis.com` or
+ *   `firebaserules.googleapis.com` recover transparently while keeping full TLS certificate validation.
  *
  * Security: The caller's OAuth2 access token is held strictly in volatile memory for the duration of the
  * HTTPS request sequence and is never logged or persisted.
@@ -33,11 +46,15 @@ import java.nio.charset.StandardCharsets
 object FirebaseTenantAutoProvisioner {
 
     const val ASSET_TENANT_FIRESTORE_RULES = "tenant_firestore.rules"
-    private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 22_000
+    private const val CONNECT_TIMEOUT_SEC = 18L
+    private const val READ_TIMEOUT_SEC = 28L
+    private const val WRITE_TIMEOUT_SEC = 25L
+    private const val DOH_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val DEFAULT_FIRESTORE_LOCATION = "asia-southeast2" // Jakarta
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     private val PROJECT_ID_REGEX = Regex("^[a-z][a-z0-9-]{4,30}[a-z0-9]$")
     private val DATABASE_ID_REGEX = Regex("^(\\(default\\)|[a-z][a-z0-9-]{2,62})$")
+    private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
     data class FirebaseProjectSummary(
         val projectId: String,
@@ -72,6 +89,113 @@ object FirebaseTenantAutoProvisioner {
         val body: String
     ) {
         val isSuccess: Boolean get() = code in 200..299
+    }
+
+    private data class CachedDnsEntry(
+        val addresses: List<InetAddress>,
+        val expiresAtMillis: Long
+    )
+
+    private val dohCache = ConcurrentHashMap<String, CachedDnsEntry>()
+
+    /**
+     * Separate bare client used ONLY for literal-IP DNS-over-HTTPS queries (`8.8.8.8` and `1.1.1.1`),
+     * which require zero system DNS resolution and verify Google/Cloudflare's real IP SAN TLS certs.
+     */
+    private val dohBootstrapClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8L, TimeUnit.SECONDS)
+            .readTimeout(8L, TimeUnit.SECONDS)
+            .callTimeout(10L, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    /**
+     * System DNS first; if Android/ISP/Private DNS throws [UnknownHostException] for a Google API
+     * hostname (commonly seen on `identitytoolkit.googleapis.com` or `firebaserules.googleapis.com`
+     * on mobile networks), transparently resolves IPv4 records via Google Public DoH (`8.8.8.8`)
+     * or Cloudflare DoH (`1.1.1.1`) while preserving strict TLS SNI & hostname verification.
+     */
+    private val resilientGoogleDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val cleanHost = hostname.trim().lowercase()
+            val systemResult = runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrNull()
+            if (!systemResult.isNullOrEmpty()) {
+                // Prefer IPv4 first on mobile networks that advertise broken IPv6 routes
+                val ipv4 = systemResult.filterIsInstance<Inet4Address>()
+                return if (ipv4.isNotEmpty()) ipv4 + systemResult.filter { it !is Inet4Address } else systemResult
+            }
+
+            val now = System.currentTimeMillis()
+            dohCache[cleanHost]?.takeIf { it.expiresAtMillis > now && it.addresses.isNotEmpty() }?.let {
+                return it.addresses
+            }
+
+            val resolved = resolveViaDirectIpDoh(cleanHost)
+            if (resolved.isNotEmpty()) {
+                dohCache[cleanHost] = CachedDnsEntry(
+                    addresses = resolved,
+                    expiresAtMillis = now + DOH_CACHE_TTL_MS
+                )
+                return resolved
+            }
+
+            throw UnknownHostException("Unable to resolve host \"$cleanHost\" (System DNS & DoH 8.8.8.8/1.1.1.1)")
+        }
+    }
+
+    private val apiHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(resilientGoogleDns)
+            .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .writeTimeout(WRITE_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private fun resolveViaDirectIpDoh(hostname: String): List<InetAddress> {
+        val encoded = URLEncoder.encode(hostname, "UTF-8")
+        val endpoints = listOf(
+            "https://8.8.8.8/resolve?name=$encoded&type=A",
+            "https://1.1.1.1/dns-query?name=$encoded&type=A"
+        )
+        for (url in endpoints) {
+            val ips = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/dns-json")
+                    .get()
+                    .build()
+                dohBootstrapClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val body = resp.body?.string().orEmpty()
+                    parseDohAnswerIps(body)
+                }
+            }.getOrDefault(emptyList())
+            if (ips.isNotEmpty()) {
+                val addrs = ips.mapNotNull { ip -> runCatching { InetAddress.getByName(ip) }.getOrNull() }
+                if (addrs.isNotEmpty()) return addrs
+            }
+        }
+        return emptyList()
+    }
+
+    internal fun parseDohAnswerIps(rawJson: String): List<String> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val answers = root.optJSONArray("Answer") ?: return emptyList()
+        val result = mutableListOf<String>()
+        for (i in 0 until answers.length()) {
+            val entry = answers.optJSONObject(i) ?: continue
+            // DNS record type 1 = IPv4 A record
+            if (entry.optInt("type", -1) != 1) continue
+            val data = entry.optString("data").trim()
+            if (IPV4_REGEX.matches(data)) {
+                result += data
+            }
+        }
+        return result.distinct()
     }
 
     fun loadBundledTenantRules(context: Context): String {
@@ -203,7 +327,7 @@ object FirebaseTenantAutoProvisioner {
         if (crmRes.isSuccess) {
             val opName = runCatching { JSONObject(crmRes.body).optString("name") }.getOrDefault("")
             if (opName.isNotBlank()) {
-                pollGenericOperation("https://cloudresourcemanager.googleapis.com/v3/${opName.trimStart('/')}", token, maxAttempts = 12)
+                pollGenericOperation("https://cloudresourcemanager.googleapis.com/v3/${opName.trimStart('/')}", token, maxAttempts = 15)
             }
         }
 
@@ -227,7 +351,7 @@ object FirebaseTenantAutoProvisioner {
         if (addFbRes.isSuccess) {
             val opName = runCatching { JSONObject(addFbRes.body).optString("name") }.getOrDefault("")
             if (opName.isNotBlank()) {
-                pollGenericOperation("https://firebase.googleapis.com/v1beta1/${opName.trimStart('/')}", token, maxAttempts = 12)
+                pollGenericOperation("https://firebase.googleapis.com/v1beta1/${opName.trimStart('/')}", token, maxAttempts = 15)
             }
         }
 
@@ -306,9 +430,12 @@ object FirebaseTenantAutoProvisioner {
         val runtimeSha1 = TenantFirebaseManager.readRuntimeSigningSha1(context)
         val runtimeSha256 = TenantFirebaseManager.readRuntimeSigningSha256(context)
 
-        // Best-effort: enable required Firebase/Firestore/Auth APIs automatically on fresh projects
-        onProgress(0, "Menyiapkan layanan API pada $projectId...")
-        ensureRequiredServicesEnabled(token, projectId)
+        // Enable required Firebase/Firestore/Auth APIs automatically on fresh projects
+        onProgress(0, "Mengaktifkan layanan Firebase Auth, Firestore & Rules pada $projectId...")
+        val newlyEnabledApis = ensureRequiredServicesEnabled(token, projectId)
+        if (newlyEnabledApis) {
+            delay(2_000L)
+        }
 
         // =========================================================================
         // ATURAN 1: Daftar Aplikasi Android + Upload SHA-1/SHA-256 + Ambil Config + Aktifkan Google Sign-In
@@ -392,7 +519,7 @@ object FirebaseTenantAutoProvisioner {
         )
     }
 
-    private suspend fun ensureRequiredServicesEnabled(token: String, projectId: String) {
+    private suspend fun ensureRequiredServicesEnabled(token: String, projectId: String): Boolean {
         val url = "https://serviceusage.googleapis.com/v1/projects/$projectId/services:batchEnable"
         val body = JSONObject().apply {
             put(
@@ -405,13 +532,22 @@ object FirebaseTenantAutoProvisioner {
                 }
             )
         }.toString()
-        val res = executeHttp("POST", url, token, body)
+        val res = executeHttp("POST", url, token, body, quotaProjectId = projectId)
         if (res.isSuccess) {
-            val opName = runCatching { JSONObject(res.body).optString("name") }.getOrDefault("")
-            if (opName.isNotBlank() && !runCatching { JSONObject(res.body).optBoolean("done", false) }.getOrDefault(false)) {
-                pollGenericOperation("https://serviceusage.googleapis.com/v1/${opName.trimStart('/')}", token, maxAttempts = 4)
+            val json = runCatching { JSONObject(res.body) }.getOrNull()
+            val opName = json?.optString("name").orEmpty()
+            val alreadyDone = json?.optBoolean("done", false) ?: false
+            if (opName.isNotBlank() && !alreadyDone) {
+                pollGenericOperation(
+                    opUrl = "https://serviceusage.googleapis.com/v1/${opName.trimStart('/')}",
+                    token = token,
+                    maxAttempts = 8,
+                    quotaProjectId = projectId
+                )
+                return true
             }
         }
+        return false
     }
 
     private suspend fun ensureFirestoreDatabaseExists(
@@ -422,7 +558,7 @@ object FirebaseTenantAutoProvisioner {
         val targetDb = databaseId.ifBlank { "(default)" }
         val encodedDb = URLEncoder.encode(targetDb, "UTF-8")
         val checkUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$encodedDb"
-        val checkRes = executeHttp("GET", checkUrl, token)
+        val checkRes = executeHttp("GET", checkUrl, token, quotaProjectId = projectId)
         if (checkRes.isSuccess) return
         if (checkRes.code != 404) return
 
@@ -432,13 +568,54 @@ object FirebaseTenantAutoProvisioner {
             put("type", "FIRESTORE_NATIVE")
             put("locationId", DEFAULT_FIRESTORE_LOCATION)
         }.toString()
-        val createRes = executeHttp("POST", createUrl, token, body)
+        val createRes = executeHttp("POST", createUrl, token, body, quotaProjectId = projectId)
         if (createRes.isSuccess) {
             val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
             if (opName.isNotBlank()) {
-                pollGenericOperation("https://firestore.googleapis.com/v1/${opName.trimStart('/')}", token, maxAttempts = 10)
+                pollGenericOperation(
+                    opUrl = "https://firestore.googleapis.com/v1/${opName.trimStart('/')}",
+                    token = token,
+                    maxAttempts = 14,
+                    quotaProjectId = projectId
+                )
             }
+            // Brief settle pause before binding Firestore security rules to the brand-new database
+            delay(1_500L)
         }
+    }
+
+    private suspend fun fetchAndroidAppConfigInto(
+        token: String,
+        projectId: String,
+        androidAppId: String,
+        packageName: String,
+        current: TenantFirebaseBackendConfig
+    ): Pair<TenantFirebaseBackendConfig, Boolean> {
+        val configUrl = "https://firebase.googleapis.com/v1beta1/projects/$projectId/androidApps/$androidAppId/config"
+        val cfgRes = executeHttp("GET", configUrl, token, quotaProjectId = projectId)
+        if (!cfgRes.isSuccess) return current to false
+        val base64Json = runCatching { JSONObject(cfgRes.body).optString("configFileContents") }.getOrDefault("")
+        if (base64Json.isBlank()) return current to false
+        val decodedJson = runCatching {
+            String(Base64.decode(base64Json, Base64.DEFAULT), StandardCharsets.UTF_8)
+        }.getOrDefault("")
+        if (decodedJson.isBlank()) return current to false
+        var updated = current
+        var ok = false
+        GoogleServicesJsonParser.parse(decodedJson, packageName).onSuccess { parsed ->
+            val parsedCfg = parsed.config
+            updated = updated.copy(
+                enabled = true,
+                projectId = parsedCfg.projectId.ifBlank { updated.projectId },
+                apiKey = parsedCfg.apiKey.ifBlank { updated.apiKey },
+                applicationId = parsedCfg.applicationId.ifBlank { updated.applicationId },
+                webClientId = parsedCfg.webClientId.ifBlank { updated.webClientId },
+                storageBucket = parsedCfg.storageBucket.ifBlank { updated.storageBucket },
+                gcmSenderId = parsedCfg.gcmSenderId.ifBlank { updated.gcmSenderId }
+            ).normalized()
+            ok = true
+        }
+        return updated to ok
     }
 
     private suspend fun executeRule1AndroidAppShaAndGoogleSignIn(
@@ -454,7 +631,7 @@ object FirebaseTenantAutoProvisioner {
 
         // 1A. Find or create Android app for packageName in target Firebase project
         val listUrl = "https://firebase.googleapis.com/v1beta1/projects/$projectId/androidApps"
-        val listRes = executeHttp("GET", listUrl, token)
+        val listRes = executeHttp("GET", listUrl, token, quotaProjectId = projectId)
         if (!listRes.isSuccess) {
             val apiMsg = extractGoogleApiError(listRes.body)
             val friendlyHint = when (listRes.code) {
@@ -476,7 +653,7 @@ object FirebaseTenantAutoProvisioner {
                 put("packageName", packageName)
                 put("displayName", "BukuKredit")
             }.toString()
-            val createRes = executeHttp("POST", listUrl, token, createBody)
+            val createRes = executeHttp("POST", listUrl, token, createBody, quotaProjectId = projectId)
             if (!createRes.isSuccess) {
                 val apiMsg = extractGoogleApiError(createRes.body)
                 return updatedConfig to ProvisionStepOutcome(
@@ -487,9 +664,9 @@ object FirebaseTenantAutoProvisioner {
                 )
             }
             val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
-            androidAppId = pollOperationForAppId(token, opName)
+            androidAppId = pollOperationForAppId(token, opName, projectId)
             if (androidAppId.isBlank()) {
-                val retryList = executeHttp("GET", listUrl, token)
+                val retryList = executeHttp("GET", listUrl, token, quotaProjectId = projectId)
                 androidAppId = findAndroidAppId(retryList.body, packageName)
             }
             if (androidAppId.isBlank()) {
@@ -516,7 +693,7 @@ object FirebaseTenantAutoProvisioner {
                     put("shaHash", cleanHex)
                     put("certType", certType)
                 }.toString()
-                val res = executeHttp("POST", shaUrl, token, body)
+                val res = executeHttp("POST", shaUrl, token, body, quotaProjectId = projectId)
                 if (res.isSuccess || res.code == 409 || res.body.contains("ALREADY_EXISTS", ignoreCase = true)) {
                     shaOkCount++
                 } else {
@@ -528,59 +705,98 @@ object FirebaseTenantAutoProvisioner {
             notes += "SHA-1 & SHA-256 APK terpasang"
         }
 
-        // 1C. Auto-fetch live google-services.json config directly from Firebase Management API
-        val configUrl = "https://firebase.googleapis.com/v1beta1/projects/$projectId/androidApps/$androidAppId/config"
-        val cfgRes = executeHttp("GET", configUrl, token)
-        if (cfgRes.isSuccess) {
-            val base64Json = runCatching { JSONObject(cfgRes.body).optString("configFileContents") }.getOrDefault("")
-            if (base64Json.isNotBlank()) {
-                val decodedJson = runCatching {
-                    String(Base64.decode(base64Json, Base64.DEFAULT), StandardCharsets.UTF_8)
-                }.getOrDefault("")
-                if (decodedJson.isNotBlank()) {
-                    GoogleServicesJsonParser.parse(decodedJson, packageName).onSuccess { parsed ->
-                        val parsedCfg = parsed.config
-                        updatedConfig = updatedConfig.copy(
-                            enabled = true,
-                            projectId = parsedCfg.projectId.ifBlank { updatedConfig.projectId },
-                            apiKey = parsedCfg.apiKey.ifBlank { updatedConfig.apiKey },
-                            applicationId = parsedCfg.applicationId.ifBlank { updatedConfig.applicationId },
-                            webClientId = parsedCfg.webClientId.ifBlank { updatedConfig.webClientId },
-                            storageBucket = parsedCfg.storageBucket.ifBlank { updatedConfig.storageBucket },
-                            gcmSenderId = parsedCfg.gcmSenderId.ifBlank { updatedConfig.gcmSenderId }
-                        ).normalized()
-                        notes += "Config google-services.json ditarik otomatis"
-                    }
-                }
-            }
+        // 1C. Initialize Firebase Auth / Identity Platform on fresh projects before configuring Google Sign-In
+        val initAuthUrl = "https://identitytoolkit.googleapis.com/v2/projects/$projectId/identityPlatform:initializeAuth"
+        val initAuthRes = executeHttp("POST", initAuthUrl, token, "{}", quotaProjectId = projectId)
+        if (initAuthRes.isSuccess) {
+            // Brief settle pause so Identity Platform creates default config & OAuth client
+            delay(1_200L)
         }
 
-        // 1D. Enable Google Sign-In Identity Provider via Identity Toolkit Admin API
-        var authWarning: String? = null
-        val idpPatchUrl =
-            "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/defaultSupportedIdpConfigs/google.com?updateMask=enabled"
-        val idpPayload = JSONObject().apply {
-            put("enabled", true)
-            if (updatedConfig.webClientId.isNotBlank()) {
-                put("clientId", updatedConfig.webClientId)
-            }
+        // 1D. Auto-fetch live google-services.json config directly from Firebase Management API
+        val (fetchedConfig, configFetchedOk) = fetchAndroidAppConfigInto(
+            token = token,
+            projectId = projectId,
+            androidAppId = androidAppId,
+            packageName = packageName,
+            current = updatedConfig
+        )
+        updatedConfig = fetchedConfig
+        if (configFetchedOk) {
+            notes += "Config google-services.json ditarik otomatis"
         }
-        val patchRes = executeHttp("PATCH", idpPatchUrl, token, idpPayload.toString())
-        if (patchRes.isSuccess) {
-            notes += "Provider Google Sign-In diaktifkan"
-        } else if (patchRes.code == 404) {
-            val createIdpUrl =
-                "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/defaultSupportedIdpConfigs?idpId=google.com"
-            val createIdpRes = executeHttp("POST", createIdpUrl, token, idpPayload.toString())
-            if (createIdpRes.isSuccess) {
-                notes += "Provider Google Sign-In dibuat & aktif"
+
+        // 1E. Enable Google Sign-In Identity Provider via Identity Toolkit Admin API v2
+        var authWarning: String? = null
+        val idpGetUrl =
+            "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/defaultSupportedIdpConfigs/google.com"
+        val idpPatchUrl = "$idpGetUrl?updateMask=enabled"
+        val idpCreateUrl =
+            "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/defaultSupportedIdpConfigs?idpId=google.com"
+
+        val existingIdpRes = executeHttp("GET", idpGetUrl, token, quotaProjectId = projectId)
+        val alreadyEnabled = existingIdpRes.isSuccess &&
+            runCatching { JSONObject(existingIdpRes.body).optBoolean("enabled", false) }.getOrDefault(false)
+
+        if (alreadyEnabled) {
+            notes += "Provider Google Sign-In sudah aktif"
+        } else if (existingIdpRes.isSuccess) {
+            val patchPayload = JSONObject().apply { put("enabled", true) }.toString()
+            val patchRes = executeHttp("PATCH", idpPatchUrl, token, patchPayload, quotaProjectId = projectId)
+            if (patchRes.isSuccess) {
+                notes += "Provider Google Sign-In diaktifkan"
             } else {
                 authWarning =
-                    "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google (${extractGoogleApiError(createIdpRes.body)})."
+                    "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google (${extractGoogleApiError(patchRes.body)})."
+            }
+        } else if (existingIdpRes.code == 404) {
+            val createPayload = JSONObject().apply {
+                put("enabled", true)
+                if (updatedConfig.webClientId.isNotBlank()) {
+                    put("clientId", updatedConfig.webClientId)
+                }
+            }.toString()
+            val createIdpRes = executeHttp("POST", idpCreateUrl, token, createPayload, quotaProjectId = projectId)
+            if (createIdpRes.isSuccess) {
+                notes += "Provider Google Sign-In dibuat & aktif"
+                // Re-fetch google-services.json if webClientId was empty so client gets fresh OAuth client_type 3
+                if (updatedConfig.webClientId.isBlank()) {
+                    delay(1_000L)
+                    val (refreshedCfg, _) = fetchAndroidAppConfigInto(
+                        token = token,
+                        projectId = projectId,
+                        androidAppId = androidAppId,
+                        packageName = packageName,
+                        current = updatedConfig
+                    )
+                    updatedConfig = refreshedCfg
+                }
+            } else {
+                val errDetail = extractGoogleApiError(createIdpRes.body)
+                authWarning = if (errDetail.contains("client_secret", ignoreCase = true) ||
+                    errDetail.contains("clientSecret", ignoreCase = true) ||
+                    errDetail.contains("client_id", ignoreCase = true)
+                ) {
+                    "Proyek baru ini perlu 1x klik aktifkan Google di Firebase Console -> Authentication -> Sign-in method -> Google (agar Google menerbitkan Web Client Secret otomatis)."
+                } else {
+                    "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google ($errDetail)."
+                }
             }
         } else {
-            authWarning =
-                "Pastikan Authentication -> Google aktif di Firebase Console (${extractGoogleApiError(patchRes.body)})."
+            // Fallback PATCH attempt in case GET failed with non-404
+            val fallbackPayload = JSONObject().apply {
+                put("enabled", true)
+                if (updatedConfig.webClientId.isNotBlank()) {
+                    put("clientId", updatedConfig.webClientId)
+                }
+            }.toString()
+            val patchRes = executeHttp("PATCH", idpPatchUrl, token, fallbackPayload, quotaProjectId = projectId)
+            if (patchRes.isSuccess) {
+                notes += "Provider Google Sign-In diaktifkan"
+            } else {
+                authWarning =
+                    "Pastikan Authentication -> Google aktif di Firebase Console (${extractGoogleApiError(patchRes.body)})."
+            }
         }
 
         val allWarnings = buildList {
@@ -605,7 +821,7 @@ object FirebaseTenantAutoProvisioner {
         )
     }
 
-    private fun executeRule2DeployFirestoreRules(
+    private suspend fun executeRule2DeployFirestoreRules(
         token: String,
         projectId: String,
         databaseId: String,
@@ -620,7 +836,7 @@ object FirebaseTenantAutoProvisioner {
             )
         }
 
-        // 2A. Upload ruleset
+        // 2A. Upload ruleset (with propagation-aware retries on fresh projects)
         val rulesetsUrl = "https://firebaserules.googleapis.com/v1/projects/$projectId/rulesets"
         val rulesetPayload = JSONObject().apply {
             put(
@@ -641,7 +857,13 @@ object FirebaseTenantAutoProvisioner {
             )
         }.toString()
 
-        val createRulesetRes = executeHttp("POST", rulesetsUrl, token, rulesetPayload)
+        val createRulesetRes = executeHttp(
+            method = "POST",
+            urlString = rulesetsUrl,
+            bearerToken = token,
+            jsonBody = rulesetPayload,
+            quotaProjectId = projectId
+        )
         if (!createRulesetRes.isSuccess) {
             return ProvisionStepOutcome(
                 ruleNumber = 2,
@@ -678,54 +900,75 @@ object FirebaseTenantAutoProvisioner {
                     put("rulesetName", rulesetName)
                 }
             )
+            put("updateMask", "rulesetName")
         }.toString()
 
-        val patchRes = executeHttp("PATCH", patchReleaseUrl, token, patchBody)
-        if (patchRes.isSuccess) {
-            return ProvisionStepOutcome(
-                ruleNumber = 2,
-                title = "Aturan Keamanan Database (firestore.rules)",
-                status = ProvisionStepStatus.SUCCESS,
-                detail = "Aturan keamanan firestore.rules berhasil dipasang & aktif langsung pada database $databaseId ($projectId)."
-            )
-        }
-
-        // Fallback: create release if it doesn't exist yet
-        if (patchRes.code == 404) {
-            val createReleaseUrl = "https://firebaserules.googleapis.com/v1/projects/$projectId/releases"
-            val createBody = JSONObject().apply {
-                put("name", releaseResourceName)
-                put("rulesetName", rulesetName)
-            }.toString()
-            val createReleaseRes = executeHttp("POST", createReleaseUrl, token, createBody)
-            if (createReleaseRes.isSuccess) {
+        var lastPatchRes = HttpResult(-1, "")
+        for (attempt in 0 until 3) {
+            lastPatchRes = executeHttp("PATCH", patchReleaseUrl, token, patchBody, quotaProjectId = projectId)
+            if (lastPatchRes.isSuccess) {
                 return ProvisionStepOutcome(
                     ruleNumber = 2,
                     title = "Aturan Keamanan Database (firestore.rules)",
                     status = ProvisionStepStatus.SUCCESS,
-                    detail = "Rilis firestore.rules baru berhasil dibuat & aktif pada database $databaseId ($projectId)."
+                    detail = "Aturan keamanan firestore.rules berhasil dipasang & aktif langsung pada database $databaseId ($projectId)."
                 )
             }
-            return ProvisionStepOutcome(
-                ruleNumber = 2,
-                title = "Aturan Keamanan Database (firestore.rules)",
-                status = ProvisionStepStatus.FAILED,
-                detail = "Gagal mengaktifkan rilis firestore.rules (HTTP ${createReleaseRes.code}): ${extractGoogleApiError(createReleaseRes.body)}. Pastikan Firestore Database sudah aktif di $projectId."
-            )
+            if (lastPatchRes.code == 404) {
+                val createReleaseUrl = "https://firebaserules.googleapis.com/v1/projects/$projectId/releases"
+                val createBody = JSONObject().apply {
+                    put("name", releaseResourceName)
+                    put("rulesetName", rulesetName)
+                }.toString()
+                val createReleaseRes = executeHttp("POST", createReleaseUrl, token, createBody, quotaProjectId = projectId)
+                if (createReleaseRes.isSuccess) {
+                    return ProvisionStepOutcome(
+                        ruleNumber = 2,
+                        title = "Aturan Keamanan Database (firestore.rules)",
+                        status = ProvisionStepStatus.SUCCESS,
+                        detail = "Rilis firestore.rules baru berhasil dibuat & aktif pada database $databaseId ($projectId)."
+                    )
+                }
+                if (createReleaseRes.code == 409) {
+                    // Release appeared concurrently -> loop back to PATCH
+                    delay(1_200L)
+                    continue
+                }
+                if (attempt < 2 && (createReleaseRes.code == 404 || createReleaseRes.code >= 500 || createReleaseRes.code == -1)) {
+                    delay(2_200L)
+                    continue
+                }
+                return ProvisionStepOutcome(
+                    ruleNumber = 2,
+                    title = "Aturan Keamanan Database (firestore.rules)",
+                    status = ProvisionStepStatus.FAILED,
+                    detail = "Gagal mengaktifkan rilis firestore.rules (HTTP ${createReleaseRes.code}): ${extractGoogleApiError(createReleaseRes.body)}. Pastikan Firestore Database sudah aktif di $projectId."
+                )
+            }
+            if (attempt < 2 && (lastPatchRes.code >= 500 || lastPatchRes.code == -1)) {
+                delay(2_200L)
+                continue
+            }
+            break
         }
 
         return ProvisionStepOutcome(
             ruleNumber = 2,
             title = "Aturan Keamanan Database (firestore.rules)",
             status = ProvisionStepStatus.FAILED,
-            detail = "Gagal merilis firestore.rules (HTTP ${patchRes.code}): ${extractGoogleApiError(patchRes.body)}"
+            detail = "Gagal merilis firestore.rules (HTTP ${lastPatchRes.code}): ${extractGoogleApiError(lastPatchRes.body)}"
         )
     }
 
-    private suspend fun pollGenericOperation(opUrl: String, token: String, maxAttempts: Int = 8): Boolean {
+    private suspend fun pollGenericOperation(
+        opUrl: String,
+        token: String,
+        maxAttempts: Int = 8,
+        quotaProjectId: String? = null
+    ): Boolean {
         repeat(maxAttempts) {
             delay(1_200L)
-            val res = executeHttp("GET", opUrl, token)
+            val res = executeHttp("GET", opUrl, token, quotaProjectId = quotaProjectId, maxAttempts = 2)
             if (res.isSuccess) {
                 val json = runCatching { JSONObject(res.body) }.getOrNull() ?: return@repeat
                 if (json.optBoolean("done", false)) {
@@ -736,13 +979,17 @@ object FirebaseTenantAutoProvisioner {
         return false
     }
 
-    private suspend fun pollOperationForAppId(token: String, opName: String): String {
+    private suspend fun pollOperationForAppId(
+        token: String,
+        opName: String,
+        projectId: String
+    ): String {
         if (opName.isBlank()) return ""
         val cleanPath = opName.trimStart('/')
         val opUrl = "https://firebase.googleapis.com/v1beta1/$cleanPath"
         repeat(8) {
             delay(1_200L)
-            val res = executeHttp("GET", opUrl, token)
+            val res = executeHttp("GET", opUrl, token, quotaProjectId = projectId, maxAttempts = 2)
             if (res.isSuccess) {
                 val json = runCatching { JSONObject(res.body) }.getOrNull() ?: return@repeat
                 if (json.optBoolean("done", false)) {
@@ -768,48 +1015,72 @@ object FirebaseTenantAutoProvisioner {
         return ""
     }
 
-    private fun executeHttp(
+    private fun isServicePropagationError(code: Int, body: String): Boolean {
+        if (code != 403) return false
+        return body.contains("SERVICE_DISABLED", ignoreCase = true) ||
+            body.contains("has not been used in project", ignoreCase = true) ||
+            body.contains("is not enabled", ignoreCase = true)
+    }
+
+    private suspend fun executeHttp(
         method: String,
         urlString: String,
         bearerToken: String,
-        jsonBody: String? = null
+        jsonBody: String? = null,
+        quotaProjectId: String? = null,
+        maxAttempts: Int = 4
     ): HttpResult {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = URL(urlString)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                if (method == "PATCH") {
-                    requestMethod = "POST"
-                    setRequestProperty("X-HTTP-Method-Override", "PATCH")
-                } else {
-                    requestMethod = method
-                }
-                setRequestProperty("Authorization", "Bearer $bearerToken")
-                setRequestProperty("Accept", "application/json")
-                if (jsonBody != null) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                }
+        val backoffDelaysMs = longArrayOf(1_200L, 2_500L, 4_000L)
+        var lastResult = HttpResult(code = -1, body = "Gagal terhubung ke Google API")
+
+        for (attempt in 0 until maxAttempts) {
+            val reqBuilder = Request.Builder()
+                .url(urlString)
+                .header("Authorization", "Bearer $bearerToken")
+                .header("Accept", "application/json")
+            if (!quotaProjectId.isNullOrBlank()) {
+                reqBuilder.header("X-Goog-User-Project", quotaProjectId)
             }
-            if (jsonBody != null) {
-                OutputStreamWriter(conn.outputStream, StandardCharsets.UTF_8).use { writer ->
-                    writer.write(jsonBody)
-                    writer.flush()
-                }
+            val bodyObj = jsonBody?.toRequestBody(JSON_MEDIA_TYPE)
+            when (method.uppercase()) {
+                "GET" -> reqBuilder.get()
+                "POST" -> reqBuilder.post(bodyObj ?: "{}".toRequestBody(JSON_MEDIA_TYPE))
+                "PATCH" -> reqBuilder.patch(bodyObj ?: "{}".toRequestBody(JSON_MEDIA_TYPE))
+                "PUT" -> reqBuilder.put(bodyObj ?: "{}".toRequestBody(JSON_MEDIA_TYPE))
+                "DELETE" -> if (bodyObj != null) reqBuilder.delete(bodyObj) else reqBuilder.delete()
+                else -> reqBuilder.method(method.uppercase(), bodyObj)
             }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.let { input ->
-                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { it.readText() }
-            }.orEmpty()
-            HttpResult(code = code, body = body)
-        } catch (e: Exception) {
-            HttpResult(code = -1, body = e.localizedMessage ?: "Gagal terhubung ke Google API")
-        } finally {
-            conn?.disconnect()
+
+            val result = try {
+                apiHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    HttpResult(
+                        code = resp.code,
+                        body = resp.body?.string().orEmpty()
+                    )
+                }
+            } catch (e: UnknownHostException) {
+                // Evict stale DNS cache for this host so next retry queries DoH fresh
+                val host = runCatching { java.net.URI(urlString).host?.lowercase() }.getOrNull()
+                if (!host.isNullOrBlank()) dohCache.remove(host)
+                HttpResult(code = -1, body = e.localizedMessage ?: "Gagal menyelesaikan DNS host Google API")
+            } catch (e: IOException) {
+                HttpResult(code = -1, body = e.localizedMessage ?: "Gangguan koneksi jaringan ke Google API")
+            } catch (e: Exception) {
+                HttpResult(code = -1, body = e.localizedMessage ?: "Gagal terhubung ke Google API")
+            }
+
+            lastResult = result
+            val shouldRetry = attempt < maxAttempts - 1 && (
+                result.code == -1 ||
+                    result.code == 429 ||
+                    result.code in 500..599 ||
+                    isServicePropagationError(result.code, result.body)
+                )
+            if (!shouldRetry) return result
+            delay(backoffDelaysMs[attempt.coerceAtMost(backoffDelaysMs.lastIndex)])
         }
+
+        return lastResult
     }
 
     internal fun extractGoogleApiError(rawBody: String): String {

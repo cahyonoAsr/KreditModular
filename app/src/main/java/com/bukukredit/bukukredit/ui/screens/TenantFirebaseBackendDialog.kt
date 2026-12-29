@@ -1031,6 +1031,42 @@ fun TenantFirebaseBackendDialog(
                                     }
                                 }
                             }
+                            val hasRetryableIssue = report.steps.any {
+                                it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED ||
+                                    it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.WARNING
+                            }
+                            val targetPid = report.resolvedConfig.projectId.ifBlank { projectId }.trim()
+                            if (hasRetryableIssue && targetPid.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Button(
+                                    onClick = {
+                                        if (cloudAccessToken.trim().length >= 20) {
+                                            runOneClickProvisionForProject(
+                                                targetProjectId = targetPid,
+                                                targetLabel = report.resolvedConfig.label.ifBlank { label },
+                                                tokenToUse = cloudAccessToken
+                                            )
+                                        } else {
+                                            startOneClickFirebasePicker()
+                                        }
+                                    },
+                                    enabled = !isProvisioning && !isMutating,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("byob_retry_rules_button")
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Kirim Ulang Aturan 1 & 2 ($targetPid)",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

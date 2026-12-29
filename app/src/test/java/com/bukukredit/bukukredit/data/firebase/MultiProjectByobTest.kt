@@ -246,4 +246,21 @@ class MultiProjectByobTest {
             )
         )
     }
+
+    @Test
+    fun autoProvisioner_parsesDohIpv4AnswersIgnoringCnames() {
+        val sampleDoh = """
+            {
+              "Status": 0,
+              "Answer": [
+                {"name": "firebaserules.googleapis.com.", "type": 5, "TTL": 300, "data": "googleapis.l.google.com."},
+                {"name": "googleapis.l.google.com.", "type": 1, "TTL": 180, "data": "142.250.4.95"},
+                {"name": "googleapis.l.google.com.", "type": 1, "TTL": 180, "data": "142.251.12.95"},
+                {"name": "googleapis.l.google.com.", "type": 28, "TTL": 180, "data": "2404:6800:4003:c0f::5f"}
+              ]
+            }
+        """.trimIndent()
+        val ips = FirebaseTenantAutoProvisioner.parseDohAnswerIps(sampleDoh)
+        assertEquals(listOf("142.250.4.95", "142.251.12.95"), ips)
+    }
 }
