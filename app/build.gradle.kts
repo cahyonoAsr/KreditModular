@@ -16,8 +16,8 @@ android {
     applicationId = "com.bukukredit.bukukredit"
     minSdk = 24
     targetSdk = 36
-    versionCode = 59
-    versionName = "2.43.0"
+    versionCode = 60
+    versionName = "2.44.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -196,7 +196,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
-  // implementation(libs.play.services.auth)
+  implementation(libs.play.services.auth)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

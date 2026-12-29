@@ -946,8 +946,8 @@ class BukuKreditRepository(
                     )
                 ).awaitOfflineSafe()
             } else if (workspaceId == uid) {
-                val email = fallbackLocalEmail ?: com.google.firebase.Firebase.auth.currentUser?.email.orEmpty()
-                val name = com.google.firebase.Firebase.auth.currentUser?.displayName
+                val email = fallbackLocalEmail ?: auth.currentUser?.email.orEmpty()
+                val name = auth.currentUser?.displayName
                     ?.takeIf { it.isNotBlank() }
                     ?: email.substringBefore("@").ifBlank { "Pemilik Usaha" }
                 docRef.set(

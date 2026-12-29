@@ -111,6 +111,15 @@
         "active": { "type": "boolean", "description": "Whether this Super User license is enabled." },
         "managedByEmail": { "type": "string", "description": "Master owner email (saputragadel@gmail.com)." },
         "firebaseAppCheckDebugToken": { "type": "string", "description": "Optional Firebase App Check Debug Token UUID assigned by master admin so the Super User can run Gemini AI features on debug builds." },
+        "firebaseBackendEnabled": { "type": "boolean", "description": "Whether this Super User automatically routes business data to a dedicated BYOB Firebase project." },
+        "firebaseBackendLabel": { "type": "string", "description": "Human-friendly server label shown read-only in client settings." },
+        "firebaseProjectId": { "type": "string", "description": "Target tenant Firebase project ID." },
+        "firebaseApiKey": { "type": "string", "description": "Target tenant Firebase Android API key." },
+        "firebaseApplicationId": { "type": "string", "description": "Target tenant Firebase Android App ID." },
+        "firebaseDatabaseId": { "type": "string", "description": "Target tenant Firestore database ID (default '(default)')." },
+        "firebaseWebClientId": { "type": "string", "description": "Target tenant OAuth 2.0 Web Client ID for zero-setting Google Sign-In." },
+        "firebaseStorageBucket": { "type": "string", "description": "Optional target tenant Firebase Storage bucket." },
+        "firebaseGcmSenderId": { "type": "string", "description": "Optional target tenant Firebase project number / sender ID." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -124,6 +133,49 @@
         "expiresAtMillis",
         "active",
         "managedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TenantBackendRoute": {
+      "title": "TenantBackendRoute",
+      "description": "Zero-setting auto-routing lookup keyed by sha256(lowercase(targetEmail)) so invited Staff/Admin/Kolektor automatically connect to their Super User's dedicated BYOB Firebase project.",
+      "type": "object",
+      "properties": {
+        "targetEmail": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "ownerLicenseId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "workspaceName": { "type": "string" },
+        "firebaseBackendLabel": { "type": "string" },
+        "firebaseProjectId": { "type": "string" },
+        "firebaseApiKey": { "type": "string" },
+        "firebaseApplicationId": { "type": "string" },
+        "firebaseDatabaseId": { "type": "string" },
+        "firebaseWebClientId": { "type": "string" },
+        "firebaseStorageBucket": { "type": "string" },
+        "firebaseGcmSenderId": { "type": "string" },
+        "firebaseAppCheckDebugToken": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "targetEmail",
+        "ownerEmail",
+        "ownerLicenseId",
+        "ownerUid",
+        "workspaceName",
+        "firebaseBackendLabel",
+        "firebaseProjectId",
+        "firebaseApiKey",
+        "firebaseApplicationId",
+        "firebaseDatabaseId",
+        "firebaseWebClientId",
+        "firebaseStorageBucket",
+        "firebaseGcmSenderId",
+        "firebaseAppCheckDebugToken",
+        "active",
         "createdAt",
         "updatedAt"
       ]
@@ -1042,6 +1094,10 @@
     "/users/{userId}/installedModules/{moduleId}": {
       "schema": { "$ref": "#/entities/InstalledWorkspaceModule" },
       "description": "Workspace-scoped installed declarative modules and built-in feature toggles."
+    },
+    "/tenantBackendRoutes/{routeId}": {
+      "schema": { "$ref": "#/entities/TenantBackendRoute" },
+      "description": "Zero-setting staff/collaborator auto-routing pointers mapping sha256(targetEmail) to an active BYOB tenant Firebase project."
     }
   }
 }

@@ -489,10 +489,44 @@ data class SuperUserLicense(
     val adminTag: String = "",
     val allowedAiFeatures: List<String> = emptyList(),
     val firebaseAppCheckDebugToken: String = "",
+    val firebaseBackendEnabled: Boolean = false,
+    val firebaseBackendLabel: String = "",
+    val firebaseProjectId: String = "",
+    val firebaseApiKey: String = "",
+    val firebaseApplicationId: String = "",
+    val firebaseDatabaseId: String = "(default)",
+    val firebaseWebClientId: String = "",
+    val firebaseStorageBucket: String = "",
+    val firebaseGcmSenderId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun hasFirebaseAppCheckToken(): Boolean = firebaseAppCheckDebugToken.trim().isNotEmpty()
+
+    fun hasCustomFirebaseBackend(): Boolean =
+        firebaseBackendEnabled &&
+            firebaseProjectId.trim().isNotEmpty() &&
+            firebaseApiKey.trim().isNotEmpty() &&
+            firebaseApplicationId.trim().isNotEmpty()
+
+    fun toTenantFirebaseBackendConfig(): TenantFirebaseBackendConfig? {
+        if (!hasCustomFirebaseBackend()) return null
+        return TenantFirebaseBackendConfig(
+            enabled = true,
+            label = firebaseBackendLabel.trim().ifBlank {
+                displayName.trim().ifBlank { firebaseProjectId.trim() }
+            },
+            projectId = firebaseProjectId.trim(),
+            apiKey = firebaseApiKey.trim(),
+            applicationId = firebaseApplicationId.trim(),
+            databaseId = firebaseDatabaseId.trim().ifBlank { TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID },
+            webClientId = firebaseWebClientId.trim(),
+            storageBucket = firebaseStorageBucket.trim(),
+            gcmSenderId = firebaseGcmSenderId.trim(),
+            appCheckDebugToken = firebaseAppCheckDebugToken.trim(),
+            ownerEmail = email.trim().lowercase()
+        )
+    }
 
     fun allowedAppModeEnum(): StaffAllowedAppMode =
         StaffAllowedAppMode.entries.firstOrNull { it.name.equals(allowedAppMode.trim(), ignoreCase = true) }
@@ -510,6 +544,136 @@ data class SuperUserLicense(
         return kotlin.math.ceil(diff.toDouble() / StaffAuthConstants.MILLIS_PER_DAY.toDouble())
             .toInt()
             .coerceAtLeast(1)
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class TenantFirebaseBackendConfig(
+    val enabled: Boolean = false,
+    val label: String = "",
+    val projectId: String = "",
+    val apiKey: String = "",
+    val applicationId: String = "",
+    val databaseId: String = DEFAULT_DATABASE_ID,
+    val webClientId: String = "",
+    val storageBucket: String = "",
+    val gcmSenderId: String = "",
+    val appCheckDebugToken: String = "",
+    val ownerEmail: String = ""
+) {
+    companion object {
+        const val DEFAULT_DATABASE_ID = "(default)"
+        private val PROJECT_ID_REGEX = Regex("^[a-z][a-z0-9\\-]{2,127}$")
+        private val DATABASE_ID_REGEX = Regex("^(\\(default\\)|[a-z][a-z0-9\\-]{2,62})$")
+    }
+
+    fun normalized(): TenantFirebaseBackendConfig = copy(
+        label = label.trim().take(80),
+        projectId = projectId.trim().lowercase().take(128),
+        apiKey = apiKey.trim().take(128),
+        applicationId = applicationId.trim().take(128),
+        databaseId = databaseId.trim().ifBlank { DEFAULT_DATABASE_ID }.take(128),
+        webClientId = webClientId.trim().take(160),
+        storageBucket = storageBucket.trim().take(160),
+        gcmSenderId = gcmSenderId.trim().take(64),
+        appCheckDebugToken = appCheckDebugToken.trim().take(64),
+        ownerEmail = ownerEmail.trim().lowercase().take(120)
+    )
+
+    fun isConfigured(): Boolean =
+        enabled && projectId.isNotBlank() && apiKey.isNotBlank() && applicationId.isNotBlank()
+
+    fun effectiveDatabaseId(): String = databaseId.trim().ifBlank { DEFAULT_DATABASE_ID }
+
+    fun displayTitle(): String = label.trim().ifBlank { projectId.trim().ifBlank { "Server Khusus" } }
+
+    fun fingerprint(): String {
+        val norm = normalized()
+        return StaffAuthConstants.sha256(
+            listOf(
+                norm.projectId,
+                norm.apiKey,
+                norm.applicationId,
+                norm.databaseId,
+                norm.webClientId,
+                norm.storageBucket,
+                norm.gcmSenderId
+            ).joinToString("|")
+        ).take(24)
+    }
+
+    fun validateForSave(): Result<TenantFirebaseBackendConfig> {
+        val norm = normalized()
+        if (!norm.enabled) return Result.success(norm)
+        if (!PROJECT_ID_REGEX.matches(norm.projectId)) {
+            return Result.failure(
+                IllegalArgumentException("Project ID Firebase tidak valid (gunakan huruf kecil, angka, dan tanda '-', contoh: bukukredit-toko-jaya).")
+            )
+        }
+        if (norm.apiKey.length < 20) {
+            return Result.failure(
+                IllegalArgumentException("API Key Android Firebase tidak valid. Salin langsung dari google-services.json.")
+            )
+        }
+        if (!norm.applicationId.contains(":android:") || norm.applicationId.length < 15) {
+            return Result.failure(
+                IllegalArgumentException("App ID Android Firebase tidak valid (harus berformat 1:xxx:android:xxx).")
+            )
+        }
+        if (!DATABASE_ID_REGEX.matches(norm.databaseId)) {
+            return Result.failure(
+                IllegalArgumentException("Firestore Database ID tidak valid. Gunakan '(default)' untuk database standar Firebase Console.")
+            )
+        }
+        if (norm.webClientId.isNotBlank() && !norm.webClientId.endsWith(".googleusercontent.com")) {
+            return Result.failure(
+                IllegalArgumentException("Web Client ID harus berakhiran .apps.googleusercontent.com (oauth_client tipe 3 di google-services.json).")
+            )
+        }
+        return Result.success(norm)
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class TenantBackendRoute(
+    @DocumentId val id: String = "",
+    val targetEmail: String = "",
+    val ownerEmail: String = "",
+    val ownerLicenseId: String = "",
+    val ownerUid: String = "",
+    val workspaceName: String = "",
+    val firebaseBackendLabel: String = "",
+    val firebaseProjectId: String = "",
+    val firebaseApiKey: String = "",
+    val firebaseApplicationId: String = "",
+    val firebaseDatabaseId: String = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+    val firebaseWebClientId: String = "",
+    val firebaseStorageBucket: String = "",
+    val firebaseGcmSenderId: String = "",
+    val firebaseAppCheckDebugToken: String = "",
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toTenantFirebaseBackendConfig(): TenantFirebaseBackendConfig? {
+        if (!active || firebaseProjectId.isBlank() || firebaseApiKey.isBlank() || firebaseApplicationId.isBlank()) {
+            return null
+        }
+        return TenantFirebaseBackendConfig(
+            enabled = true,
+            label = firebaseBackendLabel.trim().ifBlank { workspaceName.trim().ifBlank { firebaseProjectId.trim() } },
+            projectId = firebaseProjectId.trim(),
+            apiKey = firebaseApiKey.trim(),
+            applicationId = firebaseApplicationId.trim(),
+            databaseId = firebaseDatabaseId.trim().ifBlank { TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID },
+            webClientId = firebaseWebClientId.trim(),
+            storageBucket = firebaseStorageBucket.trim(),
+            gcmSenderId = firebaseGcmSenderId.trim(),
+            appCheckDebugToken = firebaseAppCheckDebugToken.trim(),
+            ownerEmail = ownerEmail.trim().lowercase()
+        )
     }
 }
 

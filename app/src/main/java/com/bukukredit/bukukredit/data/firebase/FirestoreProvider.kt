@@ -48,6 +48,40 @@ object FirestoreProvider {
         }
         return db
     }
+
+    /**
+     * Returns the active business Firestore instance:
+     * - If the signed-in user is auto-routed to a dedicated BYOB tenant Firebase project and
+     *   authenticated on that project, returns the tenant's persistent Firestore instance.
+     * - Otherwise returns the default Master Firestore instance.
+     */
+    fun getActiveBusinessDatabase(context: Context): FirebaseFirestore {
+        val appContext = context.applicationContext
+        val tenantConfig = TenantFirebaseManager.getActiveRuntimeBackend(appContext)
+        if (tenantConfig != null && tenantConfig.isConfigured()) {
+            val tenantAuth = runCatching { TenantFirebaseManager.getTenantAuth(appContext, tenantConfig) }.getOrNull()
+            if (tenantAuth?.currentUser != null) {
+                return runCatching { TenantFirebaseManager.getTenantFirestore(appContext, tenantConfig) }
+                    .getOrElse { getDatabase(appContext) }
+            }
+        }
+        return getDatabase(appContext)
+    }
+
+    /**
+     * Returns the active business FirebaseAuth instance matching [getActiveBusinessDatabase].
+     */
+    fun getActiveBusinessAuth(context: Context): com.google.firebase.auth.FirebaseAuth {
+        val appContext = context.applicationContext
+        val tenantConfig = TenantFirebaseManager.getActiveRuntimeBackend(appContext)
+        if (tenantConfig != null && tenantConfig.isConfigured()) {
+            val tenantAuth = runCatching { TenantFirebaseManager.getTenantAuth(appContext, tenantConfig) }.getOrNull()
+            if (tenantAuth?.currentUser != null) {
+                return tenantAuth
+            }
+        }
+        return com.google.firebase.auth.FirebaseAuth.getInstance()
+    }
 }
 
 enum class SyncConnectionState(val labelId: String) {

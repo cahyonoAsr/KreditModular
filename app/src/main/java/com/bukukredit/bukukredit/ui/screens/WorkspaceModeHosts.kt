@@ -306,6 +306,16 @@ fun SuperAdminWorkspaceHost(
                 },
                 onDeleteArchivedModuleForever = { key ->
                     viewModel.deleteArchivedModuleForever(key)
+                },
+                onUpdateSuperUserFirebaseBackend = { license, cfg, appCheckToken, onDone ->
+                    onRunWithMasterPinGuard("Terapkan Server Firebase BYOB (${license.displayName.ifBlank { license.email }})") {
+                        viewModel.updateSuperUserFirebaseBackend(
+                            license = license,
+                            config = cfg,
+                            optionalAppCheckDebugToken = appCheckToken,
+                            onDone = onDone
+                        )
+                    }
                 }
             )
 

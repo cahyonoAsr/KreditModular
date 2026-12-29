@@ -991,6 +991,41 @@ fun SettingsScreen(
                     }
                 )
             }
+            val activeByob = data.activeTenantBackend?.takeIf { it.isConfigured() }
+            if (activeByob != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = "Server Cloud Khusus",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Server Cloud Khusus (Hybrid BYOB)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${activeByob.displayTitle()} • ${activeByob.projectId} (Otomatis Terkelola)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
             CollapsibleSettingsDropdownCard(
                 title = "Mode Offline & Sinkron Otomatis",
                 subtitle = sTitle,
@@ -2883,7 +2918,7 @@ fun SettingsScreen(
                     onClick = {
                         confirmSignOutGoogle = false
                         onLogoutStaffSession()
-                        AuthManager.signOut(CredentialManager.create(context), scope)
+                        AuthManager.signOut(CredentialManager.create(context), scope, context = context)
                         onSignOutGoogleAccount()
                     }
                 ) { Text("Keluar") }

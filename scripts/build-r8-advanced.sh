@@ -12,7 +12,17 @@ if [[ -z "$VERSION_NAME" || -z "$VERSION_CODE" ]]; then
   exit 1
 fi
 
-echo "==> BukuKredit Advanced R8 Build: v${VERSION_NAME} (Build ${VERSION_CODE})"
+echo "==> BukuKredit Advanced R8 Build (BYOB Ready): v${VERSION_NAME} (Build ${VERSION_CODE})"
+
+if [[ ! -s "firestore.rules" || ! -s "app/src/main/assets/tenant_firestore.rules" ]]; then
+  echo "ERROR: firestore.rules atau app/src/main/assets/tenant_firestore.rules tidak ditemukan!" >&2
+  exit 1
+fi
+if ! cmp -s "firestore.rules" "app/src/main/assets/tenant_firestore.rules"; then
+  echo "ERROR: app/src/main/assets/tenant_firestore.rules tidak sinkron dengan firestore.rules!" >&2
+  exit 1
+fi
+echo "==> Verifikasi sinkronisasi aturan BYOB (firestore.rules == assets/tenant_firestore.rules): OK"
 
 GRADLE_ARGS=(--console=plain --stacktrace)
 if [[ "${CI:-}" == "true" ]]; then
@@ -119,6 +129,11 @@ if echo "$APK_LISTING" | grep -E "META-INF/version-control-info\.textproto|Debug
   echo "ERROR: Ditemukan metadata VCS atau DebugProbesKt.bin pada APK R8!" >&2
   exit 1
 fi
+if ! echo "$APK_LISTING" | grep -q "assets/tenant_firestore\.rules"; then
+  echo "ERROR: Asset BYOB assets/tenant_firestore.rules tidak ditemukan di dalam APK R8!" >&2
+  exit 1
+fi
+echo "==> Verifikasi asset BYOB (assets/tenant_firestore.rules) di dalam APK R8: OK"
 
 # 6. Verify R8 mapping.txt was generated with real obfuscation entries and archive mapping files
 if [[ ! -s "$MAPPING_TXT" ]]; then

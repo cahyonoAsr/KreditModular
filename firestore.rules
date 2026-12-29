@@ -434,7 +434,55 @@ service cloud.firestore {
              (!('suspendReason' in data) || (data.suspendReason is string && data.suspendReason.size() <= 200)) &&
              (!('adminTag' in data) || (data.adminTag is string && data.adminTag.size() <= 40)) &&
              (!('allowedAiFeatures' in data) || isValidAllowedAiFeatures(data.allowedAiFeatures)) &&
-             (!('firebaseAppCheckDebugToken' in data) || (data.firebaseAppCheckDebugToken is string && data.firebaseAppCheckDebugToken.size() <= 64));
+             (!('firebaseAppCheckDebugToken' in data) || (data.firebaseAppCheckDebugToken is string && data.firebaseAppCheckDebugToken.size() <= 64)) &&
+             (!('firebaseBackendEnabled' in data) || data.firebaseBackendEnabled is bool) &&
+             (!('firebaseBackendLabel' in data) || (data.firebaseBackendLabel is string && data.firebaseBackendLabel.size() <= 80)) &&
+             (!('firebaseProjectId' in data) || (data.firebaseProjectId is string && data.firebaseProjectId.size() <= 128 && (data.firebaseProjectId == '' || data.firebaseProjectId.matches('^[a-z][a-z0-9\\-]{2,127}$')))) &&
+             (!('firebaseApiKey' in data) || (data.firebaseApiKey is string && data.firebaseApiKey.size() <= 128)) &&
+             (!('firebaseApplicationId' in data) || (data.firebaseApplicationId is string && data.firebaseApplicationId.size() <= 128)) &&
+             (!('firebaseDatabaseId' in data) || (data.firebaseDatabaseId is string && data.firebaseDatabaseId.size() <= 128 && (data.firebaseDatabaseId == '' || data.firebaseDatabaseId == '(default)' || data.firebaseDatabaseId.matches('^[a-z][a-z0-9\\-]{2,62}$')))) &&
+             (!('firebaseWebClientId' in data) || (data.firebaseWebClientId is string && data.firebaseWebClientId.size() <= 160)) &&
+             (!('firebaseStorageBucket' in data) || (data.firebaseStorageBucket is string && data.firebaseStorageBucket.size() <= 160)) &&
+             (!('firebaseGcmSenderId' in data) || (data.firebaseGcmSenderId is string && data.firebaseGcmSenderId.size() <= 64));
+    }
+
+    function isValidTenantBackendRoute(data, routeId) {
+      return data.targetEmail is string && data.targetEmail.size() >= 3 && data.targetEmail.size() <= 120 &&
+             hashing.sha256(data.targetEmail.lower().toUtf8()).toHexString().lower() == routeId &&
+             data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 120 &&
+             data.ownerLicenseId is string && isValidId(data.ownerLicenseId) &&
+             data.ownerUid is string && isValidId(data.ownerUid) &&
+             data.workspaceName is string && data.workspaceName.size() >= 1 && data.workspaceName.size() <= 80 &&
+             data.firebaseBackendLabel is string && data.firebaseBackendLabel.size() <= 80 &&
+             data.firebaseProjectId is string && data.firebaseProjectId.size() >= 3 && data.firebaseProjectId.size() <= 128 &&
+             data.firebaseProjectId.matches('^[a-z][a-z0-9\\-]{2,127}$') &&
+             data.firebaseApiKey is string && data.firebaseApiKey.size() >= 20 && data.firebaseApiKey.size() <= 128 &&
+             data.firebaseApplicationId is string && data.firebaseApplicationId.size() >= 15 && data.firebaseApplicationId.size() <= 128 &&
+             data.firebaseDatabaseId is string && data.firebaseDatabaseId.size() >= 1 && data.firebaseDatabaseId.size() <= 128 &&
+             (data.firebaseDatabaseId == '(default)' || data.firebaseDatabaseId.matches('^[a-z][a-z0-9\\-]{2,62}$')) &&
+             data.firebaseWebClientId is string && data.firebaseWebClientId.size() <= 160 &&
+             data.firebaseStorageBucket is string && data.firebaseStorageBucket.size() <= 160 &&
+             data.firebaseGcmSenderId is string && data.firebaseGcmSenderId.size() <= 64 &&
+             data.firebaseAppCheckDebugToken is string && data.firebaseAppCheckDebugToken.size() <= 64 &&
+             data.active is bool;
+    }
+
+    function callerMatchesAssignedTenantBackend(data) {
+      let licPath = /databases/$(database)/documents/superUserLicenses/$(data.ownerLicenseId);
+      return hasVerifiedEmail() &&
+             data.ownerEmail == callerEmailLower() &&
+             data.ownerLicenseId == expectedLicenseIdForCaller() &&
+             data.ownerUid == request.auth.uid &&
+             exists(licPath) &&
+             licenseIsLiveForCaller(get(licPath).data) &&
+             get(licPath).data.get('firebaseBackendEnabled', false) == true &&
+             get(licPath).data.get('firebaseProjectId', '') == data.firebaseProjectId &&
+             get(licPath).data.get('firebaseApiKey', '') == data.firebaseApiKey &&
+             get(licPath).data.get('firebaseApplicationId', '') == data.firebaseApplicationId &&
+             get(licPath).data.get('firebaseDatabaseId', '(default)') == data.firebaseDatabaseId &&
+             get(licPath).data.get('firebaseWebClientId', '') == data.firebaseWebClientId &&
+             get(licPath).data.get('firebaseStorageBucket', '') == data.firebaseStorageBucket &&
+             get(licPath).data.get('firebaseGcmSenderId', '') == data.firebaseGcmSenderId;
     }
 
     function isValidSuperUserRequest(data) {
@@ -1257,7 +1305,11 @@ service cloud.firestore {
                              'durationDays', 'expiresAtMillis', 'active', 'managedByEmail',
                              'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
                              'canUseCalculator', 'suspendReason', 'adminTag', 'allowedAiFeatures',
-                             'firebaseAppCheckDebugToken', 'createdAt', 'updatedAt'
+                             'firebaseAppCheckDebugToken',
+                             'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
+                             'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
+                             'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
+                             'createdAt', 'updatedAt'
                            ])
                          ) ||
                          (
@@ -1307,10 +1359,78 @@ service cloud.firestore {
                          'durationDays', 'expiresAtMillis', 'active',
                          'allowedAppMode', 'maxStaffAccounts', 'canExportBackup',
                          'canUseCalculator', 'suspendReason', 'adminTag', 'allowedAiFeatures',
-                         'firebaseAppCheckDebugToken', 'updatedAt'
+                         'firebaseAppCheckDebugToken',
+                         'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
+                         'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',
+                         'firebaseWebClientId', 'firebaseStorageBucket', 'firebaseGcmSenderId',
+                         'updatedAt'
                        ]);
 
       allow delete: if isMasterOwner() && isValidId(licenseId);
+    }
+
+    // Zero-setting staff/collaborator auto-routing table for BYOB Multi-Project Firebase tenants.
+    // Document ID is sha256(lowercase(targetEmail)). Only Master Owner or the verified active BYOB owner
+    // mirroring their own assigned backend config can create/update routes; target users can only read their own route.
+    match /tenantBackendRoutes/{routeId} {
+      allow get: if isValidId(routeId) &&
+                    (
+                      isMasterOwner() ||
+                      (hasVerifiedEmail() && routeId == expectedLicenseIdForCaller()) ||
+                      (hasVerifiedEmail() && resource != null && existing().ownerEmail == callerEmailLower())
+                    );
+
+      allow list: if isMasterOwner() ||
+                     (hasVerifiedEmail() && existing().ownerEmail == callerEmailLower());
+
+      allow create: if isValidId(routeId) &&
+                       isValidTenantBackendRoute(incoming(), routeId) &&
+                       incoming().keys().hasAll([
+                         'targetEmail', 'ownerEmail', 'ownerLicenseId', 'ownerUid', 'workspaceName',
+                         'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
+                         'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
+                         'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                         'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'targetEmail', 'ownerEmail', 'ownerLicenseId', 'ownerUid', 'workspaceName',
+                         'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
+                         'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
+                         'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                         'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         isMasterOwner() ||
+                         callerMatchesAssignedTenantBackend(incoming())
+                       );
+
+      allow update: if isValidId(routeId) &&
+                       isValidTenantBackendRoute(incoming(), routeId) &&
+                       incoming().targetEmail == existing().targetEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'ownerEmail', 'ownerLicenseId', 'ownerUid', 'workspaceName',
+                         'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
+                         'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
+                         'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                         'active', 'updatedAt'
+                       ]) &&
+                       (
+                         isMasterOwner() ||
+                         (
+                           existing().ownerEmail == callerEmailLower() &&
+                           callerMatchesAssignedTenantBackend(incoming())
+                         )
+                       );
+
+      allow delete: if isValidId(routeId) &&
+                       (
+                         isMasterOwner() ||
+                         (hasVerifiedEmail() && existing().ownerEmail == callerEmailLower())
+                       );
     }
 
     // Super User registration log submitted from the login screen (auto-activated for 7 days; managed by saputragadel@gmail.com)

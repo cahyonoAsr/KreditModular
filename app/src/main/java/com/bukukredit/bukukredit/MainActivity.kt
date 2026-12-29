@@ -132,6 +132,7 @@ import com.bukukredit.bukukredit.data.firebase.BukuKreditRepository
 import com.bukukredit.bukukredit.data.firebase.SyncConnectionState
 import com.bukukredit.bukukredit.data.firebase.FirestoreProvider
 import com.bukukredit.bukukredit.data.firebase.NetworkSyncMonitor
+import com.bukukredit.bukukredit.data.firebase.TenantFirebaseManager
 import com.bukukredit.bukukredit.data.firebase.WorkspaceAccessRepository
 import com.bukukredit.bukukredit.data.firebase.configureAppCheck
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
@@ -145,6 +146,7 @@ import com.bukukredit.bukukredit.data.model.EntryType
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.ProductItem
 import com.bukukredit.bukukredit.data.model.SuperUserRequestStatus
+import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.data.preferences.AmbientMotionStyle
 import com.bukukredit.bukukredit.data.preferences.AppAppearancePreferences
@@ -229,6 +231,7 @@ import com.bukukredit.bukukredit.ui.screens.SuperAdminTab
 import com.bukukredit.bukukredit.ui.screens.SuperAdminWorkspaceHost
 import com.bukukredit.bukukredit.ui.screens.SuperUserChatSheet
 import com.bukukredit.bukukredit.ui.screens.SuperUserRenewalSheet
+import com.bukukredit.bukukredit.ui.screens.TenantBackendGate
 import com.bukukredit.bukukredit.ui.screens.WorkspaceErrorFallbackCard
 import com.bukukredit.bukukredit.ui.theme.AnimatedAmbientBackdrop
 import com.bukukredit.bukukredit.ui.theme.AnimatedNavIcon
@@ -1150,45 +1153,64 @@ fun AppNavigation(
             )
         } else {
             val isLocalMasterSession = user == null && useLocalMasterAccount
-            val effectiveUserId = user?.uid ?: StaffAuthConstants.LOCAL_MASTER_UID
+            val effectiveMasterUid = user?.uid ?: StaffAuthConstants.LOCAL_MASTER_UID
             val effectiveGoogleEmail = user?.email?.takeIf { it.isNotBlank() }
                 ?: user?.providerData?.firstOrNull { !it.email.isNullOrBlank() }?.email.orEmpty().ifBlank {
                     if (isLocalMasterSession) StaffAuthConstants.SUPER_USER_ID else ""
                 }
             val effectivePendingReg = pendingPreLoginRegistration ?: PendingRegistrationSessionHolder.draft
-            key(effectiveUserId) {
-                BukuKreditWorkspace(
-                    currentUserId = effectiveUserId,
-                    googleEmail = effectiveGoogleEmail,
-                    isLocalMasterSession = isLocalMasterSession,
-                    onSwitchToGoogleAuth = { useLocalMasterAccount = false },
-                    pendingPreLoginRegistration = effectivePendingReg,
-                    onConsumePendingRegistration = {
-                        PendingRegistrationSessionHolder.draft = null
-                        pendingPreLoginRegistration = null
-                    },
-                    customizationStore = customizationStore,
-                    appearance = appearance,
-                    soundPrefs = soundPrefs,
-                    masterSecurityPrefs = masterSecurityPrefs,
-                    receiptPrefs = receiptPrefs,
-                    calculatorRates = calculatorRates,
-                    screenCoverPrefs = screenCoverPrefs,
-                    pendingNotificationDestination = pendingNotificationDestination,
-                    pendingNotificationChatSender = pendingNotificationChatSender,
-                    pendingAutoStartUpdateDownload = pendingAutoStartUpdateDownload,
-                    onCreditScreenVisibilityChanged = onCreditScreenVisibilityChanged,
-                    onScreenCoverModuleEnabledChanged = onScreenCoverModuleEnabledChanged,
-                    onActiveCoverOptionsChanged = onActiveCoverOptionsChanged,
-                    onSensitivePinModuleEnabledChanged = onSensitivePinModuleEnabledChanged,
-                    onScreenPrivacyGuardModuleEnabledChanged = onScreenPrivacyGuardModuleEnabledChanged,
-                    onActiveStoreNameChanged = onActiveStoreNameChanged,
-                    onLaunchScreenCoverNow = onLaunchScreenCoverNow,
-                    onPreviewScreenCoverOption = onPreviewScreenCoverOption,
-                    onConsumeNotificationDestination = onConsumeNotificationDestination,
-                    pendingWidgetPayCreditId = pendingWidgetPayCreditId,
-                    onConsumeWidgetPayCreditId = onConsumeWidgetPayCreditId
-                )
+            val gateContext = LocalContext.current
+            val gateCredentialManager = remember(gateContext) { CredentialManager.create(gateContext) }
+            val gateScope = rememberCoroutineScope()
+            TenantBackendGate(
+                masterUid = effectiveMasterUid,
+                masterEmail = effectiveGoogleEmail,
+                isLocalMasterSession = isLocalMasterSession,
+                onSwitchGoogleAccount = {
+                    gateScope.launch {
+                        runCatching { customizationStore.clearStaffSession() }
+                        AuthManager.signOut(gateCredentialManager, gateScope, context = gateContext)
+                        useLocalMasterAccount = false
+                    }
+                }
+            ) { resolvedSession ->
+                val workspaceKey = "${resolvedSession.dataUid}_${resolvedSession.backend?.fingerprint() ?: "master"}"
+                key(workspaceKey) {
+                    BukuKreditWorkspace(
+                        currentUserId = resolvedSession.dataUid,
+                        masterUserId = resolvedSession.masterUid,
+                        googleEmail = effectiveGoogleEmail,
+                        activeTenantBackend = resolvedSession.backend,
+                        isLocalMasterSession = isLocalMasterSession,
+                        onSwitchToGoogleAuth = { useLocalMasterAccount = false },
+                        pendingPreLoginRegistration = effectivePendingReg,
+                        onConsumePendingRegistration = {
+                            PendingRegistrationSessionHolder.draft = null
+                            pendingPreLoginRegistration = null
+                        },
+                        customizationStore = customizationStore,
+                        appearance = appearance,
+                        soundPrefs = soundPrefs,
+                        masterSecurityPrefs = masterSecurityPrefs,
+                        receiptPrefs = receiptPrefs,
+                        calculatorRates = calculatorRates,
+                        screenCoverPrefs = screenCoverPrefs,
+                        pendingNotificationDestination = pendingNotificationDestination,
+                        pendingNotificationChatSender = pendingNotificationChatSender,
+                        pendingAutoStartUpdateDownload = pendingAutoStartUpdateDownload,
+                        onCreditScreenVisibilityChanged = onCreditScreenVisibilityChanged,
+                        onScreenCoverModuleEnabledChanged = onScreenCoverModuleEnabledChanged,
+                        onActiveCoverOptionsChanged = onActiveCoverOptionsChanged,
+                        onSensitivePinModuleEnabledChanged = onSensitivePinModuleEnabledChanged,
+                        onScreenPrivacyGuardModuleEnabledChanged = onScreenPrivacyGuardModuleEnabledChanged,
+                        onActiveStoreNameChanged = onActiveStoreNameChanged,
+                        onLaunchScreenCoverNow = onLaunchScreenCoverNow,
+                        onPreviewScreenCoverOption = onPreviewScreenCoverOption,
+                        onConsumeNotificationDestination = onConsumeNotificationDestination,
+                        pendingWidgetPayCreditId = pendingWidgetPayCreditId,
+                        onConsumeWidgetPayCreditId = onConsumeWidgetPayCreditId
+                    )
+                }
             }
         }
     }
@@ -1220,7 +1242,9 @@ private fun KeepAliveTabHost(
 @Composable
 fun BukuKreditWorkspace(
     currentUserId: String,
+    masterUserId: String = currentUserId,
     googleEmail: String,
+    activeTenantBackend: TenantFirebaseBackendConfig? = null,
     isLocalMasterSession: Boolean = false,
     onSwitchToGoogleAuth: () -> Unit = {},
     pendingPreLoginRegistration: PendingSuperUserRegistration? = null,
@@ -1251,31 +1275,53 @@ fun BukuKreditWorkspace(
     val credentialManager by remember(context) {
         lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) }
     }
+    val vmKey = "${currentUserId}_${activeTenantBackend?.fingerprint() ?: "master"}"
     val viewModel: MainViewModel = viewModel(
-        key = currentUserId,
+        key = vmKey,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirestoreProvider.getDatabase(app)
+                val masterDb = FirestoreProvider.getDatabase(app)
+                val masterAuth = Firebase.auth
+                val useTenant = activeTenantBackend != null && activeTenantBackend.isConfigured()
+                val businessDb = if (useTenant) {
+                    runCatching { TenantFirebaseManager.getTenantFirestore(app, activeTenantBackend!!) }
+                        .getOrDefault(masterDb)
+                } else {
+                    masterDb
+                }
+                val businessAuth = if (useTenant) {
+                    runCatching { TenantFirebaseManager.getTenantAuth(app, activeTenantBackend!!) }
+                        .getOrDefault(masterAuth)
+                } else {
+                    masterAuth
+                }
                 val netMonitor = NetworkSyncMonitor(app)
                 val localUid = if (isLocalMasterSession) currentUserId else null
                 val localEmail = if (isLocalMasterSession) googleEmail else null
                 MainViewModel(
                     repository = BukuKreditRepository(
-                        db = db,
+                        db = businessDb,
+                        auth = businessAuth,
                         isOnlineProvider = { netMonitor.checkCurrentlyOnline() },
                         fallbackLocalUid = localUid,
                         fallbackLocalEmail = localEmail
                     ),
                     accessRepository = WorkspaceAccessRepository(
-                        db = db,
+                        db = masterDb,
+                        auth = masterAuth,
+                        workspaceDb = businessDb,
+                        workspaceAuth = businessAuth,
+                        activeTenantBackend = activeTenantBackend,
                         fallbackLocalUid = localUid,
                         fallbackLocalEmail = localEmail
                     ),
                     customizationStore = AppCustomizationStore(app),
                     networkMonitor = netMonitor,
                     currentUserId = currentUserId,
-                    currentUserEmail = googleEmail
+                    currentUserEmail = googleEmail,
+                    masterUserId = masterUserId,
+                    activeTenantBackend = activeTenantBackend
                 )
             }
         }
@@ -2140,7 +2186,7 @@ fun BukuKreditWorkspace(
                 onSwitchGoogleAccount = {
                     autoRegistrationFeedbackError = null
                     viewModel.logoutStaffSession()
-                    AuthManager.signOut(credentialManager, coroutineScope)
+                    AuthManager.signOut(credentialManager, coroutineScope, context = context)
                     onSwitchToGoogleAuth()
                 }
             )

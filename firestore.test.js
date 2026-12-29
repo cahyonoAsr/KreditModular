@@ -3656,3 +3656,160 @@ test("Recurring calculator-rate late penalty: create defaults, multi-period accr
   );
 });
 
+test("Multi-Project Firebase (BYOB): Master configures SuperUserLicense BYOB fields; tenantBackendRoutes enforces strict owner match & target-email isolation", async () => {
+  const now = new Date(Date.now() - 2000);
+  const sha256Hex = (value) =>
+    crypto.createHash("sha256").update(value.trim().toLowerCase()).digest("hex");
+
+  const masterEmail = "saputragadel@gmail.com";
+  const clientOwnerEmail = "byob.owner@gmail.com";
+  const staffEmail = "byob.staff1@gmail.com";
+  const outsiderEmail = "evil.outsider@gmail.com";
+
+  const clientLicenseId = sha256Hex(clientOwnerEmail);
+  const staffRouteId = sha256Hex(staffEmail);
+
+  const masterDb = testEnv
+    .authenticatedContext("master_uid_byob", { email: masterEmail, email_verified: true })
+    .firestore();
+  const clientOwnerDb = testEnv
+    .authenticatedContext("client_owner_uid", { email: clientOwnerEmail, email_verified: true })
+    .firestore();
+  const staffDb = testEnv
+    .authenticatedContext("staff_uid_1", { email: staffEmail, email_verified: true })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext("outsider_uid_byob", { email: outsiderEmail, email_verified: true })
+    .firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const futureExp = Date.now() + 30 * 86400000;
+  const byobPayload = {
+    firebaseBackendEnabled: true,
+    firebaseBackendLabel: "Server Toko Makmur",
+    firebaseProjectId: "toko-makmur-prod",
+    firebaseApiKey: "AIzaSyDemoKeyForTokoMakmur1234567890",
+    firebaseApplicationId: "1:999888777666:android:abcdef1234567890",
+    firebaseDatabaseId: "(default)",
+    firebaseWebClientId: "999888777666-abc.apps.googleusercontent.com",
+    firebaseStorageBucket: "toko-makmur-prod.firebasestorage.app",
+    firebaseGcmSenderId: "999888777666",
+    firebaseAppCheckDebugToken: "",
+  };
+
+  // 1. Master creates SuperUserLicense with BYOB fields
+  await assertSucceeds(
+    masterDb.collection("superUserLicenses").doc(clientLicenseId).set({
+      email: clientOwnerEmail,
+      displayName: "Toko Makmur",
+      passwordHash: "a".repeat(64),
+      phone: "08123456789",
+      notes: "Klien BYOB",
+      durationDays: 30,
+      expiresAtMillis: futureExp,
+      active: true,
+      managedByEmail: masterEmail,
+      ...byobPayload,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Client owner can read own BYOB license, outsider cannot
+  await assertSucceeds(clientOwnerDb.collection("superUserLicenses").doc(clientLicenseId).get());
+  await assertFails(outsiderDb.collection("superUserLicenses").doc(clientLicenseId).get());
+
+  // 3. Client owner CANNOT tamper with own BYOB fields on superUserLicenses
+  await assertFails(
+    clientOwnerDb.collection("superUserLicenses").doc(clientLicenseId).update({
+      firebaseProjectId: "hijacked-project",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 4. Master CAN update BYOB fields on superUserLicenses
+  await assertSucceeds(
+    masterDb.collection("superUserLicenses").doc(clientLicenseId).update({
+      firebaseBackendLabel: "Server Makmur v2",
+      firebaseProjectId: byobPayload.firebaseProjectId,
+      firebaseApiKey: byobPayload.firebaseApiKey,
+      firebaseApplicationId: byobPayload.firebaseApplicationId,
+      firebaseDatabaseId: "(default)",
+      firebaseWebClientId: byobPayload.firebaseWebClientId,
+      firebaseStorageBucket: byobPayload.firebaseStorageBucket,
+      firebaseGcmSenderId: byobPayload.firebaseGcmSenderId,
+      firebaseAppCheckDebugToken: "",
+      firebaseBackendEnabled: true,
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+
+  const validStaffRoute = {
+    targetEmail: staffEmail,
+    ownerEmail: clientOwnerEmail,
+    ownerLicenseId: clientLicenseId,
+    ownerUid: "client_owner_uid",
+    workspaceName: "Toko Makmur",
+    firebaseBackendLabel: "Server Makmur v2",
+    firebaseProjectId: byobPayload.firebaseProjectId,
+    firebaseApiKey: byobPayload.firebaseApiKey,
+    firebaseApplicationId: byobPayload.firebaseApplicationId,
+    firebaseDatabaseId: "(default)",
+    firebaseWebClientId: byobPayload.firebaseWebClientId,
+    firebaseStorageBucket: byobPayload.firebaseStorageBucket,
+    firebaseGcmSenderId: byobPayload.firebaseGcmSenderId,
+    firebaseAppCheckDebugToken: "",
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // 5. Client owner CANNOT spoof a different Firebase projectId in tenantBackendRoutes
+  await assertFails(
+    clientOwnerDb.collection("tenantBackendRoutes").doc(staffRouteId).set({
+      ...validStaffRoute,
+      firebaseProjectId: "spoofed-evil-project",
+    })
+  );
+
+  // 6. Outsider CANNOT create a tenantBackendRoute for anyone
+  await assertFails(
+    outsiderDb.collection("tenantBackendRoutes").doc(staffRouteId).set({
+      ...validStaffRoute,
+      ownerEmail: outsiderEmail,
+    })
+  );
+
+  // 7. Client owner CAN create staff route matching their own Master-assigned BYOB backend
+  await assertSucceeds(
+    clientOwnerDb.collection("tenantBackendRoutes").doc(staffRouteId).set(validStaffRoute)
+  );
+
+  // 8. Staff CAN read their own route by doc ID; outsider & unauth CANNOT
+  await assertSucceeds(staffDb.collection("tenantBackendRoutes").doc(staffRouteId).get());
+  await assertFails(outsiderDb.collection("tenantBackendRoutes").doc(staffRouteId).get());
+  await assertFails(unauthDb.collection("tenantBackendRoutes").doc(staffRouteId).get());
+
+  // 9. Staff CANNOT list entire tenantBackendRoutes collection or modify their own route
+  await assertFails(staffDb.collection("tenantBackendRoutes").get());
+  await assertFails(
+    staffDb.collection("tenantBackendRoutes").doc(staffRouteId).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 10. Client owner CAN deactivate their own staff route
+  await assertSucceeds(
+    clientOwnerDb.collection("tenantBackendRoutes").doc(staffRouteId).update({
+      active: false,
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+
+  // 11. Master CAN list & update & delete any route
+  await assertSucceeds(masterDb.collection("tenantBackendRoutes").get());
+  await assertSucceeds(masterDb.collection("tenantBackendRoutes").doc(staffRouteId).delete());
+});
+
+

@@ -56,6 +56,7 @@ import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.SuperUserRegistrationRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRenewalRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRequestStatus
+import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.data.model.TenantIsolationEngine
 import com.bukukredit.bukukredit.data.model.UserProfile
 import com.bukukredit.bukukredit.data.model.WorkspaceInvite
@@ -204,7 +205,8 @@ data class LedgerWorkspaceData(
     val installedModules: List<InstalledWorkspaceModule> = emptyList(),
     val archivedModules: List<com.bukukredit.bukukredit.data.model.ArchivedModuleRecord> = emptyList(),
     val featureChecklistStates: Map<String, Boolean> = emptyMap(),
-    val actorGoogleEmail: String = ""
+    val actorGoogleEmail: String = "",
+    val activeTenantBackend: TenantFirebaseBackendConfig? = null
 ) {
     val latestActiveAppUpdate: AppUpdateRelease?
         get() = appUpdateReleases.firstOrNull { it.active }
@@ -580,7 +582,9 @@ class MainViewModel(
     private val customizationStore: AppCustomizationStore,
     private val networkMonitor: NetworkSyncMonitor,
     private val currentUserId: String,
-    private val currentUserEmail: String = ""
+    private val currentUserEmail: String = "",
+    private val masterUserId: String = currentUserId,
+    private val activeTenantBackend: TenantFirebaseBackendConfig? = null
 ) : ViewModel() {
 
     private companion object {
@@ -673,11 +677,11 @@ class MainViewModel(
     private val allSuperUserLicensesFlow = accessRepository.observeAllSuperUserLicenses(isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val ownSuperUserLicenseFlow = accessRepository.observeOwnSuperUserLicense(currentUserEmail).onStart { emit(null) }
     private val allSuperUserRequestsFlow = accessRepository.observeAllSuperUserRequests(isMasterGoogleOwner).onStart { emit(emptyList()) }
-    private val ownSuperUserRequestsFlow = accessRepository.observeOwnSuperUserRequests(currentUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
+    private val ownSuperUserRequestsFlow = accessRepository.observeOwnSuperUserRequests(masterUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val superUserChatsFlow = accessRepository.observeSuperUserChats(isMasterGoogleOwner, currentUserEmail).onStart { emit(emptyList()) }
     private val superUserBillingConfigFlow = accessRepository.observeSuperUserBillingConfig().onStart { emit(null) }
     private val allSuperUserRenewalsFlow = accessRepository.observeAllSuperUserRenewals(isMasterGoogleOwner).onStart { emit(emptyList()) }
-    private val ownSuperUserRenewalsFlow = accessRepository.observeOwnSuperUserRenewals(currentUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
+    private val ownSuperUserRenewalsFlow = accessRepository.observeOwnSuperUserRenewals(masterUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val appUpdateReleasesFlow = accessRepository.observeAppUpdateReleases().onStart { emit(emptyList()) }
     private val sharedBadDebtCustomersFlow = accessRepository.observeSharedBadDebtCustomers().onStart { emit(emptyList()) }
     private val catalogModulesFlow = accessRepository.observeCatalogModules().onStart { emit(emptyList()) }
@@ -1766,7 +1770,8 @@ class MainViewModel(
             installedModules = core.installedModules,
             archivedModules = team.archivedModules,
             featureChecklistStates = team.featureChecklistStates,
-            actorGoogleEmail = activeGoogleEmailNorm
+            actorGoogleEmail = activeGoogleEmailNorm,
+            activeTenantBackend = activeTenantBackend
         )
     }
 
@@ -2538,6 +2543,13 @@ class MainViewModel(
                         )
                     }
                 }
+                if (activeTenantBackend != null && activeTenantBackend.isConfigured()) {
+                    accessRepository.upsertTenantBackendRoute(
+                        targetEmail = cleanGoogleEmail,
+                        workspaceName = storeName,
+                        active = active
+                    )
+                }
             }
             // When Super User updates an existing User/Kolektor's regions and syncExistingDataToRegion is enabled,
             // move any owned records outside their newly permitted regions to their primary Wilayah.
@@ -2612,10 +2624,14 @@ class MainViewModel(
             _snackbarMessage.value = "Anda hanya dapat menghapus akun kolektor milik Anda sendiri."
             return
         }
+        val targetStaffEmail = latestAllStaffAccounts.find { it.id == accountId }?.googleEmail.orEmpty().trim()
         val wsId = activeWorkspaceId()
         viewModelScope.launch {
             _isMutating.value = true
             val res = repository.deleteStaffAccount(wsId, accountId)
+            if (res.isSuccess && targetStaffEmail.isNotBlank() && activeTenantBackend != null && activeTenantBackend.isConfigured()) {
+                runCatching { accessRepository.deactivateTenantBackendRoute(targetStaffEmail) }
+            }
             _isMutating.value = false
             res.onSuccess {
                 if (_superUserFilterAccountId.value == TenantIsolationEngine.collectorFilterKey(accountId) ||
@@ -4380,6 +4396,57 @@ class MainViewModel(
         }
     }
 
+    fun updateSuperUserFirebaseBackend(
+        license: SuperUserLicense,
+        config: TenantFirebaseBackendConfig,
+        optionalAppCheckDebugToken: String? = null,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+            _snackbarMessage.value = "Fitur ini khusus untuk admin utama (${StaffAuthConstants.SUPER_USER_ID})."
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.updateSuperUserFirebaseBackend(license, config)
+            if (res.isSuccess && optionalAppCheckDebugToken != null) {
+                val cleanToken = optionalAppCheckDebugToken.trim()
+                if (cleanToken != license.firebaseAppCheckDebugToken.trim()) {
+                    runCatching {
+                        accessRepository.updateSuperUserFirebaseAppCheckToken(license.id, cleanToken)
+                    }
+                }
+            }
+            _isMutating.value = false
+            res.onSuccess { saved ->
+                emitSound(SoundEvent.RECORD_SAVED)
+                val targetLabel = license.displayName.ifBlank { license.email }
+                val detailText = if (saved.enabled && saved.isConfigured()) {
+                    "$targetLabel (${license.email}) -> Proyek ${saved.projectId} (${saved.effectiveDatabaseId()})"
+                } else {
+                    "$targetLabel (${license.email}) -> Kembali ke Server Utama"
+                }
+                customizationStore.appendMasterAuditEvent(
+                    action = if (saved.enabled && saved.isConfigured()) {
+                        "Aktifkan Server Firebase BYOB"
+                    } else {
+                        "Nonaktifkan Server Firebase BYOB"
+                    },
+                    detail = detailText
+                )
+                _snackbarMessage.value = if (saved.enabled && saved.isConfigured()) {
+                    "Server Firebase (${saved.projectId}) diterapkan ke $targetLabel — akun & staf otomatis terhubung!"
+                } else {
+                    "Server BYOB dinonaktifkan untuk $targetLabel (kembali ke Server Utama)"
+                }
+                onDone()
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal menyimpan Server Firebase BYOB"
+            }
+        }
+    }
+
     fun bulkUpdateSuperUserFirebaseAppCheckToken(
         rawToken: String,
         onlyActive: Boolean = true,
@@ -5385,7 +5452,7 @@ class MainViewModel(
 
     fun deleteSuperUserRenewal(request: SuperUserRenewalRequest) {
         val isAllowedMaster = isMasterGoogleOwner && currentRole() == WorkspaceRole.SUPER_USER
-        val isOwnRequest = !isMasterGoogleOwner && request.requesterUid == currentUserId
+        val isOwnRequest = !isMasterGoogleOwner && request.requesterUid == masterUserId
         if (!isAllowedMaster && !isOwnRequest) {
             _snackbarMessage.value = "Anda tidak memiliki izin menghapus riwayat pengajuan ini."
             return

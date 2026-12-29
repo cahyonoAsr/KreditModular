@@ -32,12 +32,14 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Phone
@@ -821,6 +823,7 @@ fun SuperAdminControlsTab(
     billingConfig: SuperUserBillingConfig?,
     masterSecurityPrefs: MasterSecurityPreferences,
     appUpdateReleases: List<AppUpdateRelease>,
+    customByobCount: Int = 0,
     isMutating: Boolean,
     onSaveGlobalControls: (
         allowNewRegistrations: Boolean,
@@ -875,6 +878,7 @@ fun SuperAdminControlsTab(
         )
     }
     var showMasterSecurityDialog by remember { mutableStateOf(false) }
+    var showByobGuideDialog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     BindScrollPerformanceGate(listState)
 
@@ -892,6 +896,58 @@ fun SuperAdminControlsTab(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
+        // Multi-Project Firebase (BYOB) Status & Setup Guide Card
+        item(key = "controls_byob_multi_project") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Multi-Project Firebase (BYOB)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "$customByobCount akun Super User memakai Server Firebase Khusus • Tanpa setting di HP klien",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Kirim 3 aturan sekaligus (Google Sign-In + SHA-1/SHA-256, firestore.rules, dan Skema Hybrid) langsung dari tab User -> tombol 'Server Firebase' pada akun tujuan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FilledTonalButton(
+                        onClick = { showByobGuideDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sa_controls_open_byob_guide_button")
+                    ) {
+                        Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Buka Panduan, Info SHA-1/SHA-256 & Salin Rules")
+                    }
+                }
+            }
+        }
+
         // Exclusive Master Owner Auto-Reply Settings Card
         item(key = "controls_master_auto_reply") {
             MasterAutoReplySettingsCard(
@@ -1360,6 +1416,12 @@ fun SuperAdminControlsTab(
             onConfigureMasterPin = onConfigureMasterPin,
             onUpdateSecurityToggles = onUpdateSecurityToggles,
             onClearAuditLog = onClearAuditLog
+        )
+    }
+
+    if (showByobGuideDialog) {
+        ByobFirebaseSetupGuideDialog(
+            onDismiss = { showByobGuideDialog = false }
         )
     }
 }

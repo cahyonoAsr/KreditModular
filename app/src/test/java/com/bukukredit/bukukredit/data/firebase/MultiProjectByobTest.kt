@@ -1,0 +1,179 @@
+package com.bukukredit.bukukredit.data.firebase
+
+import com.bukukredit.bukukredit.data.model.SuperUserLicense
+import com.bukukredit.bukukredit.data.model.TenantBackendRoute
+import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MultiProjectByobTest {
+
+    private val sampleGoogleServicesJson = """
+        {
+          "project_info": {
+            "project_number": "123456789012",
+            "project_id": "toko-makmur-byob",
+            "storage_bucket": "toko-makmur-byob.firebasestorage.app"
+          },
+          "client": [
+            {
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:abcdef0123456789",
+                "android_client_info": {
+                  "package_name": "com.bukukredit.bukukredit"
+                }
+              },
+              "oauth_client": [
+                {
+                  "client_id": "123456789012-android.apps.googleusercontent.com",
+                  "client_type": 1
+                },
+                {
+                  "client_id": "123456789012-webclient.apps.googleusercontent.com",
+                  "client_type": 3
+                }
+              ],
+              "api_key": [
+                {
+                  "current_key": "AIzaSyTestKeyForUnitTests1234567890"
+                }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
+    @Test
+    fun parseGoogleServicesJson_extractsAllFieldsForMatchingPackage() {
+        val result = GoogleServicesJsonParser.parse(
+            rawJson = sampleGoogleServicesJson,
+            expectedPackageName = "com.bukukredit.bukukredit"
+        )
+        assertTrue(result.isSuccess)
+        val parsed = result.getOrThrow()
+        assertTrue(parsed.packageNameMatches)
+        assertTrue(parsed.warnings.isEmpty())
+        assertEquals("toko-makmur-byob", parsed.config.projectId)
+        assertEquals("AIzaSyTestKeyForUnitTests1234567890", parsed.config.apiKey)
+        assertEquals("1:123456789012:android:abcdef0123456789", parsed.config.applicationId)
+        assertEquals("123456789012-webclient.apps.googleusercontent.com", parsed.config.webClientId)
+        assertEquals("toko-makmur-byob.firebasestorage.app", parsed.config.storageBucket)
+        assertEquals("123456789012", parsed.config.gcmSenderId)
+        assertEquals("(default)", parsed.config.effectiveDatabaseId())
+    }
+
+    @Test
+    fun parseGoogleServicesJson_warnsWhenPackageNameDiffers() {
+        val result = GoogleServicesJsonParser.parse(
+            rawJson = sampleGoogleServicesJson,
+            expectedPackageName = "com.other.package"
+        )
+        assertTrue(result.isSuccess)
+        val parsed = result.getOrThrow()
+        assertFalse(parsed.packageNameMatches)
+        assertTrue(parsed.warnings.any { it.contains("com.other.package") })
+    }
+
+    @Test
+    fun parseGoogleServicesJson_rejectsMalformedJson() {
+        val result = GoogleServicesJsonParser.parse("{ invalid json")
+        assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun tenantBackendConfig_validateForSave_enforcesRequiredFieldsOnlyWhenEnabled() {
+        val disabledEmpty = TenantFirebaseBackendConfig(enabled = false)
+        assertTrue(disabledEmpty.validateForSave().isSuccess)
+
+        val enabledMissingApiKey = TenantFirebaseBackendConfig(
+            enabled = true,
+            projectId = "valid-project-123",
+            apiKey = "",
+            applicationId = "1:123:android:abc"
+        )
+        assertTrue(enabledMissingApiKey.validateForSave().isFailure)
+
+        val enabledValid = TenantFirebaseBackendConfig(
+            enabled = true,
+            label = "  Server Cabang A  ",
+            projectId = "  valid-project-123  ",
+            apiKey = "  AIzaSyValidApiKey123456789  ",
+            applicationId = "  1:123456:android:abcdef1234  ",
+            databaseId = ""
+        )
+        val validated = enabledValid.validateForSave().getOrThrow()
+        assertEquals("Server Cabang A", validated.label)
+        assertEquals("valid-project-123", validated.projectId)
+        assertEquals("(default)", validated.effectiveDatabaseId())
+    }
+
+    @Test
+    fun tenantBackendConfig_fingerprintIsDeterministicAndSensitiveToChanges() {
+        val a = TenantFirebaseBackendConfig(
+            enabled = true,
+            projectId = "proj-a",
+            apiKey = "AIzaSyA1234567890",
+            applicationId = "1:1:android:aaa",
+            databaseId = "(default)"
+        )
+        val b = a.copy()
+        val c = a.copy(databaseId = "custom-db")
+
+        assertEquals(a.fingerprint(), b.fingerprint())
+        assertNotEquals(a.fingerprint(), c.fingerprint())
+    }
+
+    @Test
+    fun superUserLicenseAndRoute_convertCleanlyToTenantConfig() {
+        val disabledLicense = SuperUserLicense(
+            email = "owner@test.com",
+            firebaseBackendEnabled = false,
+            firebaseProjectId = "proj-a",
+            firebaseApiKey = "AIzaSyA1234567890",
+            firebaseApplicationId = "1:1:android:aaa"
+        )
+        assertNull(disabledLicense.toTenantFirebaseBackendConfig())
+
+        val enabledLicense = disabledLicense.copy(
+            firebaseBackendEnabled = true,
+            firebaseAppCheckDebugToken = "11111111-2222-3333-4444-555555555555"
+        )
+        val cfg = enabledLicense.toTenantFirebaseBackendConfig()
+        assertNotNull(cfg)
+        assertEquals("proj-a", cfg!!.projectId)
+        assertEquals("11111111-2222-3333-4444-555555555555", cfg.appCheckDebugToken)
+
+        val route = TenantBackendRoute(
+            targetEmail = "staff@test.com",
+            ownerEmail = "owner@test.com",
+            firebaseProjectId = "proj-a",
+            firebaseApiKey = "AIzaSyA1234567890",
+            firebaseApplicationId = "1:1:android:aaa",
+            active = true
+        )
+        assertNotNull(route.toTenantFirebaseBackendConfig())
+        assertNull(route.copy(active = false).toTenantFirebaseBackendConfig())
+    }
+
+    @Test
+    fun autoProvisioner_validatesProjectIdAndExtractsGoogleApiErrors() {
+        assertTrue(FirebaseTenantAutoProvisioner.isValidProjectId("toko-makmur-2026"))
+        assertFalse(FirebaseTenantAutoProvisioner.isValidProjectId("../evil-path"))
+        assertFalse(FirebaseTenantAutoProvisioner.isValidProjectId("UPPERCASE"))
+
+        val errMsg = FirebaseTenantAutoProvisioner.extractGoogleApiError(
+            """{"error":{"code":403,"message":"Caller does not have permission"}}"""
+        )
+        assertEquals("Caller does not have permission", errMsg)
+    }
+}

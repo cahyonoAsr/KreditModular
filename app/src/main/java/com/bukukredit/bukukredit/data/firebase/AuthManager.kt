@@ -503,9 +503,240 @@ object AuthManager {
         }.getOrDefault("")
     }
 
+    /**
+     * Attempts completely silent Google authentication against a secondary BYOB tenant FirebaseAuth
+     * using the tenant's OAuth 2.0 Web Client ID (zero user interaction when already authorized).
+     */
+    suspend fun signInTenantSilently(
+        context: Context,
+        credentialManager: CredentialManager,
+        tenantAuth: FirebaseAuth,
+        tenantWebClientId: String,
+        expectedEmail: String
+    ): Result<FirebaseUser> {
+        val cleanExpected = expectedEmail.trim().lowercase()
+        val existing = tenantAuth.currentUser
+        if (existing != null &&
+            (cleanExpected.isBlank() || existing.email?.trim()?.lowercase() == cleanExpected)
+        ) {
+            return Result.success(existing)
+        }
+        if (existing != null && cleanExpected.isNotBlank() &&
+            existing.email?.trim()?.lowercase() != cleanExpected
+        ) {
+            runCatching { tenantAuth.signOut() }
+        }
+        val cleanClientId = tenantWebClientId.trim()
+        if (cleanClientId.isBlank()) {
+            return Result.failure(IllegalStateException("Web Client ID belum dikonfigurasi pada proyek Firebase tujuan."))
+        }
+        val activity = context.findActivity() ?: return Result.failure(
+            IllegalStateException("Konteks Activity tidak tersedia untuk autentikasi server.")
+        )
+        return try {
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(cleanClientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            val cred = credentialManager.getCredential(activity, request).credential
+            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                val res = withContext(NonCancellable) {
+                    tenantAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                }
+                val signedUser = res.user ?: tenantAuth.currentUser
+                if (signedUser != null) {
+                    if (cleanExpected.isNotBlank() &&
+                        !signedUser.email.isNullOrBlank() &&
+                        !signedUser.email.equals(cleanExpected, ignoreCase = true)
+                    ) {
+                        runCatching { tenantAuth.signOut() }
+                        return Result.failure(
+                            IllegalStateException("Akun Google yang terpilih (${signedUser.email}) berbeda dengan akun aktif ($cleanExpected).")
+                        )
+                    }
+                    Result.success(signedUser)
+                } else {
+                    Result.failure(IllegalStateException("Autentikasi server tujuan tidak mengembalikan sesi pengguna."))
+                }
+            } else {
+                Result.failure(IllegalStateException("Kredensial Google otomatis tidak tersedia."))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Interactive 1-tap Google authentication against a secondary BYOB tenant FirebaseAuth.
+     * Uses native CredentialManager with tenant Web Client ID when available, or directly uses
+     * Firebase Web OAuth with login_hint when Web Client ID is empty or Play Services rejects SHA-1.
+     */
+    fun signInTenantInteractive(
+        context: Context,
+        credentialManager: CredentialManager,
+        scope: CoroutineScope,
+        tenantAuth: FirebaseAuth,
+        tenantWebClientId: String,
+        loginHintEmail: String,
+        onAuthSuccess: (FirebaseUser) -> Unit,
+        onAuthError: (String) -> Unit,
+        onAuthCancelled: () -> Unit = {}
+    ) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            onAuthError("Konteks Activity diperlukan untuk menghubungkan server Firebase.")
+            return
+        }
+        val cleanExpected = loginHintEmail.trim().lowercase()
+        val cleanClientId = tenantWebClientId.trim()
+        if (cleanClientId.isBlank()) {
+            signInTenantWithWebOAuth(
+                context = activity,
+                scope = scope,
+                tenantAuth = tenantAuth,
+                loginHintEmail = cleanExpected,
+                onAuthSuccess = onAuthSuccess,
+                onAuthError = onAuthError,
+                onAuthCancelled = onAuthCancelled
+            )
+            return
+        }
+        val primaryRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId = cleanClientId).build())
+            .build()
+
+        scope.launch {
+            val startedAtMs = SystemClock.elapsedRealtime()
+            try {
+                val cred = requestGoogleCredentialWithFallback(
+                    activity = activity,
+                    credentialManager = credentialManager,
+                    primaryRequest = primaryRequest,
+                    serverClientId = cleanClientId
+                )
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val authRes = withContext(NonCancellable) {
+                        tenantAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                    }
+                    val user = authRes.user ?: tenantAuth.currentUser
+                    if (user != null) {
+                        if (cleanExpected.isNotBlank() &&
+                            !user.email.isNullOrBlank() &&
+                            !user.email.equals(cleanExpected, ignoreCase = true)
+                        ) {
+                            runCatching { tenantAuth.signOut() }
+                            onAuthError("Pilih akun Google yang sama ($cleanExpected) untuk menyambungkan server bisnis Anda.")
+                        } else {
+                            onAuthSuccess(user)
+                        }
+                    } else {
+                        onAuthError("Sesi server bisnis tidak terbentuk. Silakan coba lagi.")
+                    }
+                } else {
+                    onAuthError("Tipe kredensial Google tidak dikenali (${cred.type}).")
+                }
+            } catch (e: GetCredentialCancellationException) {
+                val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
+                val cancelDetail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message
+                if (isLikelyConfigOrReauthError(cancelDetail) || elapsedMs < 1200L) {
+                    onAuthError(
+                        "Gagal verifikasi otomatis Google Play Services untuk proyek Firebase tujuan (kemungkinan SHA-1 APK belum didaftarkan di Firebase klien). " +
+                            "Gunakan tombol 'Sambungkan via Browser Google' di bawah."
+                    )
+                } else {
+                    onAuthCancelled()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Tenant interactive Google Sign-In failed: ${e.message}", e)
+                onAuthError(
+                    "Gagal menyambungkan server Firebase tujuan: ${e.localizedMessage ?: e.javaClass.simpleName}. " +
+                        "Anda dapat mencoba tombol 'Sambungkan via Browser Google' di bawah."
+                )
+            }
+        }
+    }
+
+    /**
+     * Web OAuth Google Sign-In directly targeting a secondary BYOB tenant FirebaseAuth.
+     * Works reliably even if the tenant project hasn't registered the APK's SHA-1 fingerprint yet.
+     */
+    fun signInTenantWithWebOAuth(
+        context: Context,
+        scope: CoroutineScope,
+        tenantAuth: FirebaseAuth,
+        loginHintEmail: String,
+        onAuthSuccess: (FirebaseUser) -> Unit,
+        onAuthError: (String) -> Unit,
+        onAuthCancelled: () -> Unit = {}
+    ) {
+        val activity = context.findActivity()
+        if (activity == null) {
+            onAuthError("Konteks Activity diperlukan untuk verifikasi Google.")
+            return
+        }
+        val cleanExpected = loginHintEmail.trim().lowercase()
+        scope.launch {
+            try {
+                val pendingTask = tenantAuth.pendingAuthResult
+                val pendingUser = if (pendingTask != null) {
+                    runCatching { pendingTask.await() }.getOrNull()?.user
+                } else null
+                val user = pendingUser ?: run {
+                    val providerBuilder = OAuthProvider.newBuilder("google.com")
+                        .setScopes(listOf("email", "profile"))
+                    if (cleanExpected.contains("@") && cleanExpected.length >= 5) {
+                        providerBuilder.addCustomParameter("login_hint", cleanExpected)
+                    } else {
+                        providerBuilder.addCustomParameter("prompt", "select_account")
+                    }
+                    val res = tenantAuth
+                        .startActivityForSignInWithProvider(activity, providerBuilder.build())
+                        .await()
+                    res.user ?: tenantAuth.currentUser
+                }
+                if (user != null) {
+                    if (cleanExpected.isNotBlank() &&
+                        !user.email.isNullOrBlank() &&
+                        !user.email.equals(cleanExpected, ignoreCase = true)
+                    ) {
+                        runCatching { tenantAuth.signOut() }
+                        onAuthError("Pilih akun Google yang sama ($cleanExpected) untuk menyambungkan server bisnis Anda.")
+                    } else {
+                        onAuthSuccess(user)
+                    }
+                } else {
+                    onAuthError("Verifikasi Google tidak mengembalikan sesi server bisnis.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isWebOAuthCancelled(e)) {
+                    onAuthCancelled()
+                } else {
+                    Log.e(TAG, "Tenant Web OAuth failed: ${e.message}", e)
+                    onAuthError(
+                        "Gagal verifikasi server Firebase tujuan: ${e.localizedMessage ?: e.javaClass.simpleName}. " +
+                            "Pastikan penyedia login Google (Authentication -> Sign-in method -> Google) sudah diaktifkan di Firebase Console klien."
+                    )
+                }
+            }
+        }
+    }
+
     fun signOut(
         credentialManager: CredentialManager,
         scope: CoroutineScope,
+        context: Context? = null,
         onSignOutComplete: () -> Unit = {}
     ) {
         scope.launch {
@@ -515,6 +746,9 @@ object AuthManager {
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
+                    if (context != null) {
+                        TenantFirebaseManager.signOutAllTenantSessions(context)
+                    }
                     Firebase.auth.signOut()
                     onSignOutComplete()
                 }

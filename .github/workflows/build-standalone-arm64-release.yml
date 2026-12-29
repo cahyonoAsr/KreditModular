@@ -115,13 +115,16 @@ jobs:
             exit 1
           fi
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 --decode > my-upload-key.jks
-          SHA1="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | grep -m1 'SHA1:' | awk '{print $2}')"
+          KEYTOOL_REL="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS")"
+          SHA1="$(printf '%s\n' "$KEYTOOL_REL" | grep -m1 'SHA1:' | awk '{print $2}')"
+          SHA256="$(printf '%s\n' "$KEYTOOL_REL" | grep -m1 'SHA256:' | awk '{print $2}')"
           if [ -z "$SHA1" ]; then
             echo "::error::Verifikasi my-upload-key.jks gagal. Periksa RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_ALIAS (${KEY_ALIAS})."
             exit 1
           fi
           echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
-          echo "Official release keystore verified (alias=${KEY_ALIAS}, SHA-1=${SHA1})."
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Official release keystore verified (alias=${KEY_ALIAS}, SHA-1=${SHA1}, SHA-256=${SHA256})."
           python3 - "$SHA1" <<'PY'
           import json, sys
           signing_sha1 = sys.argv[1].strip()
@@ -193,7 +196,15 @@ jobs:
             echo "::error::Persistent foreground service detected!"
             exit 1
           fi
-          echo "Static security guard passed."
+          if grep -rnE '(signInAnonymously|signInWithEmailAndPassword)' app/src/main/java; then
+            echo "::error::Prohibited auth method detected (must use Google Sign-In via CredentialManager)!"
+            exit 1
+          fi
+          if ! cmp -s firestore.rules app/src/main/assets/tenant_firestore.rules; then
+            echo "::error::BYOB tenant_firestore.rules is out of sync with root firestore.rules!"
+            exit 1
+          fi
+          echo "Static security & BYOB parity guard passed."
 
       - name: Run Unit Tests
         if: github.event_name != 'workflow_dispatch' || inputs.run_unit_tests == true
@@ -215,10 +226,11 @@ jobs:
           SHA_FILE="${APK}.sha256"
           MAP_ZIP="app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release-mapping.zip"
           {
-            echo "## BukuKredit Standalone Release APK (arm64-v8a) — v${VER} (Build ${CODE})"
+            echo "## BukuKredit Standalone Release APK (arm64-v8a • BYOB Ready) — v${VER} (Build ${CODE})"
             echo ""
-            echo "- **Konfigurasi**: Release Build + ABI Split (\`arm64-v8a\` only) + R8 Full Shrinking + Resource Shrinking + Official Signing Key"
+            echo "- **Konfigurasi**: Release Build + ABI Split (\`arm64-v8a\` only) + R8 Full Shrinking + Resource Shrinking + BYOB Multi-Project + Official Signing Key"
             echo "- **Signing SHA-1**: \`${{ steps.relkey.outputs.sha1 }}\`"
+            echo "- **Signing SHA-256**: \`${{ steps.relkey.outputs.sha256 }}\`"
             echo ""
             echo "| Artefak | Ukuran | SHA-256 |"
             echo "| :--- | :--- | :--- |"
@@ -269,7 +281,8 @@ jobs:
             ASSETS+=("$MAP_ZIP")
           fi
           SHA_LINE="$(cat "$SHA_FILE")"
-          NOTES_BODY="${CUSTOM_NOTES:-Distribusi APK mandiri BukuKredit ${TAG} (Build ${CODE}) — Release Build, ABI Split arm64-v8a, R8 Shrinking, dan Official Signing Key.}"
+          NOTES_BODY="${CUSTOM_NOTES:-Distribusi APK mandiri BukuKredit ${TAG} (Build ${CODE}) — Release Build, ABI Split arm64-v8a, R8 Shrinking, Multi-Project Firebase (BYOB), dan Official Signing Key.}"
+          NOTES_BODY="${NOTES_BODY}"$'\n\n'"### Sertifikat APK Resmi (Untuk Aturan 1 BYOB)"$'\n'"- **SHA-1**: \`${{ steps.relkey.outputs.sha1 }}\`"$'\n'"- **SHA-256**: \`${{ steps.relkey.outputs.sha256 }}\`"
           NOTES_BODY="${NOTES_BODY}"$'\n\n'"### SHA-256 Checksum"$'\n'"- \`${SHA_LINE}\`"
           PRERELEASE_FLAG=()
           if [ "$IS_PRERELEASE" = "true" ]; then

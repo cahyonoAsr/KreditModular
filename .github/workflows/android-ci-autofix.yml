@@ -101,7 +101,15 @@ jobs:
             echo "ERROR: Persistent foreground service detected; must remain removed!"
             exit 1
           fi
-          echo "Security & Play Policy static guard passed."
+          if grep -rnE '(signInAnonymously|signInWithEmailAndPassword)' app/src/main/java; then
+            echo "ERROR: Prohibited auth method detected (must use Google Sign-In via CredentialManager)!"
+            exit 1
+          fi
+          if ! cmp -s firestore.rules app/src/main/assets/tenant_firestore.rules; then
+            echo "ERROR: app/src/main/assets/tenant_firestore.rules is out of sync with firestore.rules!"
+            exit 1
+          fi
+          echo "Security, Play Policy & BYOB parity static guard passed."
 
       - name: Run Unit Tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace

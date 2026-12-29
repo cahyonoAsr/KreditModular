@@ -101,6 +101,7 @@ import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.SuperUserRegistrationRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRenewalRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRequestStatus
+import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
 import com.bukukredit.bukukredit.service.LocalAppSoundPlayer
 import com.bukukredit.bukukredit.service.SoundEvent
@@ -195,7 +196,8 @@ fun SuperAdminModeScreen(
     onReinstallBuiltIn: (BuiltInFeatureModule, ModuleTargetSpec) -> Unit = { _, _ -> },
     onPermanentUninstallCatalogModule: (AppCatalogModule) -> Unit = onDeleteCatalogModule,
     onReinstallArchivedModule: (com.bukukredit.bukukredit.data.model.ArchivedModuleRecord, Boolean, (Boolean, String) -> Unit) -> Unit = { _, _, cb -> cb(false, "") },
-    onDeleteArchivedModuleForever: (String) -> Unit = {}
+    onDeleteArchivedModuleForever: (String) -> Unit = {},
+    onUpdateSuperUserFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() }
 ) {
     // Hard fail-closed guard: Mode Super Admin is EXCLUSIVELY for Super User Utama
     if (!data.isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
@@ -418,6 +420,8 @@ fun SuperAdminModeScreen(
                             onBulkDeactivateExpired = onBulkDeactivateExpired,
                             onSendExpiryReminders = onSendExpiryReminders,
                             onOpenDirectChat = { email -> onOpenChat(email) },
+                            isMutating = isMutating,
+                            onUpdateFirebaseBackend = onUpdateSuperUserFirebaseBackend,
                             openAddDialogInitially = openAddUserOnSwitch,
                             onConsumedOpenAdd = { openAddUserOnSwitch = false }
                         )
@@ -472,6 +476,7 @@ fun SuperAdminModeScreen(
                             billingConfig = data.superUserBillingConfig,
                             masterSecurityPrefs = masterSecurityPrefs,
                             appUpdateReleases = data.appUpdateReleases,
+                            customByobCount = data.superUserLicenses.count { it.hasCustomFirebaseBackend() },
                             isMutating = isMutating,
                             onSaveGlobalControls = onSaveGlobalControls,
                             onSaveAutoReply = onSaveAutoReply,

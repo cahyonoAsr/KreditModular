@@ -97,7 +97,7 @@ data class GuardianLogEntry(
 
 data class SecurityPostureReport(
     val score: Int = 85,
-    val policyVersion: String = "v2026.2.43-shield",
+    val policyVersion: String = "v2026.2.44-shield",
     val appCheckActive: Boolean = false,
     val appCheckMode: String = "Belum diinisialisasi",
     val googleAuthActive: Boolean = false,
@@ -996,7 +996,7 @@ object AppIntelligenceGuardian {
         }
 
         val clampedScore = score.coerceIn(25, 100)
-        val policyVersion = "v2026.2.43.$nextRev-shield"
+        val policyVersion = "v2026.2.44.$nextRev-shield"
         val integrityStatus = when {
             suspiciousDevice -> "Waspada Lingkungan Root/Mod"
             appCheckActive && googleAuthActive -> "Terverifikasi (App Check + Auth)"

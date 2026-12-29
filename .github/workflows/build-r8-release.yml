@@ -154,13 +154,17 @@ jobs:
             echo "::error::Secret DEBUG_KEYSTORE_BASE64 belum diisi di GitHub Repository Settings -> Secrets and variables -> Actions."
             exit 1
           fi
-          SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 'SHA1:' | awk '{print $2}')"
+          KEYTOOL_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey)"
+          SHA1="$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 'SHA1:' | awk '{print $2}')"
+          SHA256="$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 'SHA256:' | awk '{print $2}')"
           if [ -z "$SHA1" ]; then
             echo "::error::Verifikasi debug.keystore gagal (keystore rusak atau alias androiddebugkey tidak ditemukan)."
             exit 1
           fi
           echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           echo "Verified debug.keystore SHA-1: ${SHA1}"
+          echo "Verified debug.keystore SHA-256: ${SHA256}"
           python3 - "$SHA1" <<'PY'
           import json, sys
           signing_sha1 = sys.argv[1].strip()
@@ -200,14 +204,17 @@ jobs:
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 --decode > my-upload-key.jks
-            SHA1="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | grep -m1 'SHA1:' | awk '{print $2}')"
+            KEYTOOL_REL="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS")"
+            SHA1="$(printf '%s\n' "$KEYTOOL_REL" | grep -m1 'SHA1:' | awk '{print $2}')"
+            SHA256="$(printf '%s\n' "$KEYTOOL_REL" | grep -m1 'SHA256:' | awk '{print $2}')"
             if [ -z "$SHA1" ]; then
               echo "::error::Verifikasi my-upload-key.jks gagal. Periksa RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_ALIAS (${KEY_ALIAS})."
               exit 1
             fi
             echo "available=true" >> "$GITHUB_OUTPUT"
             echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
-            echo "Release keystore restored & verified (alias=${KEY_ALIAS}, SHA-1=${SHA1})."
+            echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+            echo "Release keystore restored & verified (alias=${KEY_ALIAS}, SHA-1=${SHA1}, SHA-256=${SHA256})."
           elif [ "${{ steps.meta.outputs.build_target }}" = "release_aab" ]; then
             echo "::error::RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_PASSWORD wajib diisi untuk target release_aab."
             exit 1
@@ -265,7 +272,15 @@ jobs:
             echo "::error::Persistent foreground service detected!"
             exit 1
           fi
-          echo "Static security guard passed."
+          if grep -rnE '(signInAnonymously|signInWithEmailAndPassword)' app/src/main/java; then
+            echo "::error::Prohibited auth method detected (must use Google Sign-In via CredentialManager)!"
+            exit 1
+          fi
+          if ! cmp -s firestore.rules app/src/main/assets/tenant_firestore.rules; then
+            echo "::error::BYOB tenant_firestore.rules is out of sync with root firestore.rules!"
+            exit 1
+          fi
+          echo "Static security & BYOB parity guard passed."
 
       - name: Run Unit Tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
@@ -351,14 +366,17 @@ jobs:
           VER="${{ steps.meta.outputs.version_name }}"
           CODE="${{ steps.meta.outputs.version_code }}"
           {
-            echo "## BukuKredit Advanced R8 Build — v${VER} (Build ${CODE})"
+            echo "## BukuKredit Advanced R8 Build (BYOB Multi-Project Ready) — v${VER} (Build ${CODE})"
             echo ""
             if [ -n "${{ steps.dbgkey.outputs.sha1 }}" ]; then
               echo "- **R8 APK Signing SHA-1**: \`${{ steps.dbgkey.outputs.sha1 }}\` (source: \`${{ steps.dbgkey.outputs.source }}\`)"
+              echo "- **R8 APK Signing SHA-256**: \`${{ steps.dbgkey.outputs.sha256 }}\`"
             fi
             if [ -n "${{ steps.relkey.outputs.sha1 }}" ]; then
               echo "- **Release AAB/APK Signing SHA-1**: \`${{ steps.relkey.outputs.sha1 }}\`"
+              echo "- **Release AAB/APK Signing SHA-256**: \`${{ steps.relkey.outputs.sha256 }}\`"
             fi
+            echo "- **BYOB Tenant Security Rules**: Terpasang & sinkron (\`assets/tenant_firestore.rules\` == \`firestore.rules\`)"
             echo ""
             echo "| Artefak | Ukuran | SHA-256 |"
             echo "| :--- | :--- | :--- |"
@@ -453,7 +471,13 @@ jobs:
             echo "::error::Tidak ada artefak build yang ditemukan untuk diunggah ke GitHub Release."
             exit 1
           fi
-          NOTES_BODY="${CUSTOM_NOTES:-Rilis otomatis Advanced R8 BukuKredit ${TAG} (Build ${CODE}).}"
+          NOTES_BODY="${CUSTOM_NOTES:-Rilis otomatis Advanced R8 BukuKredit ${TAG} (Build ${CODE}) — Multi-Project Firebase (BYOB) Tanpa Pengaturan Manual & Auto-Push 3 Aturan Super Admin.}"
+          if [ -n "${{ steps.dbgkey.outputs.sha1 }}" ]; then
+            NOTES_BODY="${NOTES_BODY}"$'\n\n'"### Sertifikat APK R8 (Untuk Aturan 1 BYOB)"$'\n'"- **SHA-1**: \`${{ steps.dbgkey.outputs.sha1 }}\`"$'\n'"- **SHA-256**: \`${{ steps.dbgkey.outputs.sha256 }}\`"
+          fi
+          if [ -n "${{ steps.relkey.outputs.sha1 }}" ]; then
+            NOTES_BODY="${NOTES_BODY}"$'\n\n'"### Sertifikat Release Resmi (AAB/APK)"$'\n'"- **SHA-1**: \`${{ steps.relkey.outputs.sha1 }}\`"$'\n'"- **SHA-256**: \`${{ steps.relkey.outputs.sha256 }}\`"
+          fi
           if [ -n "$CHECKSUM_LINES" ]; then
             NOTES_BODY="${NOTES_BODY}"$'\n\n'"### SHA-256 Checksums${CHECKSUM_LINES}"
           fi

@@ -19,6 +19,7 @@ import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.SuperUserRegistrationRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRenewalRequest
 import com.bukukredit.bukukredit.data.model.SuperUserRequestStatus
+import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.data.model.WorkspaceInvite
 import com.bukukredit.bukukredit.data.model.WorkspaceMember
 import com.bukukredit.bukukredit.data.model.WorkspaceRole
@@ -48,6 +49,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 class WorkspaceAccessRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
+    private val workspaceDb: FirebaseFirestore = db,
+    private val workspaceAuth: FirebaseAuth = auth,
+    private val activeTenantBackend: TenantFirebaseBackendConfig? = null,
     private val fallbackLocalUid: String? = null,
     private val fallbackLocalEmail: String? = null
 ) {
@@ -55,6 +59,13 @@ class WorkspaceAccessRepository(
         return auth.currentUser?.uid
             ?: fallbackLocalUid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Pengguna harus masuk dengan Google terlebih dahulu.")
+    }
+
+    private fun requireWorkspaceUid(): String {
+        return workspaceAuth.currentUser?.uid
+            ?: auth.currentUser?.uid
+            ?: fallbackLocalUid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Sesi workspace belum aktif. Silakan masuk ulang dengan Google.")
     }
 
     companion object {
@@ -99,23 +110,30 @@ class WorkspaceAccessRepository(
         return (auth.currentUser?.email ?: fallbackLocalEmail).orEmpty().trim().lowercase()
     }
 
+    private fun currentWorkspaceEmailNormalized(): String {
+        return (workspaceAuth.currentUser?.email ?: auth.currentUser?.email ?: fallbackLocalEmail)
+            .orEmpty().trim().lowercase()
+    }
+
     private fun <T : Any> Flow<List<T>>.catchListWithLocalFallback(
         uid: String,
         path: String,
         query: Query? = null,
         modelClass: Class<T>? = null,
-        postProcess: ((List<T>) -> List<T>)? = null
+        postProcess: ((List<T>) -> List<T>)? = null,
+        activeAuth: FirebaseAuth = auth,
+        activeDb: FirebaseFirestore = db
     ): Flow<List<T>> = this.catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         if (com.bukukredit.bukukredit.service.OfflineAiConnectivity.isQuotaExhaustedError(error)) {
-            com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
+            com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(activeDb)
         }
         if (firestoreError?.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
             val exceptionToLog = firestoreError ?: (error as? Exception)
-            if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            if (exceptionToLog != null && activeAuth.currentUser?.uid == uid) {
                 handleFirestoreError(exceptionToLog, OperationType.LIST, path)
             }
         }
@@ -137,18 +155,20 @@ class WorkspaceAccessRepository(
         path: String,
         docRef: DocumentReference? = null,
         query: Query? = null,
-        modelClass: Class<T>? = null
+        modelClass: Class<T>? = null,
+        activeAuth: FirebaseAuth = auth,
+        activeDb: FirebaseFirestore = db
     ): Flow<T?> = this.catch { error ->
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         if (com.bukukredit.bukukredit.service.OfflineAiConnectivity.isQuotaExhaustedError(error)) {
-            com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
+            com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(activeDb)
         }
         if (firestoreError?.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
             val exceptionToLog = firestoreError ?: (error as? Exception)
-            if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            if (exceptionToLog != null && activeAuth.currentUser?.uid == uid) {
                 handleFirestoreError(exceptionToLog, OperationType.GET, path)
             }
         }
@@ -176,7 +196,7 @@ class WorkspaceAccessRepository(
     }
 
     fun observeSelfMembership(workspaceId: String, personalUid: String): Flow<WorkspaceMember?> = flow {
-        val uid = requireSignedInUid()
+        val uid = requireWorkspaceUid()
         check(uid == personalUid) { "Sesi pengguna berubah; menolak pembacaan keanggotaan." }
         if (workspaceId == personalUid) {
             emit(
@@ -184,8 +204,9 @@ class WorkspaceAccessRepository(
                     id = personalUid,
                     workspaceId = workspaceId,
                     memberUid = personalUid,
-                    email = currentEmailNormalized(),
-                    displayName = auth.currentUser?.displayName.orEmpty().ifBlank { "Pemilik Usaha" },
+                    email = currentWorkspaceEmailNormalized(),
+                    displayName = (workspaceAuth.currentUser?.displayName ?: auth.currentUser?.displayName)
+                        .orEmpty().ifBlank { "Pemilik Usaha" },
                     role = WorkspaceRole.SUPER_USER.name,
                     inviteId = "",
                     active = true
@@ -194,7 +215,7 @@ class WorkspaceAccessRepository(
             return@flow
         }
         val path = "users/$workspaceId/members/$personalUid"
-        val docRef = db.collection("users").document(workspaceId)
+        val docRef = workspaceDb.collection("users").document(workspaceId)
             .collection("members").document(personalUid)
         val cachedSnap = withTimeoutOrNull(1_200L) {
             runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
@@ -212,16 +233,23 @@ class WorkspaceAccessRepository(
                         snap.toObject(WorkspaceMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     } else null
                 }
-                .catchSingleWithLocalFallback(uid, path, docRef = docRef, modelClass = WorkspaceMember::class.java)
+                .catchSingleWithLocalFallback(
+                    uid = uid,
+                    path = path,
+                    docRef = docRef,
+                    modelClass = WorkspaceMember::class.java,
+                    activeAuth = workspaceAuth,
+                    activeDb = workspaceDb
+                )
         )
     }
 
     fun observeWorkspaceMembers(workspaceId: String, canViewMembers: Boolean): Flow<List<WorkspaceMember>> {
         if (!canViewMembers) return flowOf(emptyList())
         return flow {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             val path = "users/$workspaceId/members"
-            val colRef = db.collection("users").document(workspaceId).collection("members")
+            val colRef = workspaceDb.collection("users").document(workspaceId).collection("members")
             emitAll(
                 colRef.snapshots()
                     .map { snap ->
@@ -233,17 +261,19 @@ class WorkspaceAccessRepository(
                         path = path,
                         query = colRef,
                         modelClass = WorkspaceMember::class.java,
-                        postProcess = { list -> list.sortedBy { it.displayName.lowercase() } }
+                        postProcess = { list -> list.sortedBy { it.displayName.lowercase() } },
+                        activeAuth = workspaceAuth,
+                        activeDb = workspaceDb
                     )
             )
         }
     }
 
     fun observeJoinedWorkspaces(personalUid: String): Flow<List<JoinedWorkspace>> = flow {
-        val uid = requireSignedInUid()
+        val uid = requireWorkspaceUid()
         check(uid == personalUid)
         val path = "users/$personalUid/joinedWorkspaces"
-        val colRef = db.collection("users").document(personalUid).collection("joinedWorkspaces")
+        val colRef = workspaceDb.collection("users").document(personalUid).collection("joinedWorkspaces")
         emitAll(
             colRef.snapshots()
                 .map { snap ->
@@ -255,18 +285,20 @@ class WorkspaceAccessRepository(
                     path = path,
                     query = colRef,
                     modelClass = JoinedWorkspace::class.java,
-                    postProcess = { list -> list.sortedBy { it.workspaceName.lowercase() } }
+                    postProcess = { list -> list.sortedBy { it.workspaceName.lowercase() } },
+                    activeAuth = workspaceAuth,
+                    activeDb = workspaceDb
                 )
         )
     }
 
     fun observePendingInvitesForCurrentUser(): Flow<List<WorkspaceInvite>> {
-        val email = currentEmailNormalized()
+        val email = currentWorkspaceEmailNormalized()
         if (email.isBlank()) return flowOf(emptyList())
         return flow {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             val path = "workspaceInvites"
-            val query = db.collection("workspaceInvites").whereEqualTo("targetEmail", email)
+            val query = workspaceDb.collection("workspaceInvites").whereEqualTo("targetEmail", email)
             emitAll(
                 query.snapshots()
                     .map { snap ->
@@ -278,7 +310,9 @@ class WorkspaceAccessRepository(
                         path = path,
                         query = query,
                         modelClass = WorkspaceInvite::class.java,
-                        postProcess = { list -> list.filter { it.statusEnum() == InviteStatus.PENDING } }
+                        postProcess = { list -> list.filter { it.statusEnum() == InviteStatus.PENDING } },
+                        activeAuth = workspaceAuth,
+                        activeDb = workspaceDb
                     )
             )
         }
@@ -287,9 +321,9 @@ class WorkspaceAccessRepository(
     fun observeSentInvites(workspaceId: String, canViewInvites: Boolean): Flow<List<WorkspaceInvite>> {
         if (!canViewInvites) return flowOf(emptyList())
         return flow {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             val path = "workspaceInvites"
-            val query = db.collection("workspaceInvites").whereArrayContains("adminUids", uid)
+            val query = workspaceDb.collection("workspaceInvites").whereArrayContains("adminUids", uid)
             emitAll(
                 query.snapshots()
                     .map { snap ->
@@ -305,7 +339,9 @@ class WorkspaceAccessRepository(
                         postProcess = { list ->
                             list.filter { it.workspaceId == workspaceId && it.statusEnum() == InviteStatus.PENDING }
                                 .sortedBy { it.targetName.lowercase() }
-                        }
+                        },
+                        activeAuth = workspaceAuth,
+                        activeDb = workspaceDb
                     )
             )
         }
@@ -314,10 +350,10 @@ class WorkspaceAccessRepository(
     suspend fun setActiveWorkspace(personalUid: String, targetWorkspaceId: String): Result<Unit> {
         val path = "users/$personalUid"
         return try {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             check(uid == personalUid)
             val normalized = if (targetWorkspaceId == personalUid) "" else targetWorkspaceId.trim().take(128)
-            db.collection("users").document(uid).update(
+            workspaceDb.collection("users").document(uid).update(
                 mapOf(
                     "activeWorkspaceId" to normalized,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -341,15 +377,15 @@ class WorkspaceAccessRepository(
     ): Result<Unit> {
         val path = "workspaceInvites"
         return try {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             val cleanEmail = targetEmail.trim().lowercase().take(120)
             val cleanName = targetName.trim().ifEmpty { cleanEmail.substringBefore("@") }.take(80)
             require(cleanEmail.contains("@") && cleanEmail.length >= 3) { "Format email Google tidak valid." }
-            val selfEmail = currentEmailNormalized()
+            val selfEmail = currentWorkspaceEmailNormalized()
             require(cleanEmail != selfEmail) { "Tidak dapat mengundang email Anda sendiri." }
 
             val adminUids = listOf(workspaceId, uid).distinct().take(20)
-            val inviteRef = db.collection("workspaceInvites").document()
+            val inviteRef = workspaceDb.collection("workspaceInvites").document()
             inviteRef.set(
                 mapOf(
                     "workspaceId" to workspaceId,
@@ -366,6 +402,18 @@ class WorkspaceAccessRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+
+            // Zero-Setting Multi-Project Auto-Routing: register invited staff's email on Master Control Plane
+            // so when they install the universal APK and sign in with Google, they are routed straight here.
+            if (activeTenantBackend != null && activeTenantBackend.isConfigured()) {
+                runCatching {
+                    upsertTenantBackendRoute(
+                        targetEmail = cleanEmail,
+                        workspaceName = workspaceName,
+                        active = true
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -378,18 +426,18 @@ class WorkspaceAccessRepository(
     suspend fun acceptInvite(invite: WorkspaceInvite): Result<Unit> {
         val path = "users/${invite.workspaceId}/members"
         return try {
-            val uid = requireSignedInUid()
-            val user = auth.currentUser
+            val uid = requireWorkspaceUid()
+            val user = workspaceAuth.currentUser ?: auth.currentUser
             val userEmail = (user?.email ?: invite.targetEmail).trim().lowercase().take(120)
             val displayName = (user?.displayName?.takeIf { it.isNotBlank() } ?: invite.targetName).take(80)
 
-            val batch = db.batch()
-            val inviteRef = db.collection("workspaceInvites").document(invite.id)
-            val memberRef = db.collection("users").document(invite.workspaceId)
+            val batch = workspaceDb.batch()
+            val inviteRef = workspaceDb.collection("workspaceInvites").document(invite.id)
+            val memberRef = workspaceDb.collection("users").document(invite.workspaceId)
                 .collection("members").document(uid)
-            val joinedRef = db.collection("users").document(uid)
+            val joinedRef = workspaceDb.collection("users").document(uid)
                 .collection("joinedWorkspaces").document(invite.workspaceId)
-            val profileRef = db.collection("users").document(uid)
+            val profileRef = workspaceDb.collection("users").document(uid)
 
             batch.update(
                 inviteRef,
@@ -445,8 +493,8 @@ class WorkspaceAccessRepository(
     suspend fun revokeInvite(inviteId: String): Result<Unit> {
         val path = "workspaceInvites/$inviteId"
         return try {
-            requireSignedInUid()
-            db.collection("workspaceInvites").document(inviteId).update(
+            requireWorkspaceUid()
+            workspaceDb.collection("workspaceInvites").document(inviteId).update(
                 mapOf(
                     "status" to InviteStatus.REVOKED.name,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -464,8 +512,8 @@ class WorkspaceAccessRepository(
     suspend fun updateMemberRole(workspaceId: String, memberUid: String, role: WorkspaceRole): Result<Unit> {
         val path = "users/$workspaceId/members/$memberUid"
         return try {
-            requireSignedInUid()
-            db.collection("users").document(workspaceId)
+            requireWorkspaceUid()
+            workspaceDb.collection("users").document(workspaceId)
                 .collection("members").document(memberUid)
                 .update(
                     mapOf(
@@ -485,8 +533,8 @@ class WorkspaceAccessRepository(
     suspend fun toggleMemberActive(workspaceId: String, memberUid: String, active: Boolean): Result<Unit> {
         val path = "users/$workspaceId/members/$memberUid"
         return try {
-            requireSignedInUid()
-            db.collection("users").document(workspaceId)
+            requireWorkspaceUid()
+            workspaceDb.collection("users").document(workspaceId)
                 .collection("members").document(memberUid)
                 .update(
                     mapOf(
@@ -506,8 +554,8 @@ class WorkspaceAccessRepository(
     suspend fun removeMember(workspaceId: String, memberUid: String): Result<Unit> {
         val path = "users/$workspaceId/members/$memberUid"
         return try {
-            requireSignedInUid()
-            db.collection("users").document(workspaceId)
+            requireWorkspaceUid()
+            workspaceDb.collection("users").document(workspaceId)
                 .collection("members").document(memberUid)
                 .delete().await()
             Result.success(Unit)
@@ -522,13 +570,13 @@ class WorkspaceAccessRepository(
     suspend fun leaveWorkspace(personalUid: String, workspaceId: String): Result<Unit> {
         val path = "users/$personalUid/joinedWorkspaces/$workspaceId"
         return try {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             check(uid == personalUid)
-            val batch = db.batch()
-            batch.delete(db.collection("users").document(workspaceId).collection("members").document(uid))
-            batch.delete(db.collection("users").document(uid).collection("joinedWorkspaces").document(workspaceId))
+            val batch = workspaceDb.batch()
+            batch.delete(workspaceDb.collection("users").document(workspaceId).collection("members").document(uid))
+            batch.delete(workspaceDb.collection("users").document(uid).collection("joinedWorkspaces").document(workspaceId))
             batch.update(
-                db.collection("users").document(uid),
+                workspaceDb.collection("users").document(uid),
                 mapOf(
                     "activeWorkspaceId" to "",
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -723,6 +771,197 @@ class WorkspaceAccessRepository(
                 )
             ).await()
             Result.success(cleanToken)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Master-Only: Assigns, updates, or disables a dedicated BYOB Firebase project for a Super User.
+     * Automatically propagates the updated routing config to all staff entries in `tenantBackendRoutes`
+     * belonging to this Super User so invited staff require zero manual configuration.
+     */
+    suspend fun updateSuperUserFirebaseBackend(
+        license: SuperUserLicense,
+        rawConfig: TenantFirebaseBackendConfig
+    ): Result<TenantFirebaseBackendConfig> {
+        val cleanId = license.id.trim().ifBlank {
+            StaffAuthConstants.licenseDocumentIdForEmail(license.email)
+        }
+        val path = "superUserLicenses/$cleanId"
+        return try {
+            requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya admin utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat mengatur Server Firebase BYOB."
+            }
+            require(cleanId.isNotBlank()) { "ID lisensi Super User tidak valid." }
+
+            val normalized = rawConfig.validateForSave().getOrThrow()
+
+            val updateMap = mapOf(
+                "firebaseBackendEnabled" to normalized.enabled,
+                "firebaseBackendLabel" to normalized.label,
+                "firebaseProjectId" to normalized.projectId,
+                "firebaseApiKey" to normalized.apiKey,
+                "firebaseApplicationId" to normalized.applicationId,
+                "firebaseDatabaseId" to normalized.effectiveDatabaseId(),
+                "firebaseWebClientId" to normalized.webClientId,
+                "firebaseStorageBucket" to normalized.storageBucket,
+                "firebaseGcmSenderId" to normalized.gcmSenderId,
+                "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("superUserLicenses").document(cleanId).update(updateMap).await()
+
+            // Propagate backend change to any existing staff routes owned by this Super User
+            val ownerEmailClean = license.email.trim().lowercase()
+            if (ownerEmailClean.isNotBlank()) {
+                runCatching {
+                    val existingRoutes = db.collection("tenantBackendRoutes")
+                        .whereEqualTo("ownerEmail", ownerEmailClean)
+                        .get()
+                        .await()
+                    if (!existingRoutes.isEmpty) {
+                        val batch = db.batch()
+                        existingRoutes.documents.forEach { doc ->
+                            batch.update(
+                                doc.reference,
+                                mapOf(
+                                    "firebaseBackendLabel" to normalized.label,
+                                    "firebaseProjectId" to normalized.projectId,
+                                    "firebaseApiKey" to normalized.apiKey,
+                                    "firebaseApplicationId" to normalized.applicationId,
+                                    "firebaseDatabaseId" to normalized.effectiveDatabaseId(),
+                                    "firebaseWebClientId" to normalized.webClientId,
+                                    "firebaseStorageBucket" to normalized.storageBucket,
+                                    "firebaseGcmSenderId" to normalized.gcmSenderId,
+                                    "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
+                                    "active" to (normalized.enabled && normalized.isConfigured()),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                        batch.commit().await()
+                    }
+                }
+            }
+
+            Result.success(normalized)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Registers or updates a Zero-Setting BYOB route on Master Firestore for a staff/team email
+     * so when that staff member installs the app and logs in with Google, they are automatically
+     * routed to the Super User's dedicated Firebase project without entering any settings.
+     */
+    suspend fun upsertTenantBackendRoute(
+        targetEmail: String,
+        workspaceName: String = "",
+        active: Boolean = true,
+        overrideConfig: TenantFirebaseBackendConfig? = null,
+        overrideOwnerEmail: String? = null
+    ): Result<Unit> {
+        val cleanTarget = targetEmail.trim().lowercase().take(120)
+        if (!cleanTarget.contains("@") || cleanTarget.length < 3) return Result.success(Unit)
+        if (StaffAuthConstants.isMasterGoogleAccount(cleanTarget)) return Result.success(Unit)
+
+        val config = (overrideConfig ?: activeTenantBackend)?.normalized()
+            ?: return Result.success(Unit)
+        if (!config.enabled || !config.isConfigured()) return Result.success(Unit)
+
+        val ownerEmail = (overrideOwnerEmail ?: currentEmailNormalized()).trim().lowercase().take(120)
+        if (ownerEmail.isBlank() || ownerEmail == cleanTarget) return Result.success(Unit)
+
+        val routeId = StaffAuthConstants.licenseDocumentIdForEmail(cleanTarget)
+        val ownerLicenseId = StaffAuthConstants.licenseDocumentIdForEmail(ownerEmail)
+        val safeWorkspaceName = workspaceName.trim()
+            .ifBlank { config.displayTitle().ifBlank { "Usaha Kredit" } }
+            .take(80)
+        val path = "tenantBackendRoutes/$routeId"
+        return try {
+            val callerUid = requireSignedInUid()
+            val docRef = db.collection("tenantBackendRoutes").document(routeId)
+            val existing = runCatching { docRef.get().await() }.getOrNull()
+            if (existing != null && existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "ownerEmail" to ownerEmail,
+                        "ownerLicenseId" to ownerLicenseId,
+                        "ownerUid" to callerUid,
+                        "workspaceName" to safeWorkspaceName,
+                        "firebaseBackendLabel" to config.label,
+                        "firebaseProjectId" to config.projectId,
+                        "firebaseApiKey" to config.apiKey,
+                        "firebaseApplicationId" to config.applicationId,
+                        "firebaseDatabaseId" to config.effectiveDatabaseId(),
+                        "firebaseWebClientId" to config.webClientId,
+                        "firebaseStorageBucket" to config.storageBucket,
+                        "firebaseGcmSenderId" to config.gcmSenderId,
+                        "firebaseAppCheckDebugToken" to config.appCheckDebugToken,
+                        "active" to active,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "targetEmail" to cleanTarget,
+                        "ownerEmail" to ownerEmail,
+                        "ownerLicenseId" to ownerLicenseId,
+                        "ownerUid" to callerUid,
+                        "workspaceName" to safeWorkspaceName,
+                        "firebaseBackendLabel" to config.label,
+                        "firebaseProjectId" to config.projectId,
+                        "firebaseApiKey" to config.apiKey,
+                        "firebaseApplicationId" to config.applicationId,
+                        "firebaseDatabaseId" to config.effectiveDatabaseId(),
+                        "firebaseWebClientId" to config.webClientId,
+                        "firebaseStorageBucket" to config.storageBucket,
+                        "firebaseGcmSenderId" to config.gcmSenderId,
+                        "firebaseAppCheckDebugToken" to config.appCheckDebugToken,
+                        "active" to active,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deactivateTenantBackendRoute(targetEmail: String): Result<Unit> {
+        val cleanTarget = targetEmail.trim().lowercase().take(120)
+        if (!cleanTarget.contains("@")) return Result.success(Unit)
+        val routeId = StaffAuthConstants.licenseDocumentIdForEmail(cleanTarget)
+        val path = "tenantBackendRoutes/$routeId"
+        return try {
+            requireSignedInUid()
+            val docRef = db.collection("tenantBackendRoutes").document(routeId)
+            val snap = runCatching { docRef.get().await() }.getOrNull()
+            if (snap != null && snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "active" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2046,8 +2285,8 @@ class WorkspaceAccessRepository(
     suspend fun acceptWorkspaceInviteById(inviteId: String): Result<Unit> {
         val path = "workspaceInvites/$inviteId"
         return try {
-            requireSignedInUid()
-            val snap = db.collection("workspaceInvites").document(inviteId).get().await()
+            requireWorkspaceUid()
+            val snap = workspaceDb.collection("workspaceInvites").document(inviteId).get().await()
             val invite = snap.toObject(WorkspaceInvite::class.java)
                 ?: return Result.failure(IllegalStateException("Undangan workspace tidak ditemukan."))
             if (invite.statusEnum() != InviteStatus.PENDING) {
@@ -2650,6 +2889,9 @@ class WorkspaceAccessRepository(
                     Triple("MASTER", uid, WorkspaceRole.SUPER_USER)
                 ownLicense != null && ownLicense.isUsable() ->
                     Triple("LICENSE", StaffAuthConstants.licenseDocumentIdForEmail(selfEmail), WorkspaceRole.SUPER_USER)
+                activeTenantBackend != null && activeTenantBackend.isConfigured() ->
+                    // BYOB tenant staff membership lives on the isolated tenant Firebase project, not Master Firestore.
+                    return Result.success(Unit)
                 workspaceId.isNotBlank() && workspaceId != uid ->
                     Triple("MEMBER", workspaceId, googleWorkspaceRole)
                 else -> return Result.success(Unit)
@@ -2732,10 +2974,10 @@ class WorkspaceAccessRepository(
     }
 
     fun observeInstalledWorkspaceModules(workspaceId: String): Flow<List<InstalledWorkspaceModule>> = flow {
-        val uid = requireSignedInUid()
+        val uid = requireWorkspaceUid()
         require(workspaceId.isNotBlank())
         val path = "users/$workspaceId/installedModules"
-        val colRef = db.collection("users").document(workspaceId).collection("installedModules")
+        val colRef = workspaceDb.collection("users").document(workspaceId).collection("installedModules")
         val sortModules: (List<InstalledWorkspaceModule>) -> List<InstalledWorkspaceModule> = { list ->
             list.sortedWith(
                 compareBy<InstalledWorkspaceModule> { it.category }
@@ -2753,7 +2995,9 @@ class WorkspaceAccessRepository(
                     path = path,
                     query = colRef,
                     modelClass = InstalledWorkspaceModule::class.java,
-                    postProcess = sortModules
+                    postProcess = sortModules,
+                    activeAuth = workspaceAuth,
+                    activeDb = workspaceDb
                 )
         )
     }
@@ -2917,9 +3161,9 @@ class WorkspaceAccessRepository(
         val moduleId = finalParsed.moduleKey
         val path = "users/$workspaceId/installedModules/$moduleId"
         return try {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             require(workspaceId.isNotBlank()) { "Workspace tidak valid." }
-            val docRef = db.collection("users").document(workspaceId).collection("installedModules").document(moduleId)
+            val docRef = workspaceDb.collection("users").document(workspaceId).collection("installedModules").document(moduleId)
             val existingSnap = runCatching { withTimeoutOrNull(4_500L) { docRef.get().await() } }.getOrNull()
                 ?: runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
             if (existingSnap != null && existingSnap.exists()) {
@@ -2982,12 +3226,12 @@ class WorkspaceAccessRepository(
         val moduleId = module.id.ifBlank { module.moduleKey }
         val path = "users/$workspaceId/installedModules/$moduleId"
         return try {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             require(workspaceId.isNotBlank() && moduleId.isNotBlank())
             val normTarget = target.normalized()
             val updatedJson = ModulePackageCodec.parsePackageJson(module.packageJson)
                 .getOrNull()?.withTarget(normTarget)?.normalizedJson ?: module.packageJson
-            db.collection("users").document(workspaceId)
+            workspaceDb.collection("users").document(workspaceId)
                 .collection("installedModules").document(moduleId)
                 .update(
                     mapOf(
@@ -3015,9 +3259,9 @@ class WorkspaceAccessRepository(
     ): Result<Unit> {
         val path = "users/$workspaceId/installedModules/$moduleId"
         return try {
-            val uid = requireSignedInUid()
+            val uid = requireWorkspaceUid()
             require(workspaceId.isNotBlank() && moduleId.isNotBlank())
-            db.collection("users").document(workspaceId)
+            workspaceDb.collection("users").document(workspaceId)
                 .collection("installedModules").document(moduleId)
                 .update(
                     mapOf(
@@ -3041,9 +3285,9 @@ class WorkspaceAccessRepository(
     ): Result<Unit> {
         val path = "users/$workspaceId/installedModules/$moduleId"
         return try {
-            requireSignedInUid()
+            requireWorkspaceUid()
             require(workspaceId.isNotBlank() && moduleId.isNotBlank())
-            db.collection("users").document(workspaceId)
+            workspaceDb.collection("users").document(workspaceId)
                 .collection("installedModules").document(moduleId)
                 .delete().await()
             Result.success(Unit)
@@ -3083,7 +3327,7 @@ class WorkspaceAccessRepository(
                 if (res.isSuccess && normTarget.scope == com.bukukredit.bukukredit.data.model.ModuleTargetScope.ALL) {
                     // Clean up legacy local override doc if present so ALL-targeted global rule takes clean precedence
                     runCatching {
-                        db.collection("users").document(workspaceId)
+                        workspaceDb.collection("users").document(workspaceId)
                             .collection("installedModules").document(feature.docId)
                             .delete().await()
                     }

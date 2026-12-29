@@ -55,7 +55,7 @@ object WidgetPaymentProcessor {
             val wsId = wsCtx.workspaceId
             if (wsId.isBlank()) return@runCatching false
 
-            val db = FirestoreProvider.getDatabase(appCtx)
+            val db = FirestoreProvider.getActiveBusinessDatabase(appCtx)
             val hydratedCtx = hydrateStoreProfileFromFirestore(appCtx, db, wsCtx)
             val appMode = AppCustomizationStore.readSyncAppMode(appCtx)
             val hideBalances = AppCustomizationStore.readSyncAppearance(appCtx).hideBalancesOnDashboard
@@ -107,8 +107,9 @@ object WidgetPaymentProcessor {
                 message = "Data tagihan tidak ditemukan atau sudah lunas."
             )
 
+        val activeAuth = FirestoreProvider.getActiveBusinessAuth(appCtx)
         val wsCtx = resolveEffectiveWorkspaceContext(appCtx, row)
-        val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val authUser = runCatching { activeAuth.currentUser ?: Firebase.auth.currentUser }.getOrNull()
         val isLocalMaster = wsCtx.isLocalMasterSession ||
             (authUser == null && wsCtx.currentUserId == StaffAuthConstants.LOCAL_MASTER_UID)
 
@@ -128,7 +129,7 @@ object WidgetPaymentProcessor {
         }
 
         runCatching { configureAppCheck(appCtx, null) }
-        val db = FirestoreProvider.getDatabase(appCtx)
+        val db = FirestoreProvider.getActiveBusinessDatabase(appCtx)
         val netMonitor = NetworkSyncMonitor(appCtx)
         val fallbackUid = if (isLocalMaster) {
             wsCtx.currentUserId.ifBlank { StaffAuthConstants.LOCAL_MASTER_UID }
@@ -139,6 +140,7 @@ object WidgetPaymentProcessor {
 
         val repository = BukuKreditRepository(
             db = db,
+            auth = activeAuth,
             isOnlineProvider = { netMonitor.checkCurrentlyOnline() },
             fallbackLocalUid = fallbackUid,
             fallbackLocalEmail = fallbackEmail
@@ -255,7 +257,7 @@ object WidgetPaymentProcessor {
         val baseCtx = resolveEffectiveWorkspaceContext(appCtx)
         val effectiveWsId = baseCtx.workspaceId.ifBlank { lastReceipt.userId }
         val wsCtx = runCatching {
-            val db = FirestoreProvider.getDatabase(appCtx)
+            val db = FirestoreProvider.getActiveBusinessDatabase(appCtx)
             hydrateStoreProfileFromFirestore(appCtx, db, baseCtx.copy(workspaceId = effectiveWsId))
         }.getOrDefault(baseCtx)
         val profile = lastReceipt.toReceiptProfile(wsCtx)
@@ -327,7 +329,9 @@ object WidgetPaymentProcessor {
     ): WidgetWorkspaceContext {
         val stored = HomePaymentWidgetStore.loadWorkspaceContext(context)
         val staffSession = AppCustomizationStore.readSyncStaffSession(context)
-        val authUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val authUser = runCatching {
+            FirestoreProvider.getActiveBusinessAuth(context).currentUser ?: Firebase.auth.currentUser
+        }.getOrNull()
 
         val resolvedUid = stored.currentUserId
             .ifBlank { authUser?.uid.orEmpty() }

@@ -104,9 +104,13 @@ jobs:
             echo "source=ephemeral" >> "$GITHUB_OUTPUT"
             echo "::warning::DEBUG_KEYSTORE_BASE64 belum diset; menggunakan keystore sementara."
           fi
-          SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 'SHA1:' | awk '{print $2}')"
+          KEYTOOL_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey)"
+          SHA1="$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 'SHA1:' | awk '{print $2}')"
+          SHA256="$(printf '%s\n' "$KEYTOOL_OUT" | grep -m1 'SHA256:' | awk '{print $2}')"
           echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           echo "Signing SHA-1: ${SHA1}"
+          echo "Signing SHA-256: ${SHA256}"
           python3 - "$SHA1" <<'PY'
           import json, sys
           signing_sha1 = sys.argv[1].strip()
@@ -186,10 +190,12 @@ jobs:
           VER="${{ steps.meta.outputs.version_name }}"
           CODE="${{ steps.meta.outputs.version_code }}"
           {
-            echo "## BukuKredit APK Build — v${VER} (Build ${CODE})"
+            echo "## BukuKredit APK Build (BYOB Multi-Project Ready) — v${VER} (Build ${CODE})"
             echo ""
             echo "- **Varian**: \`${{ steps.meta.outputs.build_variant }}\`"
             echo "- **Signing SHA-1**: \`${{ steps.dbgkey.outputs.sha1 }}\` (source: \`${{ steps.dbgkey.outputs.source }}\`)"
+            echo "- **Signing SHA-256**: \`${{ steps.dbgkey.outputs.sha256 }}\`"
+            echo "- **BYOB Rules Asset**: Terverifikasi sinkron (\`assets/tenant_firestore.rules\`)"
             echo ""
             echo "| Artefak | Ukuran | SHA-256 |"
             echo "| :--- | :--- | :--- |"

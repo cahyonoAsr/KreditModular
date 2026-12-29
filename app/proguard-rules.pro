@@ -91,3 +91,18 @@
 
 # 8. Home Screen AppWidget receivers, RemoteViews services, and persisted widget models
 -keep class com.bukukredit.bukukredit.widget.** { *; }
+
+# 9. Multi-Project Firebase (BYOB), Secondary FirebaseApp, Play Services Identity Authorization & 3-Rule Auto-Provisioner
+-keep class com.google.firebase.FirebaseApp { *; }
+-keep class com.google.firebase.FirebaseOptions { *; }
+-keep class com.google.firebase.FirebaseOptions$Builder { *; }
+-keep class com.google.firebase.appcheck.debug.** { *; }
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.google.android.gms.common.api.Scope { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.TenantFirebaseManager { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.TenantFirebaseManager$** { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebaseTenantAutoProvisioner { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebaseTenantAutoProvisioner$** { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.GoogleServicesJsonParser { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.ParsedGoogleServicesResult { *; }
+

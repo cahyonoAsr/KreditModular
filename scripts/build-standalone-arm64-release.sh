@@ -23,7 +23,17 @@ if [[ -z "${STORE_PASSWORD:-}" || -z "${KEY_PASSWORD:-}" ]]; then
   exit 1
 fi
 
-echo "==> BukuKredit Standalone Release APK (arm64-v8a ABI Split + R8 Shrinking + Official Key): v${VERSION_NAME} (Build ${VERSION_CODE})"
+echo "==> BukuKredit Standalone Release APK (arm64-v8a ABI Split + R8 Shrinking + BYOB Ready + Official Key): v${VERSION_NAME} (Build ${VERSION_CODE})"
+
+if [[ ! -s "firestore.rules" || ! -s "app/src/main/assets/tenant_firestore.rules" ]]; then
+  echo "ERROR: firestore.rules atau app/src/main/assets/tenant_firestore.rules tidak ditemukan!" >&2
+  exit 1
+fi
+if ! cmp -s "firestore.rules" "app/src/main/assets/tenant_firestore.rules"; then
+  echo "ERROR: app/src/main/assets/tenant_firestore.rules tidak sinkron dengan firestore.rules!" >&2
+  exit 1
+fi
+echo "==> Verifikasi sinkronisasi aturan BYOB (firestore.rules == assets/tenant_firestore.rules): OK"
 
 GRADLE_ARGS=(-PenableArm64ApkSplit=true --console=plain --stacktrace)
 if [[ "${CI:-}" == "true" ]]; then
@@ -135,7 +145,11 @@ if echo "$APK_LISTING" | grep -E "META-INF/version-control-info\.textproto|Debug
   echo "ERROR: Ditemukan metadata VCS atau DebugProbesKt.bin pada Release APK!" >&2
   exit 1
 fi
-echo "==> Verifikasi ABI Split arm64-v8a: OK (bebas armeabi-v7a, x86, x86_64)."
+if ! echo "$APK_LISTING" | grep -q "assets/tenant_firestore\.rules"; then
+  echo "ERROR: Asset BYOB assets/tenant_firestore.rules tidak ditemukan di dalam Standalone Release APK!" >&2
+  exit 1
+fi
+echo "==> Verifikasi ABI Split arm64-v8a & asset BYOB: OK (bebas armeabi-v7a, x86, x86_64)."
 
 # 6. Verify R8 shrinking mapping.txt was generated and archive mapping files
 if [[ ! -s "$MAPPING_TXT" ]]; then

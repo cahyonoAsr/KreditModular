@@ -92,10 +92,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.MenuBook
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.StaffAllowedAppMode
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.SuperUserLicense
+import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.bukukredit.bukukredit.ui.theme.BindScrollPerformanceGate
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
@@ -150,6 +152,8 @@ fun SuperAdminUsersTab(
     onBulkDeactivateExpired: () -> Unit,
     onSendExpiryReminders: (Int) -> Unit,
     onOpenDirectChat: (String) -> Unit,
+    isMutating: Boolean = false,
+    onUpdateFirebaseBackend: (SuperUserLicense, TenantFirebaseBackendConfig, String?, () -> Unit) -> Unit = { _, _, _, done -> done() },
     openAddDialogInitially: Boolean = false,
     onConsumedOpenAdd: () -> Unit = {}
 ) {
@@ -177,6 +181,8 @@ fun SuperAdminUsersTab(
     var resetPasswordTarget by remember { mutableStateOf<SuperUserLicense?>(null) }
     var suspendTarget by remember { mutableStateOf<SuperUserLicense?>(null) }
     var deleteTarget by remember { mutableStateOf<SuperUserLicense?>(null) }
+    var firebaseBackendTarget by remember { mutableStateOf<SuperUserLicense?>(null) }
+    var showByobGuideDialog by remember { mutableStateOf(false) }
     var showBulkExtendDialog by remember { mutableStateOf(false) }
 
     val filteredLicenses = remember(licenses, debouncedSearchQuery, selectedFilter, selectedSort, warningDays, nowMillis) {
@@ -312,6 +318,14 @@ fun SuperAdminUsersTab(
                             Spacer(Modifier.width(6.dp))
                             Text("Tutup yg Habis ($expiredActiveCount)")
                         }
+                        FilledTonalButton(
+                            onClick = { showByobGuideDialog = true },
+                            modifier = Modifier.testTag("super_admin_byob_guide_button")
+                        ) {
+                            Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Panduan BYOB")
+                        }
                     }
                 }
             }
@@ -423,6 +437,7 @@ fun SuperAdminUsersTab(
                     onOpenResetPassword = { resetPasswordTarget = lic },
                     onOpenChat = { onOpenDirectChat(lic.email) },
                     onEditControls = { editingLicense = lic },
+                    onConfigureFirebaseBackend = { firebaseBackendTarget = lic },
                     onToggleActiveClick = {
                         if (lic.active) {
                             suspendTarget = lic
@@ -537,6 +552,26 @@ fun SuperAdminUsersTab(
             }
         )
     }
+
+    firebaseBackendTarget?.let { target ->
+        TenantFirebaseBackendDialog(
+            license = target,
+            isMutating = isMutating,
+            onDismiss = { firebaseBackendTarget = null },
+            onOpenGuide = { showByobGuideDialog = true },
+            onSaveBackend = { cfg, appCheckToken, done ->
+                onUpdateFirebaseBackend(target, cfg, appCheckToken) {
+                    done()
+                }
+            }
+        )
+    }
+
+    if (showByobGuideDialog) {
+        ByobFirebaseSetupGuideDialog(
+            onDismiss = { showByobGuideDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -550,6 +585,7 @@ private fun SuperAdminUserCard(
     onOpenResetPassword: () -> Unit,
     onOpenChat: () -> Unit,
     onEditControls: () -> Unit,
+    onConfigureFirebaseBackend: () -> Unit,
     onToggleActiveClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -716,6 +752,19 @@ private fun SuperAdminUserCard(
                         content = LedgerTokens.DueSoonAmber
                     )
                 }
+                if (license.hasCustomFirebaseBackend()) {
+                    ControlBadgePill(
+                        text = "BYOB: ${license.firebaseProjectId}",
+                        container = LedgerTokens.InflowGreen.copy(alpha = 0.16f),
+                        content = LedgerTokens.InflowGreen
+                    )
+                } else {
+                    ControlBadgePill(
+                        text = "Server: Utama",
+                        container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        content = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (!license.active && license.suspendReason.isNotBlank()) {
@@ -811,6 +860,18 @@ private fun SuperAdminUserCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                FilledTonalButton(
+                    onClick = onConfigureFirebaseBackend,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("sa_firebase_backend_${license.id}")
+                ) {
+                    Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (license.hasCustomFirebaseBackend()) "BYOB Aktif" else "Server Firebase",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
                 OutlinedButton(
                     onClick = onEditControls,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
