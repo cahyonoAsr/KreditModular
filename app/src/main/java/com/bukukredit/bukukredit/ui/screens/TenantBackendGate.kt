@@ -78,7 +78,8 @@ import kotlinx.coroutines.launch
 data class ResolvedTenantSession(
     val masterUid: String,
     val dataUid: String,
-    val backend: TenantFirebaseBackendConfig?
+    val backend: TenantFirebaseBackendConfig?,
+    val recoveryEpoch: Int = 0
 )
 
 private sealed interface TenantGateUiState {
@@ -231,6 +232,15 @@ fun TenantBackendGate(
 
             when (outcome) {
                 is FirestoreDatabaseAutoRecovery.RecoveryOutcome.SameProjectRecreated -> {
+                    if (!target.isByobTenant) {
+                        FirestoreProvider.resetDatabaseClientAfterRebuild(context)
+                    } else {
+                        val activeCfg = TenantFirebaseManager.getActiveRuntimeBackend(context)
+                            ?: TenantFirebaseManager.getCachedBackend(context, cleanEmail)?.config
+                        if (activeCfg != null) {
+                            TenantFirebaseManager.resetTenantDatabaseClientAfterRebuild(context, activeCfg)
+                        }
+                    }
                     isRecoveringDatabase = false
                     pendingRecovery = null
                     recoveryProgressMsg = ""
@@ -456,7 +466,8 @@ fun TenantBackendGate(
                 ResolvedTenantSession(
                     masterUid = masterUid,
                     dataUid = masterUid,
-                    backend = null
+                    backend = null,
+                    recoveryEpoch = recoveryGenerationNonce
                 )
             )
         }
@@ -634,6 +645,24 @@ fun TenantBackendGate(
                 )
             )
         }.onFailure { err ->
+            val isByobOwner = cfg.ownerEmail.isBlank() || cfg.ownerEmail.equals(cleanEmail, ignoreCase = true)
+            if (isByobOwner && !dismissedRecoveryThisSession) {
+                val authFailProbe = FirestoreDatabaseAutoRecovery.probeTenantBackendWhenAuthFails(
+                    context = context,
+                    config = cfg,
+                    authErrorMessage = err.message
+                )
+                if (authFailProbe is FirestoreDatabaseAutoRecovery.DatabaseProbeResult.MissingDatabase) {
+                    pendingRecovery = PendingAutoDbRecovery(
+                        projectId = authFailProbe.projectId,
+                        databaseId = authFailProbe.databaseId,
+                        isByobTenant = true,
+                        displayName = cfg.displayTitle().ifBlank { cleanEmail.substringBefore("@") },
+                        rawError = authFailProbe.rawError
+                    )
+                    requestCloudTokenFor(CloudOAuthPurpose.AUTO_REBUILD_DELETED_DB, silentOnly = true)
+                }
+            }
             val friendlyMsg = if (cfg.webClientId.isBlank()) {
                 "Server bisnis siap disambungkan melalui Browser Google."
             } else {
@@ -645,6 +674,30 @@ fun TenantBackendGate(
                     it.contains("SHA", ignoreCase = true) || it.contains("sign-in", ignoreCase = true)
                 }
             )
+        }
+    }
+
+    // 2b) Tahap 1 safety check if user is on NeedsOneTapConsent because their BYOB database/project was deleted
+    val consentCfg = (gateState as? TenantGateUiState.NeedsOneTapConsent)?.config
+    LaunchedEffect(consentCfg?.fingerprint(), recoveryGenerationNonce) {
+        val cfg = consentCfg ?: return@LaunchedEffect
+        if (dismissedRecoveryThisSession || pendingRecovery != null) return@LaunchedEffect
+        val isByobOwner = cfg.ownerEmail.isBlank() || cfg.ownerEmail.equals(cleanEmail, ignoreCase = true)
+        if (!isByobOwner) return@LaunchedEffect
+        val probe = FirestoreDatabaseAutoRecovery.probeTenantBackendWhenAuthFails(
+            context = context,
+            config = cfg,
+            authErrorMessage = (gateState as? TenantGateUiState.NeedsOneTapConsent)?.errorMessage
+        )
+        if (probe is FirestoreDatabaseAutoRecovery.DatabaseProbeResult.MissingDatabase) {
+            pendingRecovery = PendingAutoDbRecovery(
+                projectId = probe.projectId,
+                databaseId = probe.databaseId,
+                isByobTenant = true,
+                displayName = cfg.displayTitle().ifBlank { cleanEmail.substringBefore("@") },
+                rawError = probe.rawError
+            )
+            requestCloudTokenFor(CloudOAuthPurpose.AUTO_REBUILD_DELETED_DB, silentOnly = true)
         }
     }
 
@@ -723,7 +776,7 @@ fun TenantBackendGate(
     when (val state = gateState) {
         is TenantGateUiState.Ready -> {
             key("tenant_gen_$recoveryGenerationNonce") {
-                content(state.session)
+                content(state.session.copy(recoveryEpoch = recoveryGenerationNonce))
             }
         }
         is TenantGateUiState.ResolvingCloudRoute -> {

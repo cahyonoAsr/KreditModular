@@ -158,6 +158,26 @@ object TenantFirebaseManager {
         return db
     }
 
+    /**
+     * Terminates the cached tenant Firestore instance and clears its local persistent cache so a
+     * recreated database starts completely clean with empty local storage and a fresh channel.
+     */
+    suspend fun resetTenantDatabaseClientAfterRebuild(
+        context: Context,
+        config: TenantFirebaseBackendConfig
+    ) {
+        val appCtx = context.applicationContext
+        val normalized = config.normalized()
+        val appName = appNameFor(normalized)
+        val app = FirebaseApp.getApps(appCtx).firstOrNull { it.name == appName } ?: return
+        val dbId = normalized.effectiveDatabaseId()
+        val cacheKey = "${app.name}|$dbId"
+        val db = runCatching { FirebaseFirestore.getInstance(app, dbId) }.getOrNull() ?: return
+        runCatching { db.terminate().await() }
+        runCatching { db.clearPersistence().await() }
+        configuredFirestoreKeys.remove(cacheKey)
+    }
+
     fun setActiveRuntimeBackend(context: Context, masterEmail: String, config: TenantFirebaseBackendConfig?) {
         val cleanEmail = masterEmail.trim().lowercase()
         activeRuntimeConfig = config?.takeIf { it.isConfigured() }

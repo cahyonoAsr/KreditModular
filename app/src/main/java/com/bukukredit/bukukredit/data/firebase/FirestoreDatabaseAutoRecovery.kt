@@ -87,9 +87,26 @@ object FirestoreDatabaseAutoRecovery {
     }
 
     /**
-     * Performs a lightweight server-only check on `workspaces/{uid}`.
-     * Note: A missing *document* returns `DocumentSnapshot(exists=false)` cleanly without throwing,
-     * so `NOT_FOUND` thrown by Firestore SDK specifically indicates a missing/deleted database.
+     * Detects Firebase Auth / config errors that occur when an entire BYOB Firebase project
+     * was deleted in Firebase Console (so tenant sign-in fails before Firestore is even queried).
+     */
+    fun isDeletedProjectOrAuthError(errorMessage: String?): Boolean {
+        val msg = errorMessage.orEmpty()
+        if (msg.isBlank()) return false
+        return msg.contains("PROJECT_NOT_FOUND", ignoreCase = true) ||
+            msg.contains("API_KEY_INVALID", ignoreCase = true) ||
+            msg.contains("API key not valid", ignoreCase = true) ||
+            msg.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
+            msg.contains("INVALID_API_KEY", ignoreCase = true) ||
+            msg.contains("project has been deleted", ignoreCase = true) ||
+            msg.contains("does not have a Cloud Firestore database", ignoreCase = true)
+    }
+
+    /**
+     * Performs a lightweight server-only check on `users/{uid}`.
+     * Note: A missing *document* returns `DocumentSnapshot(exists=false)` cleanly without throwing
+     * (and `users/{uid}` permits owner reads in `firestore.rules`), so `NOT_FOUND` thrown by the
+     * Firestore SDK specifically indicates a missing/deleted database or deleted Firebase project.
      */
     suspend fun probeActiveDatabase(
         db: FirebaseFirestore,
@@ -99,8 +116,8 @@ object FirestoreDatabaseAutoRecovery {
     ): DatabaseProbeResult {
         if (uid.isBlank() || projectId.isBlank()) return DatabaseProbeResult.Healthy
         return try {
-            withTimeoutOrNull(8_000L) {
-                db.collection("workspaces").document(uid).get(Source.SERVER).await()
+            withTimeoutOrNull(12_000L) {
+                db.collection("users").document(uid).get(Source.SERVER).await()
             }
             DatabaseProbeResult.Healthy
         } catch (ce: CancellationException) {
@@ -117,6 +134,45 @@ object FirestoreDatabaseAutoRecovery {
                 // Offline, timeout, or transient network issue — never block normal offline startup
                 DatabaseProbeResult.Healthy
             }
+        }
+    }
+
+    /**
+     * Fallback probe when BYOB tenant Google Auth fails (for instance, if the BYOB owner deleted
+     * their entire `bk-*` Firebase project in Firebase Console before reinstalling on their phone).
+     */
+    suspend fun probeTenantBackendWhenAuthFails(
+        context: Context,
+        config: TenantFirebaseBackendConfig,
+        authErrorMessage: String?
+    ): DatabaseProbeResult {
+        val dbId = config.effectiveDatabaseId()
+        if (isDeletedProjectOrAuthError(authErrorMessage)) {
+            return DatabaseProbeResult.MissingDatabase(
+                projectId = config.projectId,
+                databaseId = dbId,
+                rawError = authErrorMessage ?: "Proyek Firebase (${config.projectId}) tidak ditemukan."
+            )
+        }
+        val testRes = runCatching {
+            TenantFirebaseManager.testTenantConnection(context, config)
+        }.getOrNull() ?: return DatabaseProbeResult.Healthy
+
+        val isMissingDb = !testRes.reachable && (
+            testRes.title.contains("Belum Dibuat", ignoreCase = true) ||
+                testRes.title.contains("Tidak Cocok", ignoreCase = true) ||
+                isDeletedProjectOrAuthError(testRes.detail) ||
+                testRes.detail.contains("NOT_FOUND", ignoreCase = true) ||
+                testRes.detail.contains("does not exist", ignoreCase = true)
+            )
+        return if (isMissingDb) {
+            DatabaseProbeResult.MissingDatabase(
+                projectId = config.projectId,
+                databaseId = dbId,
+                rawError = testRes.detail
+            )
+        } else {
+            DatabaseProbeResult.Healthy
         }
     }
 

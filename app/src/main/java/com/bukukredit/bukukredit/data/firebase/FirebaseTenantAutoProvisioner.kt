@@ -480,14 +480,25 @@ object FirebaseTenantAutoProvisioner {
                 )
             } else {
                 onProgress(2, "Aturan 2/3: Menyiapkan Firestore & memasang firestore.rules...")
-                ensureFirestoreDatabaseExists(token, projectId, databaseId)
-                val rulesContent = loadBundledTenantRules(context)
-                steps += executeRule2DeployFirestoreRules(
-                    token = token,
-                    projectId = projectId,
-                    databaseId = databaseId,
-                    rulesContent = rulesContent
-                )
+                val ensureDbResult = ensureFirestoreDatabaseExists(token, projectId, databaseId)
+                if (!ensureDbResult.ready) {
+                    steps += ProvisionStepOutcome(
+                        ruleNumber = 2,
+                        title = "Aturan Keamanan Database (firestore.rules)",
+                        status = ProvisionStepStatus.FAILED,
+                        detail = ensureDbResult.detail.ifBlank {
+                            "Database Firestore '$databaseId' belum berhasil dibuat di proyek '$projectId'."
+                        }
+                    )
+                } else {
+                    val rulesContent = loadBundledTenantRules(context)
+                    steps += executeRule2DeployFirestoreRules(
+                        token = token,
+                        projectId = projectId,
+                        databaseId = databaseId,
+                        rulesContent = rulesContent
+                    )
+                }
             }
         } else {
             steps += ProvisionStepOutcome(
@@ -550,17 +561,33 @@ object FirebaseTenantAutoProvisioner {
         return false
     }
 
+    private data class DatabaseEnsureResult(
+        val ready: Boolean,
+        val inDeletionCooldown: Boolean = false,
+        val detail: String = ""
+    )
+
     private suspend fun ensureFirestoreDatabaseExists(
         token: String,
         projectId: String,
         databaseId: String
-    ) {
+    ): DatabaseEnsureResult {
         val targetDb = databaseId.ifBlank { "(default)" }
         val encodedDb = URLEncoder.encode(targetDb, "UTF-8")
         val checkUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/$encodedDb"
         val checkRes = executeHttp("GET", checkUrl, token, quotaProjectId = projectId)
-        if (checkRes.isSuccess) return
-        if (checkRes.code != 404 && !isServicePropagationError(checkRes.code, checkRes.body)) return
+        if (checkRes.isSuccess) {
+            val deleteTime = runCatching { JSONObject(checkRes.body).optString("deleteTime") }.getOrDefault("")
+            if (deleteTime.isBlank()) {
+                return DatabaseEnsureResult(ready = true)
+            }
+        } else if (checkRes.code != 404 && !isServicePropagationError(checkRes.code, checkRes.body)) {
+            val apiErr = extractGoogleApiError(checkRes.body)
+            return DatabaseEnsureResult(
+                ready = false,
+                detail = "Tidak dapat memeriksa database '$targetDb' di proyek '$projectId' (HTTP ${checkRes.code}): $apiErr"
+            )
+        }
 
         // Auto-create Firestore Native database in Jakarta (asia-southeast2) with retry for newly deleted DB settle
         val createUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases?databaseId=$encodedDb"
@@ -568,31 +595,65 @@ object FirebaseTenantAutoProvisioner {
             put("type", "FIRESTORE_NATIVE")
             put("locationId", DEFAULT_FIRESTORE_LOCATION)
         }.toString()
+        var lastErrorMsg = ""
+        var inCooldown = false
         for (attempt in 0 until 3) {
             val createRes = executeHttp("POST", createUrl, token, body, quotaProjectId = projectId)
             if (createRes.isSuccess) {
                 val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
-                if (opName.isNotBlank()) {
+                val opOk = if (opName.isNotBlank()) {
                     pollGenericOperation(
                         opUrl = "https://firestore.googleapis.com/v1/${opName.trimStart('/')}",
                         token = token,
-                        maxAttempts = 16,
+                        maxAttempts = 18,
                         quotaProjectId = projectId
                     )
+                } else {
+                    true
                 }
                 // Brief settle pause before binding Firestore security rules to the freshly created database
                 delay(1_800L)
-                return
+                val verify = executeHttp("GET", checkUrl, token, quotaProjectId = projectId, maxAttempts = 2)
+                if (verify.isSuccess || opOk) {
+                    return DatabaseEnsureResult(ready = true)
+                }
             }
             if (createRes.code == 409) {
-                // Database already exists or finishing creation -> verify via GET
+                // Either database already exists/finished creating, OR GCP holds the deleted DB ID in a 5-min cooldown
                 val verify = executeHttp("GET", checkUrl, token, quotaProjectId = projectId, maxAttempts = 2)
-                if (verify.isSuccess) return
+                if (verify.isSuccess) {
+                    val deleteTime = runCatching { JSONObject(verify.body).optString("deleteTime") }.getOrDefault("")
+                    if (deleteTime.isBlank()) {
+                        return DatabaseEnsureResult(ready = true)
+                    }
+                }
+                val errDetail = extractGoogleApiError(createRes.body)
+                if (errDetail.contains("deleted", ignoreCase = true) ||
+                    errDetail.contains("recently", ignoreCase = true) ||
+                    errDetail.contains("cooldown", ignoreCase = true) ||
+                    errDetail.contains("in use", ignoreCase = true)
+                ) {
+                    inCooldown = true
+                    lastErrorMsg = "Google Cloud masih memproses penghapusan database '$targetDb' (~2-5 menit sebelum nama yang sama dapat dipakai ulang): $errDetail"
+                } else {
+                    lastErrorMsg = "Database '$targetDb' sedang belum siap (HTTP 409): $errDetail"
+                }
+            } else if (!createRes.isSuccess) {
+                val errDetail = extractGoogleApiError(createRes.body)
+                lastErrorMsg = "Gagal membuat database '$targetDb' di proyek '$projectId' (HTTP ${createRes.code}): $errDetail"
+                if (errDetail.contains("deleted", ignoreCase = true) || errDetail.contains("cooldown", ignoreCase = true)) {
+                    inCooldown = true
+                }
             }
             if (attempt < 2) {
                 delay(2_500L)
             }
         }
+        return DatabaseEnsureResult(
+            ready = false,
+            inDeletionCooldown = inCooldown,
+            detail = lastErrorMsg.ifBlank { "Gagal membuat ulang database '$targetDb' di '$projectId'." }
+        )
     }
 
     private suspend fun fetchAndroidAppConfigInto(

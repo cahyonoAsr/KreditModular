@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.tasks.await
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -47,6 +48,19 @@ object FirestoreProvider {
             }
         }
         return db
+    }
+
+    /**
+     * Terminates the active Master Firestore client and wipes its local persistent cache so a
+     * newly recreated empty database starts completely clean with zero ghost cache records.
+     */
+    suspend fun resetDatabaseClientAfterRebuild(context: Context) {
+        val appContext = context.applicationContext
+        val databaseId = appContext.getString(R.string.firestore_database_id)
+        val db = runCatching { FirebaseFirestore.getInstance(databaseId) }.getOrNull() ?: return
+        runCatching { db.terminate().await() }
+        runCatching { db.clearPersistence().await() }
+        configured.set(false)
     }
 
     /**

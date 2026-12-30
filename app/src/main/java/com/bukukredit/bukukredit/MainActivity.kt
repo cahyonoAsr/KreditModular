@@ -1177,13 +1177,14 @@ fun AppNavigation(
                     }
                 }
             ) { resolvedSession ->
-                val workspaceKey = "${resolvedSession.dataUid}_${resolvedSession.backend?.fingerprint() ?: "master"}"
+                val workspaceKey = "${resolvedSession.dataUid}_${resolvedSession.backend?.fingerprint() ?: "master"}_${resolvedSession.recoveryEpoch}"
                 key(workspaceKey) {
                     BukuKreditWorkspace(
                         currentUserId = resolvedSession.dataUid,
                         masterUserId = resolvedSession.masterUid,
                         googleEmail = effectiveGoogleEmail,
                         activeTenantBackend = resolvedSession.backend,
+                        recoveryEpoch = resolvedSession.recoveryEpoch,
                         isLocalMasterSession = isLocalMasterSession,
                         onSwitchToGoogleAuth = { useLocalMasterAccount = false },
                         pendingPreLoginRegistration = effectivePendingReg,
@@ -1262,6 +1263,7 @@ fun BukuKreditWorkspace(
     masterUserId: String = currentUserId,
     googleEmail: String,
     activeTenantBackend: TenantFirebaseBackendConfig? = null,
+    recoveryEpoch: Int = 0,
     isLocalMasterSession: Boolean = false,
     onSwitchToGoogleAuth: () -> Unit = {},
     pendingPreLoginRegistration: PendingSuperUserRegistration? = null,
@@ -1292,7 +1294,7 @@ fun BukuKreditWorkspace(
     val credentialManager by remember(context) {
         lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) }
     }
-    val vmKey = "${currentUserId}_${activeTenantBackend?.fingerprint() ?: "master"}"
+    val vmKey = "${currentUserId}_${activeTenantBackend?.fingerprint() ?: "master"}_$recoveryEpoch"
     val viewModel: MainViewModel = viewModel(
         key = vmKey,
         factory = viewModelFactory {

@@ -263,4 +263,35 @@ class MultiProjectByobTest {
         val ips = FirebaseTenantAutoProvisioner.parseDohAnswerIps(sampleDoh)
         assertEquals(listOf("142.250.4.95", "142.251.12.95"), ips)
     }
+
+    @Test
+    fun autoRecovery_detectsDeletedDatabaseAndDeletedProjectErrors() {
+        val notFoundEx = com.google.firebase.firestore.FirebaseFirestoreException(
+            "NOT_FOUND: The database (default) does not exist for project bk-toko-1234",
+            com.google.firebase.firestore.FirebaseFirestoreException.Code.NOT_FOUND
+        )
+        assertTrue(FirestoreDatabaseAutoRecovery.isMissingDatabaseError(notFoundEx))
+
+        val precondDbEx = com.google.firebase.firestore.FirebaseFirestoreException(
+            "The Cloud Firestore database does not exist",
+            com.google.firebase.firestore.FirebaseFirestoreException.Code.FAILED_PRECONDITION
+        )
+        assertTrue(FirestoreDatabaseAutoRecovery.isMissingDatabaseError(precondDbEx))
+
+        val deniedEx = com.google.firebase.firestore.FirebaseFirestoreException(
+            "Missing or insufficient permissions",
+            com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED
+        )
+        assertFalse(FirestoreDatabaseAutoRecovery.isMissingDatabaseError(deniedEx))
+
+        val unavailableEx = com.google.firebase.firestore.FirebaseFirestoreException(
+            "Failed to get document because the client is offline",
+            com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE
+        )
+        assertFalse(FirestoreDatabaseAutoRecovery.isMissingDatabaseError(unavailableEx))
+
+        assertTrue(FirestoreDatabaseAutoRecovery.isDeletedProjectOrAuthError("PROJECT_NOT_FOUND"))
+        assertTrue(FirestoreDatabaseAutoRecovery.isDeletedProjectOrAuthError("API_KEY_INVALID: API key not valid"))
+        assertFalse(FirestoreDatabaseAutoRecovery.isDeletedProjectOrAuthError("Network timeout"))
+    }
 }
