@@ -375,4 +375,223 @@ class MultiProjectByobTest {
         assertTrue(tooLong.length in 4..30)
         assertTrue(allowedPattern.matches(tooLong))
     }
+
+    @Test
+    fun byobPoolDiagnostics_evaluatesSyncAndPoolHealthAndFormatsReport() {
+        assertEquals(
+            DiagnosticSeverity.HEALTHY,
+            ByobPoolSyncDiagnostics.evaluateSyncSeverity(
+                networkOnline = true,
+                manualOffline = false,
+                quotaActive = false,
+                masterAuthValid = true,
+                masterReachable = true,
+                hasPendingWrites = false
+            )
+        )
+        assertEquals(
+            DiagnosticSeverity.OFFLINE,
+            ByobPoolSyncDiagnostics.evaluateSyncSeverity(
+                networkOnline = false,
+                manualOffline = false,
+                quotaActive = false,
+                masterAuthValid = true,
+                masterReachable = false,
+                hasPendingWrites = false
+            )
+        )
+        assertEquals(
+            DiagnosticSeverity.WARNING,
+            ByobPoolSyncDiagnostics.evaluateSyncSeverity(
+                networkOnline = true,
+                manualOffline = false,
+                quotaActive = false,
+                masterAuthValid = true,
+                masterReachable = true,
+                hasPendingWrites = true
+            )
+        )
+
+        val (healthyPoolSev, healthyPoolRec) = ByobPoolSyncDiagnostics.evaluatePoolServerResult(
+            active = true,
+            autoAssignNewUsers = true,
+            reachable = true,
+            rulesProtected = true,
+            hasWebClientId = true
+        )
+        assertEquals(DiagnosticSeverity.HEALTHY, healthyPoolSev)
+        assertNull(healthyPoolRec)
+
+        val (unprotectedSev, unprotectedRec) = ByobPoolSyncDiagnostics.evaluatePoolServerResult(
+            active = true,
+            autoAssignNewUsers = true,
+            reachable = true,
+            rulesProtected = false,
+            hasWebClientId = true
+        )
+        assertEquals(DiagnosticSeverity.WARNING, unprotectedSev)
+        assertNotNull(unprotectedRec)
+
+        val (unreachableSev, unreachableRec) = ByobPoolSyncDiagnostics.evaluatePoolServerResult(
+            active = true,
+            autoAssignNewUsers = true,
+            reachable = false,
+            rulesProtected = false,
+            hasWebClientId = false,
+            probeTitle = "Database Firestore Belum Dibuat"
+        )
+        assertEquals(DiagnosticSeverity.ERROR, unreachableSev)
+        assertTrue(unreachableRec!!.contains("Firestore Database"))
+
+        val samplePool = PoolServerDiagnosticResult(
+            projectId = "bk-pool-1234",
+            label = "Pool Auto-BYOB 1",
+            databaseId = "(default)",
+            active = true,
+            autoAssignNewUsers = true,
+            isReadyForAutoAssign = true,
+            hasWebClientId = true,
+            isMasterProjectCollision = false,
+            reachable = true,
+            rulesProtected = true,
+            firebaseAppInitialized = true,
+            latencyMs = 148L,
+            statusTitle = "Terhubung & Terlindungi Rules",
+            statusDetail = "OK",
+            severity = DiagnosticSeverity.HEALTHY
+        )
+        assertEquals(
+            DiagnosticSeverity.HEALTHY,
+            ByobPoolSyncDiagnostics.classifyOverallSeverity(DiagnosticSeverity.HEALTHY, listOf(samplePool))
+        )
+        assertEquals(
+            DiagnosticSeverity.WARNING,
+            ByobPoolSyncDiagnostics.classifyOverallSeverity(DiagnosticSeverity.HEALTHY, emptyList())
+        )
+        assertEquals("148 ms", ByobPoolSyncDiagnostics.formatLatencyMs(148L))
+        assertEquals("-", ByobPoolSyncDiagnostics.formatLatencyMs(null))
+
+        val sampleSync = FirebaseSyncDiagnosticResult(
+            networkOnline = true,
+            transportLabel = "Wi-Fi Aktif",
+            manualOfflineEnabled = false,
+            quotaProtectionActive = false,
+            masterProjectId = "imperial-signer-281009",
+            masterDatabaseId = "(default)",
+            masterAuthEmail = "saputragadel@gmail.com",
+            masterAuthTokenValid = true,
+            masterFirestoreReachable = true,
+            masterLatencyMs = 95L,
+            masterFromCache = false,
+            masterHasPendingWrites = false,
+            masterSyncDetail = "Tersinkron langsung",
+            activeBackendLabel = "Server Utama (Master)",
+            activeBackendProjectId = "imperial-signer-281009",
+            activeBackendIsByob = false,
+            activeTenantAuthSignedIn = true,
+            liveServerPoolCount = 1,
+            appPackageName = "com.bukukredit.bukukredit",
+            signingSha1 = "AA:BB",
+            signingSha256 = "CC:DD",
+            severity = DiagnosticSeverity.HEALTHY
+        )
+        val report = ByobPoolSyncDiagnosticReport(
+            executedAtMillis = 1_767_000_000_000L,
+            overallSeverity = DiagnosticSeverity.HEALTHY,
+            summaryHeadline = "Semua Koneksi & Sinkronisasi Sehat",
+            summaryDetail = "1/1 server siap.",
+            syncStatus = sampleSync,
+            poolResults = listOf(samplePool),
+            activePoolReadyCount = 1,
+            totalPoolCount = 1
+        )
+        val text = report.toShareableTextReport()
+        assertTrue(text.contains("bk-pool-1234"))
+        assertTrue(text.contains("95 ms"))
+        assertTrue(text.contains("148 ms"))
+    }
+
+    @Test
+    fun realtimeSyncMonitor_resolvesDisconnectAndRecoveryBannerStates() {
+        FirebaseRealtimeSyncMonitor.reset()
+
+        val onlineSynced = SyncStatusInfo(
+            connectionState = SyncConnectionState.ONLINE_SYNCED,
+            isNetworkOnline = true,
+            isManualOfflineMode = false,
+            pendingWritesCount = 0,
+            lastSyncedAtMillis = 1_767_000_000_000L
+        )
+        assertNull(
+            FirebaseRealtimeSyncMonitor.resolveBannerModel(
+                syncInfo = onlineSynced,
+                isQuotaExhausted = false,
+                signal = FirebaseRealtimeSyncSignal()
+            )
+        )
+
+        // OS network lost -> NO_INTERNET banner
+        val noNetBanner = FirebaseRealtimeSyncMonitor.resolveBannerModel(
+            syncInfo = onlineSynced.copy(
+                connectionState = SyncConnectionState.OFFLINE_LOCAL,
+                isNetworkOnline = false,
+                pendingWritesCount = 2,
+                pendingSummary = "2 pembayaran"
+            ),
+            isQuotaExhausted = false,
+            signal = FirebaseRealtimeSyncSignal()
+        )
+        assertNotNull(noNetBanner)
+        assertEquals(FirebaseDisconnectionReason.NO_INTERNET, noNetBanner!!.reason)
+        assertEquals(FirebaseSyncBannerSeverity.DISCONNECTED, noNetBanner.severity)
+        assertEquals(2, noNetBanner.pendingWritesCount)
+
+        // Device online, but Firestore listener failed -> SERVER_ERROR banner
+        FirebaseRealtimeSyncMonitor.onListenerError(
+            com.google.firebase.firestore.FirebaseFirestoreException(
+                "Backend unavailable",
+                com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE
+            )
+        )
+        val serverErrBanner = FirebaseRealtimeSyncMonitor.resolveBannerModel(
+            syncInfo = onlineSynced,
+            isQuotaExhausted = false,
+            signal = FirebaseRealtimeSyncMonitor.signal.value
+        )
+        assertNotNull(serverErrBanner)
+        assertEquals(FirebaseDisconnectionReason.SERVER_ERROR, serverErrBanner!!.reason)
+        assertTrue(serverErrBanner.title.contains("UNAVAILABLE"))
+
+        // Server ack arrives -> automatically clears error and returns null (healthy)
+        FirebaseRealtimeSyncMonitor.onSnapshotMetadata(isFromCache = false, hasPendingWrites = false)
+        assertNull(
+            FirebaseRealtimeSyncMonitor.resolveBannerModel(
+                syncInfo = onlineSynced,
+                isQuotaExhausted = false,
+                signal = FirebaseRealtimeSyncMonitor.signal.value
+            )
+        )
+
+        // Subsequently serving cache-only while online -> CACHE_ONLY_DISCONNECTED banner
+        FirebaseRealtimeSyncMonitor.onSnapshotMetadata(isFromCache = true, hasPendingWrites = false)
+        val cacheBanner = FirebaseRealtimeSyncMonitor.resolveBannerModel(
+            syncInfo = onlineSynced,
+            isQuotaExhausted = false,
+            signal = FirebaseRealtimeSyncMonitor.signal.value
+        )
+        assertNotNull(cacheBanner)
+        assertEquals(FirebaseDisconnectionReason.CACHE_ONLY_DISCONNECTED, cacheBanner!!.reason)
+
+        // Quota exhausted takes priority over cache-only
+        val quotaBanner = FirebaseRealtimeSyncMonitor.resolveBannerModel(
+            syncInfo = onlineSynced,
+            isQuotaExhausted = true,
+            signal = FirebaseRealtimeSyncMonitor.signal.value
+        )
+        assertNotNull(quotaBanner)
+        assertEquals(FirebaseDisconnectionReason.QUOTA_EXHAUSTED, quotaBanner!!.reason)
+        assertEquals(FirebaseSyncBannerSeverity.QUOTA_PAUSED, quotaBanner.severity)
+
+        FirebaseRealtimeSyncMonitor.reset()
+    }
 }

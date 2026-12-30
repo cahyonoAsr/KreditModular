@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Phone
@@ -902,6 +903,7 @@ fun SuperAdminControlsTab(
     var showByobGuideDialog by remember { mutableStateOf(false) }
     var showBatchCreateByobDialog by remember { mutableStateOf(false) }
     var showAddPoolServerDialog by remember { mutableStateOf(false) }
+    var showPoolDiagnosticsDialog by remember { mutableStateOf(false) }
     val pendingDedicatedCount = unassignedByobLicenses.size.coerceAtLeast(unassignedByobLicenseCount)
     val activePoolCount = remember(byobServerPool) { byobServerPool.count { it.isReadyForAutoAssign() } }
     val listState = rememberLazyListState()
@@ -1155,6 +1157,22 @@ fun SuperAdminControlsTab(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = { showPoolDiagnosticsDialog = true },
+                                enabled = !isMutating,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sa_controls_run_byob_diagnostics_button")
+                            ) {
+                                Icon(Icons.Rounded.MonitorHeart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Diagnostik Pool & Sinkronisasi Firebase",
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
@@ -1681,6 +1699,14 @@ fun SuperAdminControlsTab(
     if (showByobGuideDialog) {
         ByobFirebaseSetupGuideDialog(
             onDismiss = { showByobGuideDialog = false }
+        )
+    }
+
+    if (showPoolDiagnosticsDialog) {
+        ByobPoolSyncDiagnosticsDialog(
+            byobServerPool = byobServerPool,
+            onOpenAddPoolServer = { showAddPoolServerDialog = true },
+            onDismiss = { showPoolDiagnosticsDialog = false }
         )
     }
 }

@@ -222,6 +222,9 @@ fun DashboardScreen(
 
     val bottomClearance = LocalBottomNavOverlayClearance.current
     val liveManualOffline by com.bukukredit.bukukredit.service.OfflineAiConnectivity.manualOfflineFlow.collectAsStateWithLifecycle()
+    val liveQuotaExhausted by com.bukukredit.bukukredit.service.OfflineAiConnectivity.quotaExhaustedFlow.collectAsStateWithLifecycle()
+    val liveFirebaseSyncSignal by com.bukukredit.bukukredit.data.firebase.FirebaseRealtimeSyncMonitor.signal.collectAsStateWithLifecycle()
+    var showSyncDiagnosticsDialog by remember { mutableStateOf(false) }
 
     Android17UpwardDrawerLayout(
         activeTabKey = "DASHBOARD",
@@ -638,6 +641,32 @@ fun DashboardScreen(
                 }
             }
 
+            // 1b. Real-Time Firebase Synchronization Disconnected / Pending Alert Banner (Top-priority visibility)
+            val firebaseSyncBannerModel = remember(
+                syncInfo,
+                liveQuotaExhausted,
+                liveFirebaseSyncSignal,
+                data.installedModules,
+                data.catalogModules,
+                data.currentRole,
+                data.actorGoogleEmail
+            ) {
+                com.bukukredit.bukukredit.data.firebase.FirebaseRealtimeSyncMonitor.resolveBannerModel(
+                    syncInfo = syncInfo,
+                    isQuotaExhausted = liveQuotaExhausted,
+                    signal = liveFirebaseSyncSignal,
+                    networkPolicy = data.effectiveNetworkModePolicy()
+                )
+            }
+            FirebaseSyncAlertBanner(
+                model = firebaseSyncBannerModel,
+                showDiagnosticsShortcut = data.isMasterGoogleOwner,
+                onToggleManualOfflineMode = onToggleManualOfflineMode,
+                onSyncNow = onSyncNow,
+                onOpenDiagnostics = { showSyncDiagnosticsDialog = true },
+                onMessage = onMessage
+            )
+
             // 2. Modul Widget Pembayaran Kredit & Piutang — fills remaining screen height seamlessly
             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET)) {
                 DashboardPaymentWidget(
@@ -790,108 +819,6 @@ fun DashboardScreen(
                 )
             }
 
-            // 4. Live Offline / Pending Auto-Sync Banner (only when offline or syncing)
-            if (syncInfo.connectionState != SyncConnectionState.ONLINE_SYNCED || syncInfo.pendingWritesCount > 0) {
-                val isOffline = syncInfo.connectionState == SyncConnectionState.OFFLINE_LOCAL
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isOffline) {
-                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
-                        } else {
-                            LedgerTokens.DueSoonBg
-                        }
-                    ),
-                    shape = MaterialTheme.shapes.medium,
-                    border = cardBorderForAppearance(appearance),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dashboard_offline_sync_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (isOffline) Icons.Rounded.CloudOff else Icons.Rounded.Sync,
-                                contentDescription = null,
-                                tint = if (isOffline) MaterialTheme.colorScheme.onErrorContainer else LedgerTokens.DueSoonAmber,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = when {
-                                        syncInfo.isManualOfflineMode -> "Mode Offline Manual Aktif"
-                                        isOffline -> "Mode Offline — Data Disimpan Lokal"
-                                        else -> "Menyinkronkan ${syncInfo.pendingWritesCount} Data ke Cloud..."
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isOffline) MaterialTheme.colorScheme.onErrorContainer else LedgerTokens.DueSoonAmber
-                                )
-                                Text(
-                                    text = if (syncInfo.pendingWritesCount > 0) {
-                                        "${syncInfo.pendingWritesCount} data menunggu (${syncInfo.pendingSummary}) • Otomatis sinkron saat online"
-                                    } else {
-                                        "Semua transaksi tetap berjalan offline dan otomatis sinkron begitu online."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isOffline) {
-                                        MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
-                                    } else {
-                                        LedgerTokens.DueSoonAmber
-                                    }
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        val bannerPolicy = data.effectiveNetworkModePolicy()
-                        if (bannerPolicy == com.bukukredit.bukukredit.data.model.NetworkModePolicy.OFFLINE_ONLY) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "Hanya Offline",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        } else if (syncInfo.isManualOfflineMode) {
-                            FilledTonalButton(
-                                onClick = { onToggleManualOfflineMode(false) },
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("dashboard_go_online_button")
-                            ) {
-                                Text("Online")
-                            }
-                        } else if (syncInfo.isNetworkOnline) {
-                            FilledTonalButton(
-                                onClick = onSyncNow,
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("dashboard_sync_now_button")
-                            ) {
-                                Text("Sinkron")
-                            }
-                        }
-                    }
-                }
-            }
-
             // 5. Device Permissions Quick Banner (auto-hides once granted or when module disabled)
             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DEVICE_PERMISSIONS_CARD)) {
                 DevicePermissionsQuickBanner(
@@ -994,6 +921,17 @@ fun DashboardScreen(
                 }
             },
             onDismiss = { activeDynamicBundle = null }
+        )
+    }
+
+    if (showSyncDiagnosticsDialog) {
+        ByobPoolSyncDiagnosticsDialog(
+            byobServerPool = data.byobServerPool,
+            onOpenAddPoolServer = {
+                showSyncDiagnosticsDialog = false
+                onOpenSuperAdminMode()
+            },
+            onDismiss = { showSyncDiagnosticsDialog = false }
         )
     }
 }

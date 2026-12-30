@@ -306,6 +306,7 @@ class BukuKreditRepository(
                     manualOfflineEnabled = true
                     com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
                 }
+                FirebaseRealtimeSyncMonitor.onListenerError(firestoreError ?: error)
                 val exceptionToLog = firestoreError ?: (error as? Exception)
                 if (exceptionToLog != null && auth.currentUser?.uid == actorUid) {
                     handleFirestoreError(exceptionToLog, OperationType.LIST, path)
@@ -319,6 +320,10 @@ class BukuKreditRepository(
                 }
             }
             .collect { snapshot ->
+                FirebaseRealtimeSyncMonitor.onSnapshotMetadata(
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
                 if (trackPending) {
                     val pendingCount = if (!snapshot.metadata.hasPendingWrites()) {
                         0
@@ -469,6 +474,7 @@ class BukuKreditRepository(
                     manualOfflineEnabled = true
                     com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
                 }
+                FirebaseRealtimeSyncMonitor.onListenerError(firestoreError ?: error)
                 val exceptionToLog = firestoreError ?: (error as? Exception)
                 if (exceptionToLog != null && auth.currentUser?.uid == actorUid) {
                     handleFirestoreError(exceptionToLog, OperationType.GET, path)
@@ -480,6 +486,10 @@ class BukuKreditRepository(
                 }
             }
             .collect { snapshot ->
+                FirebaseRealtimeSyncMonitor.onSnapshotMetadata(
+                    isFromCache = snapshot.metadata.isFromCache,
+                    hasPendingWrites = snapshot.metadata.hasPendingWrites()
+                )
                 LocalFirstDeltaSyncEngine.updatePendingCount(
                     workspaceId = workspaceId,
                     collection = LocalFirstDeltaSyncEngine.COLLECTION_PROFILE,
