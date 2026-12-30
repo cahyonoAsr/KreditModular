@@ -97,7 +97,7 @@ data class GuardianLogEntry(
 
 data class SecurityPostureReport(
     val score: Int = 85,
-    val policyVersion: String = "v2026.2.44-shield",
+    val policyVersion: String = "v2026.2.45-r8-shield",
     val appCheckActive: Boolean = false,
     val appCheckMode: String = "Belum diinisialisasi",
     val googleAuthActive: Boolean = false,
@@ -211,8 +211,8 @@ object AppIntelligenceGuardian {
     private var foregroundWatchdogActive = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private const val WATCHDOG_PROBE_INTERVAL_MS = 8_000L
-    private const val BATTERY_SAMPLE_COOLDOWN_MS = 25_000L
+    private const val WATCHDOG_PROBE_INTERVAL_MS = 12_000L
+    private const val BATTERY_SAMPLE_COOLDOWN_MS = 30_000L
     private const val MEMORY_SAMPLE_COOLDOWN_MS = 30_000L
     private const val CACHE_MEASURE_COOLDOWN_MS = 90_000L
     private var expectedProbeUptimeMs: Long = 0L

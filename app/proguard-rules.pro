@@ -106,3 +106,41 @@
 -keep class com.bukukredit.bukukredit.data.firebase.GoogleServicesJsonParser { *; }
 -keep class com.bukukredit.bukukredit.data.firebase.ParsedGoogleServicesResult { *; }
 
+# 10. Advanced R8 Full Mode: Pool Auto-BYOB, Capacity, Diagnostics, Main DB Memory, Email Forwarder & Safe Kotlin Intrinsics Trimming
+-keep class com.bukukredit.bukukredit.data.firebase.ByobPoolCapacityCalculator { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebasePlanTier { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.PoolServerAllocationStatus { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.PoolCapacityHealth { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebaseQuotaMetricBar { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.ByobPoolServerCapacitySnapshot { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.ByobPoolClusterSummary { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.ByobPoolSyncDiagnostics { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.DiagnosticSeverity { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.MainDatabaseMemoryAnalyzer { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.DatabaseMemoryCategory { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.CollectionMemoryEntry { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.OnDeviceStorageFootprint { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.MainDatabaseMemoryReport { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.AutoByobRegistrationOrchestrator { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebaseRealtimeSyncMonitor { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.SyncConnectionState { *; }
+-keep class com.bukukredit.bukukredit.service.MasterEmailAlertForwarder { *; }
+
+# Strip verbose Kotlin runtime parameter null-check strings in Release/R8 builds to reduce DEX size & leak surface
+-assumenosideeffects class kotlin.jvm.internal.Intrinsics {
+    public static void checkParameterIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkNotNullParameter(java.lang.Object, java.lang.String);
+    public static void checkExpressionValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkNotNullExpressionValue(java.lang.Object, java.lang.String);
+    public static void checkReturnedValueIsNotNull(java.lang.Object, java.lang.String);
+    public static void checkFieldIsNotNull(java.lang.Object, java.lang.String);
+}
+
+# R8 Full Mode compatibility guards for Kotlinx, OkHttp/Okio & Google APIs
+-dontwarn kotlinx.coroutines.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn java.lang.invoke.StringConcatFactory
+

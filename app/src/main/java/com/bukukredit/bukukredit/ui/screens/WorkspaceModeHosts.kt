@@ -343,6 +343,15 @@ fun SuperAdminWorkspaceHost(
                 onToggleByobPoolServer = { server, autoAssign ->
                     viewModel.toggleByobPoolServer(server, autoAssign)
                 },
+                onUpdateByobPoolCapacity = { server, planCode, maxTenants, priorityOrder, onDone ->
+                    viewModel.updateByobPoolServerCapacity(
+                        server = server,
+                        firebasePlan = planCode,
+                        maxTenants = maxTenants,
+                        priorityOrder = priorityOrder,
+                        onDone = onDone
+                    )
+                },
                 onDeleteByobPoolServer = { server ->
                     onRunWithMasterPinGuard("Hapus Server Auto-BYOB (${server.firebaseProjectId})") {
                         viewModel.deleteByobPoolServer(server)
@@ -352,6 +361,9 @@ fun SuperAdminWorkspaceHost(
                     onRunWithMasterPinGuard("Terapkan Auto-BYOB ke Semua Akun Lama") {
                         viewModel.autoAssignByobPoolToExistingUsers(onDone)
                     }
+                },
+                onReconcileByobPoolCounts = { poolServers, licenses ->
+                    viewModel.reconcileByobPoolCountsIfNeeded(poolServers, licenses)
                 }
             )
 

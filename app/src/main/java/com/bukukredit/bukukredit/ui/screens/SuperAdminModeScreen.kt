@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
@@ -203,8 +206,10 @@ fun SuperAdminModeScreen(
     onRequestRemoteByobActivationForUnassigned: (List<SuperUserLicense>, () -> Unit) -> Unit = { _, done -> done() },
     onUpsertByobPoolServer: (TenantFirebaseBackendConfig, () -> Unit) -> Unit = { _, done -> done() },
     onToggleByobPoolServer: (ByobPoolServer, Boolean) -> Unit = { _, _ -> },
+    onUpdateByobPoolCapacity: (ByobPoolServer, String, Int, Int, () -> Unit) -> Unit = { _, _, _, _, done -> done() },
     onDeleteByobPoolServer: (ByobPoolServer) -> Unit = {},
-    onAutoAssignPoolToExistingUsers: (() -> Unit) -> Unit = { done -> done() }
+    onAutoAssignPoolToExistingUsers: (() -> Unit) -> Unit = { done -> done() },
+    onReconcileByobPoolCounts: (List<ByobPoolServer>, List<SuperUserLicense>) -> Unit = { _, _ -> }
 ) {
     // Hard fail-closed guard: Mode Super Admin is EXCLUSIVELY for Super User Utama
     if (!data.isMasterGoogleOwner || data.currentRole != WorkspaceRole.SUPER_USER) {
@@ -296,45 +301,58 @@ fun SuperAdminModeScreen(
                         ) {
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(10.dp)
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.AdminPanelSettings,
                                     contentDescription = "Mode Super Admin",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
-                                        .padding(7.dp)
+                                        .padding(8.dp)
                                         .size(20.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Mode Super Admin",
+                                    text = "Super Admin",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = if (data.superUserBillingConfig?.maintenanceMode == true) {
-                                        "MODE PEMELIHARAAN AKTIF"
-                                    } else {
-                                        "Pusat Kendali Super User Utama"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (data.superUserBillingConfig?.maintenanceMode == true) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val maintenanceActive = data.superUserBillingConfig?.maintenanceMode == true
+                                val isOnlineSync = data.syncState == com.bukukredit.bukukredit.data.firebase.SyncConnectionState.ONLINE_SYNCED
+                                val statusDotColor = when {
+                                    maintenanceActive -> MaterialTheme.colorScheme.error
+                                    isOnlineSync -> LedgerTokens.InflowGreen
+                                    else -> LedgerTokens.DueSoonAmber
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(statusDotColor, CircleShape)
+                                    )
+                                    Text(
+                                        text = when {
+                                            maintenanceActive -> "Pemeliharaan Aktif"
+                                            isOnlineSync -> "Cloud Tersinkron"
+                                            else -> "Cache Offline Lokal"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (maintenanceActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             IconButton(
                                 onClick = { onOpenChat(null) },
@@ -347,7 +365,9 @@ fun SuperAdminModeScreen(
                             FilledTonalButton(
                                 onClick = onExitSuperAdmin,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("super_admin_exit_button")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("super_admin_exit_button")
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ExitToApp,
@@ -405,11 +425,10 @@ fun SuperAdminModeScreen(
                             },
                             onGoToTab = { selectAdminTab(it) },
                             onSwitchToAppMode = onSwitchToAppMode,
-                            onApproveRequest = onApproveRequest,
-                            onRejectRequest = onRejectRequest,
                             onExtendDays = { lic, days -> onExtendDays(lic, days) {} },
                             onSendExpiryReminders = onSendExpiryReminders,
-                            onOpenDirectChat = { email -> onOpenChat(email) }
+                            onOpenDirectChat = { email -> onOpenChat(email) },
+                            onMessage = onMessage
                         )
 
                         SuperAdminTab.USERS -> SuperAdminUsersTab(
@@ -485,9 +504,11 @@ fun SuperAdminModeScreen(
                             billingConfig = data.superUserBillingConfig,
                             masterSecurityPrefs = masterSecurityPrefs,
                             appUpdateReleases = data.appUpdateReleases,
+                            workspaceData = data,
                             customByobCount = data.superUserLicenses.count { it.hasCustomFirebaseBackend() },
                             unassignedByobLicenseCount = data.superUserLicenses.count { !it.hasCustomFirebaseBackend() },
                             unassignedByobLicenses = data.superUserLicenses.filter { !it.hasCustomFirebaseBackend() },
+                            allSuperUserLicenses = data.superUserLicenses,
                             byobServerPool = data.byobServerPool,
                             isMutating = isMutating,
                             onSaveGlobalControls = onSaveGlobalControls,
@@ -506,8 +527,10 @@ fun SuperAdminModeScreen(
                             onRequestRemoteByobForUnassigned = onRequestRemoteByobActivationForUnassigned,
                             onUpsertByobPoolServer = onUpsertByobPoolServer,
                             onToggleByobPoolServer = onToggleByobPoolServer,
+                            onUpdateByobPoolCapacity = onUpdateByobPoolCapacity,
                             onDeleteByobPoolServer = onDeleteByobPoolServer,
-                            onAutoAssignPoolToExistingUsers = onAutoAssignPoolToExistingUsers
+                            onAutoAssignPoolToExistingUsers = onAutoAssignPoolToExistingUsers,
+                            onReconcileByobPoolCounts = onReconcileByobPoolCounts
                         )
                     }
                 }
@@ -524,11 +547,10 @@ private fun SuperAdminOverviewTab(
     onGoToUsersAdd: () -> Unit,
     onGoToTab: (SuperAdminTab) -> Unit,
     onSwitchToAppMode: (AppOperatingMode) -> Unit,
-    onApproveRequest: (SuperUserRegistrationRequest, SuperUserApprovalConfig) -> Unit,
-    onRejectRequest: (SuperUserRegistrationRequest, String) -> Unit,
     onExtendDays: (SuperUserLicense, Int) -> Unit,
     onSendExpiryReminders: (Int) -> Unit,
-    onOpenDirectChat: (String) -> Unit
+    onOpenDirectChat: (String) -> Unit,
+    onMessage: (String) -> Unit
 ) {
     val nowMillis = remember(data.superUserLicenses) { System.currentTimeMillis() }
     val totalCount = data.superUserLicenses.size
@@ -547,6 +569,9 @@ private fun SuperAdminOverviewTab(
             .filter { it.statusEnum() == SuperUserRequestStatus.APPROVED }
             .sumOf { it.amountPaid }
     }
+    val byobCount = remember(data.superUserLicenses) {
+        data.superUserLicenses.count { it.hasCustomFirebaseBackend() }
+    }
     val maintenanceOn = data.superUserBillingConfig?.maintenanceMode == true
     val listState = rememberLazyListState()
     BindScrollPerformanceGate(listState)
@@ -560,15 +585,14 @@ private fun SuperAdminOverviewTab(
             start = 16.dp,
             end = 16.dp,
             top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
-            bottom = 8.dp
+            bottom = 16.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
-        // Executive Hero Header Card
-        item(key = "overview_hero") {
+        item(key = "overview_hero", contentType = "hero") {
             Surface(
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = RoundedCornerShape(22.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -582,23 +606,24 @@ private fun SuperAdminOverviewTab(
                             )
                         )
                         .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "EKSKLUSIF SUPER USER UTAMA",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                text = "Pusat Kendali Utama",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "${activeList.size} aktif • $byobCount server BYOB • ${data.byobServerPool.size} Pool",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.88f)
                             )
                         }
                         if (maintenanceOn) {
@@ -607,60 +632,56 @@ private fun SuperAdminOverviewTab(
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
-                                    text = "MAINTENANCE ON",
+                                    text = "MAINTENANCE",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
                     }
-                    Text(
-                        text = "Pusat Kendali Super Admin",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "Kelola seluruh Super User, batas mode aplikasi, kuota staf, perpanjangan sewa, siaran notifikasi, dan keamanan utama dari satu ruang terpisah.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.9f)
-                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
                             onClick = { onSwitchToAppMode(AppOperatingMode.KREDIT) },
-                            color = Color.White.copy(alpha = 0.18f),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.weight(1f)
+                            color = Color.White.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("sa_overview_mode_kredit")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Rounded.Storefront, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Storefront, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Mode Kredit", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Mode Kredit", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                         Surface(
                             onClick = { onSwitchToAppMode(AppOperatingMode.HUTANG_PIUTANG) },
-                            color = Color.White.copy(alpha = 0.18f),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.weight(1f)
+                            color = Color.White.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("sa_overview_mode_hutang")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
-                                Icon(Icons.Rounded.Payments, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Payments, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Hutang Piutang", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Hutang Piutang", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                     }
@@ -668,143 +689,18 @@ private fun SuperAdminOverviewTab(
             }
         }
 
-        // KPI Grid (3 rows of 2 cards)
-        item(key = "overview_kpi_1") {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SuperAdminKpiCard(
-                    title = "Total Super User",
-                    value = "$totalCount",
-                    subtitle = "${activeList.size} aktif sekarang",
-                    tint = MaterialTheme.colorScheme.primary,
-                    icon = Icons.Rounded.Group,
-                    onClick = { onGoToTab(SuperAdminTab.USERS) },
-                    modifier = Modifier.weight(1f)
-                )
-                SuperAdminKpiCard(
-                    title = "Segera Habis",
-                    value = "${expiringList.size}",
-                    subtitle = "Sisa ≤ $warningDays hari",
-                    tint = LedgerTokens.DueSoonAmber,
-                    icon = Icons.Rounded.Schedule,
-                    onClick = { onGoToTab(SuperAdminTab.USERS) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-        item(key = "overview_kpi_2") {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SuperAdminKpiCard(
-                    title = "Cek Bukti Sewa",
-                    value = "$pendingQueueCount",
-                    subtitle = "${data.pendingSuperUserRenewals.size} perpanjangan menunggu",
-                    tint = if (pendingQueueCount > 0) LedgerTokens.OutflowRed else LedgerTokens.InflowGreen,
-                    icon = Icons.Rounded.HowToReg,
-                    onClick = { onGoToTab(SuperAdminTab.BILLING) },
-                    modifier = Modifier.weight(1f)
-                )
-                SuperAdminKpiCard(
-                    title = "Habis / Diblokir",
-                    value = "$inactiveOrExpiredCount",
-                    subtitle = "Tidak dapat login",
-                    tint = LedgerTokens.OutflowRed,
-                    icon = Icons.Rounded.Lock,
-                    onClick = { onGoToTab(SuperAdminTab.USERS) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-        item(key = "overview_kpi_3") {
-            SuperAdminKpiCard(
-                title = "Total Pendapatan Sewa Disetujui",
-                value = FormatUtils.formatRupiah(approvedRevenue),
-                subtitle = "Tarif aktif: ${FormatUtils.formatRupiah(data.superUserBillingConfig?.dailyPriceRupiah ?: 0L)} / hari",
-                tint = LedgerTokens.InflowGreen,
-                icon = Icons.Rounded.Payments,
-                onClick = { onGoToTab(SuperAdminTab.BILLING) },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        // Quick Actions Row
-        item(key = "overview_quick_actions") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Aksi Cepat Super Admin", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onGoToUsersAdd,
-                            modifier = Modifier.weight(1f).testTag("sa_overview_add_user")
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Super User")
-                        }
-                        FilledTonalButton(
-                            onClick = { onGoToTab(SuperAdminTab.BROADCAST) },
-                            modifier = Modifier.weight(1f).testTag("sa_overview_broadcast")
-                        ) {
-                            Icon(Icons.Rounded.Campaign, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Siaran")
-                        }
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { onGoToTab(SuperAdminTab.BILLING) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Sewa & Tarif")
-                        }
-                        OutlinedButton(
-                            onClick = { onGoToTab(SuperAdminTab.CONTROLS) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Kontrol Global")
-                        }
-                    }
-                    FilledTonalButton(
-                        onClick = { onGoToTab(SuperAdminTab.CONTROLS) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("sa_overview_app_update")
-                    ) {
-                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        val count = data.appUpdateReleases.size
-                        Text(
-                            text = if (count > 0) "Kirim & Kelola Update APK ($count Riwayat)" else "Kirim Update APK ke Super User",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        // 7-day auto-trial registrations activate automatically without manual approval.
-
-        // Pending Renewal Banner if any renewals await review
         if (data.pendingSuperUserRenewals.isNotEmpty()) {
-            item(key = "overview_pending_banner") {
+            item(key = "overview_pending_banner", contentType = "alert") {
                 Card(
                     onClick = { onGoToTab(SuperAdminTab.BILLING) },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)),
-                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                    shape = MaterialTheme.shapes.large
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -816,13 +712,13 @@ private fun SuperAdminOverviewTab(
                             Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                             Column {
                                 Text(
-                                    "${data.pendingSuperUserRenewals.size} Bukti Perpanjangan Sewa Menunggu",
+                                    "${data.pendingSuperUserRenewals.size} Bukti Perpanjangan Menunggu",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                                 Text(
-                                    "Ketuk untuk memeriksa bukti transfer & memperpanjang masa aktif",
+                                    "Ketuk untuk cek transfer & perpanjang masa aktif",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
@@ -839,37 +735,157 @@ private fun SuperAdminOverviewTab(
             }
         }
 
-        // Expiring Soon Watchlist
-        item(key = "overview_expiring_header") {
+        item(key = "overview_kpi_header", contentType = "section_header") {
+            SuperAdminSectionHeader(
+                title = "Ringkasan Operasional",
+                subtitle = "Tarif aktif ${FormatUtils.formatRupiah(data.superUserBillingConfig?.dailyPriceRupiah ?: 0L)} / hari"
+            )
+        }
+        item(key = "overview_kpi_row_1", contentType = "kpi_row") {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SuperAdminKpiCard(
+                    title = "Super User Aktif",
+                    value = "${activeList.size}/$totalCount",
+                    subtitle = if (inactiveOrExpiredCount > 0) "$inactiveOrExpiredCount habis / diblokir" else "Semua akun aktif",
+                    tint = MaterialTheme.colorScheme.primary,
+                    icon = Icons.Rounded.Group,
+                    onClick = { onGoToTab(SuperAdminTab.USERS) },
+                    modifier = Modifier.weight(1f)
+                )
+                SuperAdminKpiCard(
+                    title = "Segera Habis",
+                    value = "${expiringList.size}",
+                    subtitle = "Sisa ≤ $warningDays hari",
+                    tint = if (expiringList.isEmpty()) LedgerTokens.InflowGreen else LedgerTokens.DueSoonAmber,
+                    icon = Icons.Rounded.Schedule,
+                    onClick = { onGoToTab(SuperAdminTab.USERS) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        item(key = "overview_kpi_row_2", contentType = "kpi_row") {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SuperAdminKpiCard(
+                    title = "Cek Bukti Sewa",
+                    value = "$pendingQueueCount",
+                    subtitle = if (pendingQueueCount > 0) "Perlu verifikasi" else "Semua terverifikasi",
+                    tint = if (pendingQueueCount > 0) LedgerTokens.OutflowRed else LedgerTokens.InflowGreen,
+                    icon = Icons.Rounded.HowToReg,
+                    onClick = { onGoToTab(SuperAdminTab.BILLING) },
+                    modifier = Modifier.weight(1f)
+                )
+                SuperAdminKpiCard(
+                    title = "Pendapatan Sewa",
+                    value = FormatUtils.formatRupiah(approvedRevenue),
+                    subtitle = "${data.allSuperUserRenewals.count { it.statusEnum() == SuperUserRequestStatus.APPROVED }} transaksi disetujui",
+                    tint = LedgerTokens.InflowGreen,
+                    icon = Icons.Rounded.Payments,
+                    onClick = { onGoToTab(SuperAdminTab.BILLING) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item(key = "overview_main_db_header", contentType = "section_header") {
+            SuperAdminSectionHeader(
+                title = "Memori Database Aplikasi",
+                subtitle = "Pemantauan kapasitas Firestore utama & cache lokal"
+            )
+        }
+        item(key = "overview_main_db_memory", contentType = "db_memory") {
+            MainDatabaseMemoryCard(
+                data = data,
+                onOpenPoolControls = { onGoToTab(SuperAdminTab.CONTROLS) },
+                onMessage = onMessage
+            )
+        }
+
+        item(key = "overview_quick_actions_header", contentType = "section_header") {
+            SuperAdminSectionHeader(
+                title = "Aksi Cepat",
+                subtitle = "Pintasan kendali utama Super Admin"
+            )
+        }
+        item(key = "overview_quick_actions", contentType = "quick_actions") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SuperAdminQuickActionTile(
+                        icon = Icons.Rounded.Add,
+                        title = "Tambah User",
+                        subtitle = "Buat lisensi baru",
+                        tint = MaterialTheme.colorScheme.primary,
+                        onClick = onGoToUsersAdd,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sa_overview_add_user")
+                    )
+                    SuperAdminQuickActionTile(
+                        icon = Icons.Rounded.Campaign,
+                        title = "Kirim Siaran",
+                        subtitle = "Notifikasi massal",
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        onClick = { onGoToTab(SuperAdminTab.BROADCAST) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sa_overview_broadcast")
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SuperAdminQuickActionTile(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = "Update APK",
+                        subtitle = "${data.appUpdateReleases.size} riwayat rilis",
+                        tint = LedgerTokens.InflowGreen,
+                        onClick = { onGoToTab(SuperAdminTab.CONTROLS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sa_overview_app_update")
+                    )
+                    SuperAdminQuickActionTile(
+                        icon = Icons.Rounded.CloudDone,
+                        title = "Server & Pool",
+                        subtitle = "${data.byobServerPool.size} Pool • Kontrol",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        onClick = { onGoToTab(SuperAdminTab.CONTROLS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("sa_overview_server_pool")
+                    )
+                }
+            }
+        }
+
+        item(key = "overview_expiring_header", contentType = "section_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Pantauan Segera Habis (≤ $warningDays Hari)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                SuperAdminSectionHeader(
+                    title = "Pantauan Masa Aktif",
+                    subtitle = "Sisa ≤ $warningDays hari",
+                    modifier = Modifier.weight(1f)
                 )
                 if (expiringList.isNotEmpty()) {
                     FilledTonalButton(
                         onClick = { onSendExpiryReminders(warningDays) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Ingatkan Semua", style = MaterialTheme.typography.labelSmall)
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ingatkan", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
         }
 
         if (expiringList.isEmpty()) {
-            item(key = "overview_expiring_empty") {
+            item(key = "overview_expiring_empty", contentType = "empty_state") {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -887,42 +903,68 @@ private fun SuperAdminOverviewTab(
                 }
             }
         } else {
-            items(items = expiringList, key = { "exp_${it.id}" }) { lic ->
+            items(
+                items = expiringList,
+                key = { "exp_${it.id}" },
+                contentType = { "expiring_item" }
+            ) { lic ->
                 val rem = lic.remainingDaysCeil(nowMillis)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, LedgerTokens.DueSoonAmber.copy(alpha = 0.5f)),
-                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, LedgerTokens.DueSoonAmber.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(lic.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                "Sisa $rem hari • ${FormatUtils.formatDate(lic.expiresAtMillis)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LedgerTokens.DueSoonAmber,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilledTonalButton(
-                                onClick = { onExtendDays(lic, 7) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) { Text("+7 Hr", style = MaterialTheme.typography.labelSmall) }
-                            FilledTonalButton(
-                                onClick = { onExtendDays(lic, 30) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) { Text("+30 Hr", style = MaterialTheme.typography.labelSmall) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = lic.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Sisa $rem hari • Berakhir ${FormatUtils.formatDate(lic.expiresAtMillis)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LedgerTokens.DueSoonAmber,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                             IconButton(
                                 onClick = { onOpenDirectChat(lic.email) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Rounded.Forum, contentDescription = "Chat Super User", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Forum, contentDescription = "Chat Super User", modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onExtendDays(lic, 7) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("+7 Hari", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            FilledTonalButton(
+                                onClick = { onExtendDays(lic, 30) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("+30 Hari", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -930,7 +972,86 @@ private fun SuperAdminOverviewTab(
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item(key = "overview_bottom_spacer", contentType = "spacer") {
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SuperAdminSectionHeader(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun SuperAdminQuickActionTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.heightIn(min = 68.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                color = tint.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(20.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -947,13 +1068,13 @@ private fun SuperAdminKpiCard(
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
-        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f)),
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -968,7 +1089,19 @@ private fun SuperAdminKpiCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                Surface(
+                    color = tint.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(9.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(16.dp)
+                    )
+                }
             }
             Text(
                 text = value,

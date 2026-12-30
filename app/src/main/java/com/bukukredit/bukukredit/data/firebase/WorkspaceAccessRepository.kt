@@ -1076,10 +1076,12 @@ class WorkspaceAccessRepository(
                 db.collection("byobServerPool")
                     .snapshots()
                     .map { snap ->
-                        snap.toObjects(
-                            com.bukukredit.bukukredit.data.model.ByobPoolServer::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        ).sortedBy { it.firebaseProjectId.lowercase() }
+                        com.bukukredit.bukukredit.data.model.ByobPoolServer.sortByFillPriority(
+                            snap.toObjects(
+                                com.bukukredit.bukukredit.data.model.ByobPoolServer::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        )
                     }
                     .catch { err ->
                         android.util.Log.w("WorkspaceAccessRepo", "observeByobServerPool warning: ${err.message}")
@@ -1090,8 +1092,9 @@ class WorkspaceAccessRepository(
     }
 
     /**
-     * Fetches all active auto-assign servers in `byobServerPool` so newly registering Super Users
-     * automatically receive a Master-approved BYOB Firebase project with zero manual setup.
+     * Fetches all active auto-assign servers in `byobServerPool` ordered by fill priority
+     * (`priorityOrder` -> `createdAt` -> `projectId`) so newly registering Super Users
+     * automatically fill Pool #1 and spill over to Pool #2 when Pool #1 reaches `maxTenants`.
      */
     suspend fun fetchActiveAutoAssignByobPool(): List<com.bukukredit.bukukredit.data.model.ByobPoolServer> {
         return runCatching {
@@ -1101,18 +1104,22 @@ class WorkspaceAccessRepository(
                 .whereEqualTo("autoAssignNewUsers", true)
                 .get()
                 .await()
-            snap.toObjects(
-                com.bukukredit.bukukredit.data.model.ByobPoolServer::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).filter { it.isReadyForAutoAssign() }
-                .sortedBy { it.firebaseProjectId.lowercase() }
+            com.bukukredit.bukukredit.data.model.ByobPoolServer.sortByFillPriority(
+                snap.toObjects(
+                    com.bukukredit.bukukredit.data.model.ByobPoolServer::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).filter { it.isReadyForAutoAssign() }
+            )
         }.getOrDefault(emptyList())
     }
 
     suspend fun upsertByobPoolServer(
         rawConfig: TenantFirebaseBackendConfig,
         active: Boolean = true,
-        autoAssignNewUsers: Boolean = true
+        autoAssignNewUsers: Boolean = true,
+        firebasePlan: String = com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_SPARK,
+        maxTenants: Int? = null,
+        priorityOrder: Int? = null
     ): Result<com.bukukredit.bukukredit.data.model.ByobPoolServer> {
         return try {
             requireSignedInUid()
@@ -1124,6 +1131,27 @@ class WorkspaceAccessRepository(
             val poolId = normalized.projectId
             val docRef = db.collection("byobServerPool").document(poolId)
             val existing = runCatching { docRef.get().await() }.getOrNull()
+            val cleanPlan = if (firebasePlan.trim().equals(
+                    com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_BLAZE,
+                    ignoreCase = true
+                )
+            ) {
+                com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_BLAZE
+            } else {
+                com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_SPARK
+            }
+            val resolvedMaxTenants = (maxTenants
+                ?: existing?.getLong("maxTenants")?.toInt()
+                ?: if (cleanPlan == com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_BLAZE) {
+                    com.bukukredit.bukukredit.data.model.ByobPoolServer.DEFAULT_BLAZE_MAX_TENANTS
+                } else {
+                    com.bukukredit.bukukredit.data.model.ByobPoolServer.DEFAULT_SPARK_MAX_TENANTS
+                }).coerceIn(1, 5000)
+            val resolvedPriority = (priorityOrder
+                ?: existing?.getLong("priorityOrder")?.toInt()
+                ?: 1).coerceIn(1, 1000)
+            val existingAssigned = (existing?.getLong("assignedTenantsCount")?.toInt() ?: 0).coerceAtLeast(0)
+
             val baseFields = mapOf(
                 "firebaseBackendLabel" to normalized.label.ifBlank { poolId },
                 "firebaseProjectId" to normalized.projectId,
@@ -1136,6 +1164,10 @@ class WorkspaceAccessRepository(
                 "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
                 "active" to active,
                 "autoAssignNewUsers" to autoAssignNewUsers,
+                "firebasePlan" to cleanPlan,
+                "maxTenants" to resolvedMaxTenants,
+                "assignedTenantsCount" to existingAssigned,
+                "priorityOrder" to resolvedPriority,
                 "managedByEmail" to StaffAuthConstants.SUPER_USER_ID,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -1157,13 +1189,96 @@ class WorkspaceAccessRepository(
                     firebaseGcmSenderId = normalized.gcmSenderId,
                     firebaseAppCheckDebugToken = normalized.appCheckDebugToken,
                     active = active,
-                    autoAssignNewUsers = autoAssignNewUsers
+                    autoAssignNewUsers = autoAssignNewUsers,
+                    firebasePlan = cleanPlan,
+                    maxTenants = resolvedMaxTenants,
+                    assignedTenantsCount = existingAssigned,
+                    priorityOrder = resolvedPriority
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "byobServerPool")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateByobPoolServerCapacity(
+        poolId: String,
+        firebasePlan: String,
+        maxTenants: Int,
+        priorityOrder: Int,
+        assignedTenantsCountOverride: Int? = null
+    ): Result<Unit> {
+        val cleanId = poolId.trim()
+        return try {
+            requireSignedInUid()
+            require(StaffAuthConstants.isMasterGoogleAccount(currentEmailNormalized())) {
+                "Hanya Super Admin Utama yang dapat mengatur kapasitas Pool BYOB."
+            }
+            val cleanPlan = if (firebasePlan.trim().equals(
+                    com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_BLAZE,
+                    ignoreCase = true
+                )
+            ) {
+                com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_BLAZE
+            } else {
+                com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_SPARK
+            }
+            val updateMap = linkedMapOf<String, Any>(
+                "firebasePlan" to cleanPlan,
+                "maxTenants" to maxTenants.coerceIn(1, 5000),
+                "priorityOrder" to priorityOrder.coerceIn(1, 1000),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (assignedTenantsCountOverride != null) {
+                updateMap["assignedTenantsCount"] = assignedTenantsCountOverride.coerceIn(0, 50_000)
+            }
+            db.collection("byobServerPool").document(cleanId).update(updateMap).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "byobServerPool/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Silently reconciles Firestore's `assignedTenantsCount` on each Pool server against the Master's
+     * authoritative license list so future self-registering clients always see accurate fill counts
+     * for automatic overflow from Pool #1 -> Pool #2 -> Pool #3.
+     */
+    suspend fun reconcileByobPoolAssignedCounts(
+        updatesByPoolId: Map<String, Int>
+    ): Result<Int> {
+        if (updatesByPoolId.isEmpty()) return Result.success(0)
+        return try {
+            requireSignedInUid()
+            if (!StaffAuthConstants.isMasterGoogleAccount(currentEmailNormalized())) {
+                return Result.success(0)
+            }
+            val batch = db.batch()
+            updatesByPoolId.forEach { (poolId, actualCount) ->
+                val cleanId = poolId.trim()
+                if (cleanId.isNotBlank()) {
+                    val ref = db.collection("byobServerPool").document(cleanId)
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "assignedTenantsCount" to actualCount.coerceIn(0, 50_000),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
+            Result.success(updatesByPoolId.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "byobServerPool")
             Result.failure(e)
         }
     }
@@ -1707,6 +1822,19 @@ class WorkspaceAccessRepository(
                 )
             )
             batch.commit().await()
+            if (matchedPoolServer != null) {
+                runCatching {
+                    db.collection("byobServerPool")
+                        .document(matchedPoolServer.firebaseProjectId)
+                        .update(
+                            mapOf(
+                                "assignedTenantsCount" to FieldValue.increment(1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        .await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

@@ -503,7 +503,28 @@ service cloud.firestore {
              data.firebaseAppCheckDebugToken is string && data.firebaseAppCheckDebugToken.size() <= 64 &&
              data.active is bool &&
              data.autoAssignNewUsers is bool &&
+             (!('firebasePlan' in data) || data.firebasePlan in ['SPARK', 'BLAZE']) &&
+             (!('maxTenants' in data) || (data.maxTenants is int && data.maxTenants >= 1 && data.maxTenants <= 5000)) &&
+             (!('assignedTenantsCount' in data) || (data.assignedTenantsCount is int && data.assignedTenantsCount >= 0 && data.assignedTenantsCount <= 50000)) &&
+             (!('priorityOrder' in data) || (data.priorityOrder is int && data.priorityOrder >= 1 && data.priorityOrder <= 1000)) &&
              data.managedByEmail is string && data.managedByEmail == 'saputragadel@gmail.com';
+    }
+
+    function canIncrementByobPoolAssignedCount(poolId) {
+      let licPath = /databases/$(database)/documents/superUserLicenses/$(expectedLicenseIdForCaller());
+      return hasVerifiedEmail() &&
+             !isMasterOwner() &&
+             existing().active == true &&
+             existing().autoAssignNewUsers == true &&
+             exists(licPath) &&
+             get(licPath).data.get('firebaseBackendEnabled', false) == true &&
+             get(licPath).data.get('firebaseProjectId', '') == poolId &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['assignedTenantsCount', 'updatedAt']) &&
+             incoming().assignedTenantsCount is int &&
+             incoming().assignedTenantsCount == existing().get('assignedTenantsCount', 0) + 1 &&
+             incoming().assignedTenantsCount <= 50000 &&
+             incoming().updatedAt is timestamp &&
+             incoming().updatedAt <= request.time;
     }
 
     function matchesApprovedByobPoolServer(data) {
@@ -1555,25 +1576,32 @@ service cloud.firestore {
                          'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
                          'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
                          'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
-                         'active', 'autoAssignNewUsers', 'managedByEmail',
+                         'active', 'autoAssignNewUsers', 'firebasePlan', 'maxTenants',
+                         'assignedTenantsCount', 'priorityOrder', 'managedByEmail',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow update: if isMasterOwner() &&
-                       isValidId(poolId) &&
-                       isValidByobPoolServer(incoming(), poolId) &&
-                       incoming().firebaseProjectId == existing().firebaseProjectId &&
-                       incoming().managedByEmail == existing().managedByEmail &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'firebaseBackendLabel', 'firebaseApiKey', 'firebaseApplicationId',
-                         'firebaseDatabaseId', 'firebaseWebClientId', 'firebaseStorageBucket',
-                         'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
-                         'active', 'autoAssignNewUsers', 'updatedAt'
-                       ]);
+      allow update: if isValidId(poolId) &&
+                       (
+                         (
+                           isMasterOwner() &&
+                           isValidByobPoolServer(incoming(), poolId) &&
+                           incoming().firebaseProjectId == existing().firebaseProjectId &&
+                           incoming().managedByEmail == existing().managedByEmail &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'firebaseBackendLabel', 'firebaseApiKey', 'firebaseApplicationId',
+                             'firebaseDatabaseId', 'firebaseWebClientId', 'firebaseStorageBucket',
+                             'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                             'active', 'autoAssignNewUsers', 'firebasePlan', 'maxTenants',
+                             'assignedTenantsCount', 'priorityOrder', 'updatedAt'
+                           ])
+                         ) ||
+                         canIncrementByobPoolAssignedCount(poolId)
+                       );
 
       allow delete: if isMasterOwner() && isValidId(poolId);
     }

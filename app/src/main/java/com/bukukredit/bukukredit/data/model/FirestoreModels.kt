@@ -701,10 +701,39 @@ data class ByobPoolServer(
     val firebaseAppCheckDebugToken: String = "",
     val active: Boolean = true,
     val autoAssignNewUsers: Boolean = true,
+    val firebasePlan: String = PLAN_SPARK,
+    val maxTenants: Int = DEFAULT_SPARK_MAX_TENANTS,
+    val assignedTenantsCount: Int = 0,
+    val priorityOrder: Int = 1,
     val managedByEmail: String = StaffAuthConstants.SUPER_USER_ID,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun effectivePlanCode(): String =
+        if (firebasePlan.trim().equals(PLAN_BLAZE, ignoreCase = true)) PLAN_BLAZE else PLAN_SPARK
+
+    fun effectiveMaxTenants(): Int = when {
+        maxTenants > 0 -> maxTenants.coerceIn(1, 5000)
+        effectivePlanCode() == PLAN_BLAZE -> DEFAULT_BLAZE_MAX_TENANTS
+        else -> DEFAULT_SPARK_MAX_TENANTS
+    }
+
+    fun effectivePriorityOrder(): Int = priorityOrder.coerceIn(1, 1000)
+
+    fun effectiveAssignedCount(liveCountOverride: Int? = null): Int =
+        (liveCountOverride ?: assignedTenantsCount).coerceAtLeast(0)
+
+    fun isFull(liveCountOverride: Int? = null): Boolean =
+        effectiveAssignedCount(liveCountOverride) >= effectiveMaxTenants()
+
+    fun remainingSlots(liveCountOverride: Int? = null): Int =
+        (effectiveMaxTenants() - effectiveAssignedCount(liveCountOverride)).coerceAtLeast(0)
+
+    fun usageFraction(liveCountOverride: Int? = null): Float {
+        val maxCap = effectiveMaxTenants().toFloat().coerceAtLeast(1f)
+        return (effectiveAssignedCount(liveCountOverride).toFloat() / maxCap).coerceIn(0f, 1.5f)
+    }
+
     fun isReadyForAutoAssign(): Boolean =
         active && autoAssignNewUsers &&
             firebaseProjectId.isNotBlank() &&
@@ -727,21 +756,65 @@ data class ByobPoolServer(
         ).normalized()
 
     companion object {
+        const val PLAN_SPARK = "SPARK"
+        const val PLAN_BLAZE = "BLAZE"
+        const val DEFAULT_SPARK_MAX_TENANTS = 25
+        const val DEFAULT_BLAZE_MAX_TENANTS = 200
+
         /**
-         * Deterministically picks one active auto-assign server from [pool] for [email],
-         * evenly distributing new Super Users across multiple free Spark Firebase projects.
+         * Sorts pool servers in Master's sequential fill priority order:
+         * 1. `priorityOrder` ascending (Pool #1 -> Pool #2 -> Pool #3 ...)
+         * 2. `createdAt` ascending (older server first)
+         * 3. `firebaseProjectId` ascending (deterministic tie-breaker)
          */
-        fun pickForEmail(email: String, pool: List<ByobPoolServer>): ByobPoolServer? {
-            val eligible = pool
-                .filter { it.isReadyForAutoAssign() }
-                .sortedBy { it.firebaseProjectId.trim().lowercase() }
+        fun sortByFillPriority(pool: List<ByobPoolServer>): List<ByobPoolServer> =
+            pool.sortedWith(
+                compareBy<ByobPoolServer>(
+                    { it.effectivePriorityOrder() },
+                    { it.createdAt?.seconds ?: Long.MAX_VALUE },
+                    { it.firebaseProjectId.trim().lowercase() }
+                )
+            )
+
+        /**
+         * Sequential auto-overflow selector:
+         * - Fills Pool #1 until `assignedTenantsCount >= maxTenants`.
+         * - Once Pool #1 is FULL, automatically spills over to Pool #2, Pool #3, and so on.
+         * - If EVERY active pool server is already full, gracefully falls back to the active pool
+         *   with the lowest utilization ratio so customer registration never breaks while Master
+         *   receives an urgent capacity warning to add the next Pool server.
+         */
+        fun pickNextAvailable(
+            pool: List<ByobPoolServer>,
+            liveCountsByProjectId: Map<String, Int> = emptyMap()
+        ): ByobPoolServer? {
+            val eligible = sortByFillPriority(pool.filter { it.isReadyForAutoAssign() })
             if (eligible.isEmpty()) return null
-            if (eligible.size == 1) return eligible.first()
-            val hash = StaffAuthConstants.licenseDocumentIdForEmail(email)
-            val bucket = hash.take(8).toLongOrNull(16) ?: 0L
-            val index = ((bucket % eligible.size.toLong()) + eligible.size.toLong()).toInt() % eligible.size
-            return eligible[index]
+
+            val firstWithSpace = eligible.firstOrNull { server ->
+                val count = liveCountsByProjectId[server.firebaseProjectId.trim().lowercase()]
+                    ?: server.assignedTenantsCount
+                count < server.effectiveMaxTenants()
+            }
+            if (firstWithSpace != null) return firstWithSpace
+
+            // All active pools are at/above capacity -> route to least-saturated active pool as safety net
+            return eligible.minByOrNull { server ->
+                val count = liveCountsByProjectId[server.firebaseProjectId.trim().lowercase()]
+                    ?: server.assignedTenantsCount
+                server.usageFraction(count)
+            }
         }
+
+        /**
+         * Backward-compatible entry point used by registration and batch-assign flows.
+         * Now delegates to sequential capacity-aware auto-overflow ([pickNextAvailable]).
+         */
+        fun pickForEmail(
+            email: String,
+            pool: List<ByobPoolServer>,
+            liveCountsByProjectId: Map<String, Int> = emptyMap()
+        ): ByobPoolServer? = pickNextAvailable(pool, liveCountsByProjectId)
     }
 }
 

@@ -4521,32 +4521,104 @@ class MainViewModel(
     fun upsertByobPoolServer(
         config: TenantFirebaseBackendConfig,
         autoAssignNewUsers: Boolean = true,
+        firebasePlan: String = com.bukukredit.bukukredit.data.model.ByobPoolServer.PLAN_SPARK,
+        maxTenants: Int? = null,
+        priorityOrder: Int? = null,
         onDone: () -> Unit = {}
     ) {
         if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
             _snackbarMessage.value = "Fitur ini khusus untuk admin utama (${StaffAuthConstants.SUPER_USER_ID})."
             return
         }
+        val existingPool = currentSuccessData()?.byobServerPool.orEmpty()
+        val alreadyExists = existingPool.firstOrNull {
+            it.firebaseProjectId.equals(config.projectId.trim(), ignoreCase = true)
+        }
+        val nextPriority = priorityOrder
+            ?: alreadyExists?.effectivePriorityOrder()
+            ?: ((existingPool.maxOfOrNull { it.effectivePriorityOrder() } ?: 0) + 1)
+
         viewModelScope.launch {
             _isMutating.value = true
             val res = accessRepository.upsertByobPoolServer(
                 rawConfig = config,
                 active = true,
-                autoAssignNewUsers = autoAssignNewUsers
+                autoAssignNewUsers = autoAssignNewUsers,
+                firebasePlan = firebasePlan,
+                maxTenants = maxTenants,
+                priorityOrder = nextPriority
             )
             _isMutating.value = false
             res.onSuccess { saved ->
                 emitSound(SoundEvent.RECORD_SAVED)
                 customizationStore.appendMasterAuditEvent(
                     action = "Tambah Server Auto-BYOB",
-                    detail = "Pool ${saved.firebaseProjectId} (${saved.firebaseBackendLabel}) aktif otomatis untuk pendaftar baru"
+                    detail = "Pool #${saved.effectivePriorityOrder()} ${saved.firebaseProjectId} (${saved.effectivePlanCode()}, maks ${saved.effectiveMaxTenants()} toko) aktif otomatis"
                 )
-                _snackbarMessage.value = "Auto-BYOB aktif (${saved.firebaseProjectId}) — pendaftar baru otomatis diarahkan ke server ini!"
+                _snackbarMessage.value = "Pool #${saved.effectivePriorityOrder()} aktif (${saved.firebaseProjectId} • maks ${saved.effectiveMaxTenants()} toko) — otomatis menampung pendaftar baru!"
                 onDone()
             }.onFailure { err ->
                 emitSound(SoundEvent.WARNING_ERROR)
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal menyimpan Server Auto-BYOB"
             }
+        }
+    }
+
+    fun updateByobPoolServerCapacity(
+        server: com.bukukredit.bukukredit.data.model.ByobPoolServer,
+        firebasePlan: String,
+        maxTenants: Int,
+        priorityOrder: Int,
+        onDone: () -> Unit = {}
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
+        val poolId = server.firebaseProjectId.ifBlank { server.id }
+        val data = currentSuccessData()
+        val liveCount = data?.superUserLicenses?.count {
+            it.firebaseBackendEnabled && it.firebaseProjectId.equals(poolId, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val res = accessRepository.updateByobPoolServerCapacity(
+                poolId = poolId,
+                firebasePlan = firebasePlan,
+                maxTenants = maxTenants,
+                priorityOrder = priorityOrder,
+                assignedTenantsCountOverride = liveCount
+            )
+            _isMutating.value = false
+            res.onSuccess {
+                emitSound(SoundEvent.RECORD_SAVED)
+                customizationStore.appendMasterAuditEvent(
+                    action = "Atur Kapasitas Pool BYOB",
+                    detail = "$poolId diatur ke paket $firebasePlan • maks $maxTenants toko • prioritas #$priorityOrder"
+                )
+                _snackbarMessage.value = "Kapasitas Pool #$priorityOrder ($poolId) diperbarui: maks $maxTenants toko ($firebasePlan)"
+                onDone()
+            }.onFailure { err ->
+                emitSound(SoundEvent.WARNING_ERROR)
+                _snackbarMessage.value = err.localizedMessage ?: "Gagal memperbarui kapasitas Pool BYOB"
+            }
+        }
+    }
+
+    fun reconcileByobPoolCountsIfNeeded(
+        poolServers: List<com.bukukredit.bukukredit.data.model.ByobPoolServer>,
+        licenses: List<SuperUserLicense>
+    ) {
+        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
+        if (poolServers.isEmpty()) return
+        val summary = com.bukukredit.bukukredit.data.firebase.ByobPoolCapacityCalculator.analyze(
+            poolServers = poolServers,
+            licenses = licenses,
+            useLicensesAsAuthoritativeCount = true
+        )
+        val driftUpdates = summary.snapshots
+            .filter { it.needsCloudCountReconcile }
+            .associate { it.server.firebaseProjectId.ifBlank { it.server.id } to it.assignedTenants }
+        if (driftUpdates.isEmpty()) return
+        viewModelScope.launch {
+            accessRepository.reconcileByobPoolAssignedCounts(driftUpdates)
         }
     }
 
@@ -4601,7 +4673,9 @@ class MainViewModel(
     fun autoAssignByobPoolToExistingUsers(onDone: () -> Unit = {}) {
         if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
         val data = currentSuccessData() ?: return
-        val activePool = data.byobServerPool.filter { it.isReadyForAutoAssign() }
+        val activePool = com.bukukredit.bukukredit.data.model.ByobPoolServer.sortByFillPriority(
+            data.byobServerPool.filter { it.isReadyForAutoAssign() }
+        )
         if (activePool.isEmpty()) {
             _snackbarMessage.value = "Tambahkan minimal 1 Server Auto-BYOB aktif terlebih dahulu."
             return
@@ -4614,22 +4688,42 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _isMutating.value = true
+            // Track live counts per pool so batch assignment automatically spills over from Pool #1 -> #2 -> #3
+            val liveCounts = mutableMapOf<String, Int>()
+            activePool.forEach { pool ->
+                val key = pool.firebaseProjectId.trim().lowercase()
+                liveCounts[key] = data.superUserLicenses.count {
+                    it.firebaseBackendEnabled && it.firebaseProjectId.equals(pool.firebaseProjectId, ignoreCase = true)
+                }
+            }
+            val updatedPools = mutableMapOf<String, Int>()
             var updated = 0
             for (lic in targets) {
-                val chosen = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(lic.email, activePool)
-                    ?: continue
+                val chosen = com.bukukredit.bukukredit.data.model.ByobPoolServer.pickNextAvailable(
+                    pool = activePool,
+                    liveCountsByProjectId = liveCounts
+                ) ?: continue
                 val cfg = chosen.toTenantFirebaseBackendConfig(lic.email)
                 val res = accessRepository.updateSuperUserFirebaseBackend(lic, cfg)
-                if (res.isSuccess) updated++
+                if (res.isSuccess) {
+                    updated++
+                    val key = chosen.firebaseProjectId.trim().lowercase()
+                    val nextCount = (liveCounts[key] ?: 0) + 1
+                    liveCounts[key] = nextCount
+                    updatedPools[chosen.firebaseProjectId] = nextCount
+                }
+            }
+            if (updatedPools.isNotEmpty()) {
+                accessRepository.reconcileByobPoolAssignedCounts(updatedPools)
             }
             _isMutating.value = false
             if (updated > 0) {
                 emitSound(SoundEvent.RECORD_SAVED)
                 customizationStore.appendMasterAuditEvent(
                     action = "Terapkan Auto-BYOB Massal",
-                    detail = "$updated dari ${targets.size} akun Super User diarahkan ke Pool BYOB"
+                    detail = "$updated dari ${targets.size} akun Super User diarahkan otomatis ke Pool BYOB (overflow kapasitas)"
                 )
-                _snackbarMessage.value = "$updated akun Super User otomatis diarahkan ke Server BYOB!"
+                _snackbarMessage.value = "$updated akun Super User otomatis diarahkan ke Pool BYOB sesuai kapasitas!"
             } else {
                 emitSound(SoundEvent.WARNING_ERROR)
                 _snackbarMessage.value = "Tidak ada akun yang berhasil diperbarui."

@@ -196,6 +196,10 @@
         "firebaseAppCheckDebugToken": { "type": "string" },
         "active": { "type": "boolean" },
         "autoAssignNewUsers": { "type": "boolean" },
+        "firebasePlan": { "type": "string", "enum": ["SPARK", "BLAZE"], "description": "Firebase billing tier for capacity calculation (SPARK free vs BLAZE pay-as-you-go)." },
+        "maxTenants": { "type": "integer", "description": "Maximum number of Super User tenants before auto-overflow routes new registrations to the next Pool server." },
+        "assignedTenantsCount": { "type": "integer", "description": "Current number of Super User tenants assigned to this Pool server." },
+        "priorityOrder": { "type": "integer", "description": "Sequential fill order (1, 2, 3...) so Pool #1 fills first and overflows automatically to Pool #2." },
         "managedByEmail": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

@@ -70,12 +70,13 @@ object AutoByobRegistrationOrchestrator {
                 .whereEqualTo("autoAssignNewUsers", true)
                 .get()
                 .await()
-            val pool = snap.toObjects(
-                ByobPoolServer::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).filter { it.isReadyForAutoAssign() }
-                .sortedBy { it.firebaseProjectId.lowercase() }
-            ByobPoolServer.pickForEmail(cleanEmail, pool)
+            val pool = ByobPoolServer.sortByFillPriority(
+                snap.toObjects(
+                    ByobPoolServer::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).filter { it.isReadyForAutoAssign() }
+            )
+            ByobPoolServer.pickNextAvailable(pool)
         }.getOrNull()
     }
 
@@ -293,6 +294,21 @@ object AutoByobRegistrationOrchestrator {
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             masterDb.collection("superUserLicenses").document(docId).update(updateMap).await()
+
+            // Increment the Pool server's assigned tenant counter (zero-trust guarded by firestore.rules)
+            if (isFromApprovedPool) {
+                runCatching {
+                    masterDb.collection("byobServerPool")
+                        .document(normalized.projectId)
+                        .update(
+                            mapOf(
+                                "assignedTenantsCount" to FieldValue.increment(1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        .await()
+                }
+            }
 
             // Propagate updated backend to any existing staff routes owned by this Super User
             runCatching {

@@ -831,14 +831,24 @@ fun SuperAdminBroadcastTab(
     }
 }
 
+private enum class SuperAdminControlsFilter(val label: String) {
+    ALL("Semua"),
+    SERVER_DB("Server & DB"),
+    HEALTH_SECURITY("Keamanan & R8"),
+    NOTIFICATIONS("Notifikasi"),
+    POLICY_APK("Kebijakan & APK")
+}
+
 @Composable
 fun SuperAdminControlsTab(
     billingConfig: SuperUserBillingConfig?,
     masterSecurityPrefs: MasterSecurityPreferences,
     appUpdateReleases: List<AppUpdateRelease>,
+    workspaceData: com.bukukredit.bukukredit.ui.LedgerWorkspaceData? = null,
     customByobCount: Int = 0,
     unassignedByobLicenseCount: Int = 0,
     unassignedByobLicenses: List<SuperUserLicense> = emptyList(),
+    allSuperUserLicenses: List<SuperUserLicense> = emptyList(),
     byobServerPool: List<ByobPoolServer> = emptyList(),
     isMutating: Boolean,
     onSaveGlobalControls: (
@@ -874,9 +884,12 @@ fun SuperAdminControlsTab(
     onRequestRemoteByobForUnassigned: (List<SuperUserLicense>, () -> Unit) -> Unit = { _, done -> done() },
     onUpsertByobPoolServer: (TenantFirebaseBackendConfig, () -> Unit) -> Unit = { _, done -> done() },
     onToggleByobPoolServer: (ByobPoolServer, Boolean) -> Unit = { _, _ -> },
+    onUpdateByobPoolCapacity: (ByobPoolServer, String, Int, Int, () -> Unit) -> Unit = { _, _, _, _, done -> done() },
     onDeleteByobPoolServer: (ByobPoolServer) -> Unit = {},
-    onAutoAssignPoolToExistingUsers: (() -> Unit) -> Unit = { done -> done() }
+    onAutoAssignPoolToExistingUsers: (() -> Unit) -> Unit = { done -> done() },
+    onReconcileByobPoolCounts: (List<ByobPoolServer>, List<SuperUserLicense>) -> Unit = { _, _ -> }
 ) {
+    var selectedFilter by remember { mutableStateOf(SuperAdminControlsFilter.ALL) }
     var allowNewRegistrations by remember(billingConfig) {
         mutableStateOf(billingConfig?.allowNewRegistrations ?: true)
     }
@@ -906,8 +919,25 @@ fun SuperAdminControlsTab(
     var showPoolDiagnosticsDialog by remember { mutableStateOf(false) }
     val pendingDedicatedCount = unassignedByobLicenses.size.coerceAtLeast(unassignedByobLicenseCount)
     val activePoolCount = remember(byobServerPool) { byobServerPool.count { it.isReadyForAutoAssign() } }
+    val poolCapacitySummary = remember(byobServerPool, allSuperUserLicenses) {
+        com.bukukredit.bukukredit.data.firebase.ByobPoolCapacityCalculator.analyze(
+            poolServers = byobServerPool,
+            licenses = allSuperUserLicenses,
+            useLicensesAsAuthoritativeCount = true
+        )
+    }
+    androidx.compose.runtime.LaunchedEffect(byobServerPool, allSuperUserLicenses) {
+        if (byobServerPool.isNotEmpty() && poolCapacitySummary.snapshots.any { it.needsCloudCountReconcile }) {
+            onReconcileByobPoolCounts(byobServerPool, allSuperUserLicenses)
+        }
+    }
     val listState = rememberLazyListState()
     BindScrollPerformanceGate(listState)
+
+    val showServerDb = selectedFilter == SuperAdminControlsFilter.ALL || selectedFilter == SuperAdminControlsFilter.SERVER_DB
+    val showHealthSec = selectedFilter == SuperAdminControlsFilter.ALL || selectedFilter == SuperAdminControlsFilter.HEALTH_SECURITY
+    val showNotifications = selectedFilter == SuperAdminControlsFilter.ALL || selectedFilter == SuperAdminControlsFilter.NOTIFICATIONS
+    val showPolicyApk = selectedFilter == SuperAdminControlsFilter.ALL || selectedFilter == SuperAdminControlsFilter.POLICY_APK
 
     LazyColumn(
         state = listState,
@@ -918,21 +948,63 @@ fun SuperAdminControlsTab(
             start = 16.dp,
             end = 16.dp,
             top = com.bukukredit.bukukredit.ui.theme.LocalFloatingTopBarClearance.current,
-            bottom = 8.dp
+            bottom = 16.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         flingBehavior = rememberSmoothVerticalFlingBehavior()
     ) {
-        // Auto-BYOB Dedicated Brand-New Project per Registrant (1 Akun = 1 Proyek Baru)
-        item(key = "controls_byob_multi_project") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(
-                    1.dp,
-                    LedgerTokens.InflowGreen.copy(alpha = 0.55f)
-                ),
-                shape = MaterialTheme.shapes.large
-            ) {
+        item(key = "controls_category_pills", contentType = "filter_bar") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Kontrol & Infrastruktur",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SuperAdminControlsFilter.entries.forEach { cat ->
+                        FilterChip(
+                            selected = selectedFilter == cat,
+                            onClick = { selectedFilter = cat },
+                            label = {
+                                Text(
+                                    text = cat.label,
+                                    fontWeight = if (selectedFilter == cat) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("sa_controls_filter_${cat.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (showServerDb) {
+            if (workspaceData != null) {
+                item(key = "controls_main_db_memory", contentType = "db_memory") {
+                    MainDatabaseMemoryCard(
+                        data = workspaceData,
+                        onOpenPoolControls = null,
+                        onMessage = onMessage
+                    )
+                }
+            }
+
+            item(key = "controls_byob_multi_project", contentType = "byob_card") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(
+                        1.dp,
+                        LedgerTokens.InflowGreen.copy(alpha = 0.45f)
+                    ),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1050,15 +1122,15 @@ fun SuperAdminControlsTab(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Pool Auto-BYOB (Jalan di Status Testing)",
+                                        text = "Pool Auto-BYOB (Klien Tinggal Install & Auto-Pindah)",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = if (activePoolCount > 0) {
-                                            "$activePoolCount server aktif • Pendaftar baru & klien otomatis BYOB tanpa OAuth klien"
+                                            "Klien cukup install & login • Jika Pool #1 penuh, pendaftar baru otomatis masuk ke Pool #2 dst."
                                         } else {
-                                            "Tambah 1 server di sini agar semua pendaftar baru langsung BYOB walau OAuth masih Testing (belum Public)"
+                                            "Tambah 1 proyek Pool di sini agar pendaftar baru langsung aktif tanpa setting database apa pun"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1066,59 +1138,13 @@ fun SuperAdminControlsTab(
                                 }
                             }
 
-                            byobServerPool.forEach { poolServer ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = poolServer.firebaseBackendLabel.ifBlank { poolServer.firebaseProjectId },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = poolServer.firebaseProjectId,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Switch(
-                                            checked = poolServer.active && poolServer.autoAssignNewUsers,
-                                            enabled = !isMutating,
-                                            onCheckedChange = { checked ->
-                                                onToggleByobPoolServer(poolServer, checked)
-                                            },
-                                            modifier = Modifier.testTag("sa_pool_toggle_${poolServer.firebaseProjectId}")
-                                        )
-                                        IconButton(
-                                            onClick = { onDeleteByobPoolServer(poolServer) },
-                                            enabled = !isMutating,
-                                            modifier = Modifier.testTag("sa_pool_delete_${poolServer.firebaseProjectId}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Delete,
-                                                contentDescription = "Hapus server pool ${poolServer.firebaseProjectId}",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            ByobPoolCapacityPanel(
+                                summary = poolCapacitySummary,
+                                isMutating = isMutating,
+                                onTogglePoolServer = onToggleByobPoolServer,
+                                onDeletePoolServer = onDeleteByobPoolServer,
+                                onUpdatePoolCapacity = onUpdateByobPoolCapacity
+                            )
 
                             FilledTonalButton(
                                 onClick = { showAddPoolServerDialog = true },
@@ -1191,41 +1217,57 @@ fun SuperAdminControlsTab(
                 }
             }
         }
-
-        // Exclusive Master Owner Auto-Reply Settings Card
-        item(key = "controls_master_auto_reply") {
-            MasterAutoReplySettingsCard(
-                billingConfig = billingConfig,
-                isMutating = isMutating,
-                onSave = onSaveAutoReply
-            )
         }
 
-        // Exclusive Master Owner Email Forwarding Card (Google Apps Script -> saputragadel@gmail.com)
-        item(key = "controls_master_email_forwarder") {
-            MasterEmailForwarderCard(onMessage = onMessage)
+        if (showHealthSec) {
+            item(key = "controls_system_health_r8", contentType = "system_health") {
+                SuperAdminSystemHealthCard(
+                    masterSecurityPrefs = masterSecurityPrefs,
+                    onMessage = onMessage
+                )
+            }
+
+            item(key = "controls_master_security", contentType = "security_card") {
+                MasterSecuritySummaryCard(
+                    securityPrefs = masterSecurityPrefs,
+                    onOpenSecurityCenter = { showMasterSecurityDialog = true }
+                )
+            }
         }
 
-        // Exclusive Master Owner APK Update Distribution & History Card
-        item(key = "controls_app_update_distribution") {
-            SuperAdminAppUpdateCard(
-                releases = appUpdateReleases,
-                isMutating = isMutating,
-                onPublishRelease = onPublishAppUpdate,
-                onToggleActive = onToggleAppUpdateActive,
-                onToggleMandatory = onToggleAppUpdateMandatory,
-                onDeleteRelease = onDeleteAppUpdate,
-                onMessage = onMessage
-            )
+        if (showNotifications) {
+            item(key = "controls_master_auto_reply", contentType = "auto_reply") {
+                MasterAutoReplySettingsCard(
+                    billingConfig = billingConfig,
+                    isMutating = isMutating,
+                    onSave = onSaveAutoReply
+                )
+            }
+
+            item(key = "controls_master_email_forwarder", contentType = "email_forwarder") {
+                MasterEmailForwarderCard(onMessage = onMessage)
+            }
         }
 
-        // Global Policy Control Card
-        item(key = "controls_global_policy") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                shape = MaterialTheme.shapes.large
-            ) {
+        if (showPolicyApk) {
+            item(key = "controls_app_update_distribution", contentType = "apk_update") {
+                SuperAdminAppUpdateCard(
+                    releases = appUpdateReleases,
+                    isMutating = isMutating,
+                    onPublishRelease = onPublishAppUpdate,
+                    onToggleActive = onToggleAppUpdateActive,
+                    onToggleMandatory = onToggleAppUpdateMandatory,
+                    onDeleteRelease = onDeleteAppUpdate,
+                    onMessage = onMessage
+                )
+            }
+
+            item(key = "controls_global_policy", contentType = "global_policy") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1422,9 +1464,10 @@ fun SuperAdminControlsTab(
                 }
             }
         }
+        }
 
-        // Always-On Screen Notification Monitor for Super User Utama
-        item(key = "controls_realtime_notifications") {
+        if (showNotifications) {
+        item(key = "controls_realtime_notifications", contentType = "notif_monitor") {
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             var alertsEnabled by remember {
@@ -1592,25 +1635,16 @@ fun SuperAdminControlsTab(
             }
         }
 
-        // Device Firebase Token (FCM) Viewer & Copy Card
-        item(key = "controls_firebase_token") {
+        item(key = "controls_firebase_token", contentType = "fcm_token") {
             FirebaseTokenInfoCard(onMessage = onMessage)
         }
-
-        // Master Security Center Card (Moved exclusively into Mode Super Admin!)
-        item(key = "controls_master_security") {
-            MasterSecuritySummaryCard(
-                securityPrefs = masterSecurityPrefs,
-                onOpenSecurityCenter = { showMasterSecurityDialog = true }
-            )
         }
 
-        // Switch Back to Business Operating Modes
-        item(key = "controls_switch_mode") {
+        item(key = "controls_switch_mode", contentType = "switch_mode") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = MaterialTheme.shapes.large
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(20.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),

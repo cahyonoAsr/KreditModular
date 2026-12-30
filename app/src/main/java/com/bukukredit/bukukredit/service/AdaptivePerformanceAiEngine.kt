@@ -116,9 +116,9 @@ object AdaptivePerformanceAiEngine {
 
     private const val BURST_WINDOW_NS = 1_500_000_000L
     private const val BURST_COOLDOWN_NORMAL_MS = 45_000L
-    private const val BURST_COOLDOWN_ECO_MS = 90_000L
-    private const val INTERACTION_BURST_MIN_GAP_MS = 18_000L
-    private const val TELEMETRY_COOLDOWN_MS = 20_000L
+    private const val BURST_COOLDOWN_ECO_MS = 120_000L
+    private const val INTERACTION_BURST_MIN_GAP_MS = 24_000L
+    private const val TELEMETRY_COOLDOWN_MS = 25_000L
 
     @Volatile
     private var lastTelemetrySampleUptimeMs = 0L
@@ -171,6 +171,10 @@ object AdaptivePerformanceAiEngine {
      */
     fun notifyUserInteraction() {
         if (!frameMonitorRunning.get() || frameBurstActive.get()) return
+        val cur = _snapshot.value
+        if (cur.isPowerSaveMode || cur.thermalThrottleActive || (!cur.isCharging && cur.batteryPercent <= 20)) {
+            return
+        }
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastInteractionBurstAtMs < INTERACTION_BURST_MIN_GAP_MS) return
         lastInteractionBurstAtMs = now

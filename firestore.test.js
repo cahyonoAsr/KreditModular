@@ -4292,6 +4292,150 @@ test("masterPrivateSettings: strictly Master-only CRUD with Google Apps Script U
   );
 });
 
+test("byobServerPool: capacity fields, plan tier, and zero-trust +1 counter increment on self-registration", async () => {
+  const masterEmail = "saputragadel@gmail.com";
+  const clientEmail = "klien.pool.overflow@example.com";
+  const otherEmail = "orang.lain.pool@example.com";
+  const clientLicId = crypto.createHash("sha256").update(clientEmail).digest("hex");
+  const poolId = "bk-pool-cap-test-01";
+  const now = new Date(Date.now() - 4000);
+
+  const masterDb = testEnv.authenticatedContext("master_uid_pool_cap", {
+    email: masterEmail,
+    email_verified: true,
+  }).firestore();
+  const clientDb = testEnv.authenticatedContext("client_uid_pool_cap", {
+    email: clientEmail,
+    email_verified: true,
+  }).firestore();
+  const otherDb = testEnv.authenticatedContext("other_uid_pool_cap", {
+    email: otherEmail,
+    email_verified: true,
+  }).firestore();
+
+  const poolDoc = {
+    firebaseBackendLabel: "Pool Auto-BYOB 1",
+    firebaseProjectId: poolId,
+    firebaseApiKey: "AIzaSyPoolCapTestKey1234567890abcdef",
+    firebaseApplicationId: "1:123456789012:android:abcdef1234567890",
+    firebaseDatabaseId: "(default)",
+    firebaseWebClientId: "123456789012-web.apps.googleusercontent.com",
+    firebaseStorageBucket: `${poolId}.firebasestorage.app`,
+    firebaseGcmSenderId: "123456789012",
+    firebaseAppCheckDebugToken: "",
+    active: true,
+    autoAssignNewUsers: true,
+    firebasePlan: "SPARK",
+    maxTenants: 25,
+    assignedTenantsCount: 0,
+    priorityOrder: 1,
+    managedByEmail: masterEmail,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // 1. Master creates pool server with Spark capacity metadata -> SUCCEEDS
+  await assertSucceeds(masterDb.collection("byobServerPool").doc(poolId).set(poolDoc));
+
+  // 2. Master cannot set invalid plan tier or out-of-range maxTenants
+  await assertFails(
+    masterDb.collection("byobServerPool").doc(poolId).update({
+      firebasePlan: "UNLIMITED_FAKE",
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertFails(
+    masterDb.collection("byobServerPool").doc(poolId).update({
+      maxTenants: 0,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  // 3. Client WITHOUT a matching license pointing to poolId CANNOT increment counter
+  await assertFails(
+    clientDb.collection("byobServerPool").doc(poolId).update({
+      assignedTenantsCount: 1,
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // 4. Master (or self-registration) creates client's license bound to poolId
+  await assertSucceeds(
+    masterDb.collection("superUserLicenses").doc(clientLicId).set({
+      email: clientEmail,
+      displayName: "Toko Pool Test",
+      passwordHash: "a".repeat(64),
+      phone: "081234567890",
+      notes: "Auto-BYOB pool",
+      durationDays: 7,
+      expiresAtMillis: Date.now() + 7 * 86400000,
+      active: true,
+      managedByEmail: masterEmail,
+      allowedAppMode: "BOTH",
+      maxStaffAccounts: 0,
+      canExportBackup: true,
+      canUseCalculator: true,
+      suspendReason: "",
+      adminTag: "AUTO-7H",
+      firebaseBackendEnabled: true,
+      firebaseBackendLabel: poolDoc.firebaseBackendLabel,
+      firebaseProjectId: poolId,
+      firebaseApiKey: poolDoc.firebaseApiKey,
+      firebaseApplicationId: poolDoc.firebaseApplicationId,
+      firebaseDatabaseId: poolDoc.firebaseDatabaseId,
+      firebaseWebClientId: poolDoc.firebaseWebClientId,
+      firebaseStorageBucket: poolDoc.firebaseStorageBucket,
+      firebaseGcmSenderId: poolDoc.firebaseGcmSenderId,
+      firebaseAppCheckDebugToken: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 5. Bound client CANNOT tamper with maxTenants/firebasePlan or jump counter by +5
+  await assertFails(
+    clientDb.collection("byobServerPool").doc(poolId).update({
+      assignedTenantsCount: 5,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    clientDb.collection("byobServerPool").doc(poolId).update({
+      assignedTenantsCount: 1,
+      maxTenants: 500,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // 6. Bound client increments assignedTenantsCount by exactly +1 -> SUCCEEDS
+  await assertSucceeds(
+    clientDb.collection("byobServerPool").doc(poolId).update({
+      assignedTenantsCount: 1,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // 7. Unrelated user still CANNOT increment counter
+  await assertFails(
+    otherDb.collection("byobServerPool").doc(poolId).update({
+      assignedTenantsCount: 2,
+      updatedAt: new Date(Date.now() - 1200),
+    })
+  );
+
+  // 8. Master can update plan to BLAZE, maxTenants to 200, priorityOrder to 2 -> SUCCEEDS
+  await assertSucceeds(
+    masterDb.collection("byobServerPool").doc(poolId).update({
+      firebasePlan: "BLAZE",
+      maxTenants: 200,
+      priorityOrder: 2,
+      assignedTenantsCount: 1,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+
 
 
 
