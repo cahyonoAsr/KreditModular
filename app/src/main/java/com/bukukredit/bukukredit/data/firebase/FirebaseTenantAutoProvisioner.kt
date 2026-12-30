@@ -239,6 +239,38 @@ object FirebaseTenantAutoProvisioner {
     }
 
     /**
+     * Sanitizes a human-readable display name to satisfy Google Cloud Resource Manager v3 rules:
+     * 4 to 30 characters containing ONLY ASCII letters, digits, hyphens, single quotes, spaces,
+     * and exclamation points (rejecting `#`, `•`, `@`, `_`, parentheses, emoji, etc.).
+     */
+    fun sanitizeProjectDisplayName(rawName: String, fallbackProjectId: String = "bukukredit"): String {
+        val cleaned = rawName
+            .replace(Regex("[^A-Za-z0-9' !\\-]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('-')
+            .trim()
+            .take(30)
+            .trimEnd(' ', '-')
+        if (cleaned.length >= 4) return cleaned
+
+        val fallbackSlug = fallbackProjectId
+            .replace(Regex("[^A-Za-z0-9\\-]+"), "-")
+            .trim('-')
+            .ifBlank { "bukukredit" }
+        val combined = if (cleaned.isNotBlank()) {
+            "$cleaned $fallbackSlug"
+        } else {
+            "BukuKredit $fallbackSlug"
+        }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(30)
+            .trimEnd(' ', '-')
+        return if (combined.length >= 4) combined else "BukuKredit Server"
+    }
+
+    /**
      * Searches the authorized Google account for an existing ACTIVE `bk-<slug>-*` project (either
      * already attached to Firebase or a raw GCP project created on an earlier attempt before 403).
      */
@@ -356,7 +388,7 @@ object FirebaseTenantAutoProvisioner {
     ): Result<FirebaseProjectSummary> = withContext(Dispatchers.IO) {
         val token = accessToken.trim().removePrefix("Bearer ").trim()
         val cleanPid = projectId.trim().lowercase()
-        val cleanName = displayName.trim().ifBlank { cleanPid }.take(30)
+        val cleanName = sanitizeProjectDisplayName(displayName, cleanPid)
         if (token.length < 20) {
             return@withContext Result.failure(IllegalArgumentException("Token otorisasi Google Cloud belum siap."))
         }
@@ -466,7 +498,7 @@ object FirebaseTenantAutoProvisioner {
     ): Result<FirebaseProjectSummary> = withContext(Dispatchers.IO) {
         val token = accessToken.trim().removePrefix("Bearer ").trim()
         val cleanPid = projectId.trim().lowercase()
-        val cleanName = displayName.trim().ifBlank { cleanPid }.take(30)
+        val cleanName = sanitizeProjectDisplayName(displayName, cleanPid)
         if (token.length < 20) {
             return@withContext Result.failure(IllegalArgumentException("Token otorisasi Google Cloud belum siap."))
         }
@@ -495,7 +527,19 @@ object FirebaseTenantAutoProvisioner {
         if (crmRes.isSuccess) {
             val opName = runCatching { JSONObject(crmRes.body).optString("name") }.getOrDefault("")
             if (opName.isNotBlank()) {
-                pollGenericOperation("https://cloudresourcemanager.googleapis.com/v3/${opName.trimStart('/')}", token, maxAttempts = 15)
+                val opError = pollGenericOperationError(
+                    opUrl = "https://cloudresourcemanager.googleapis.com/v3/${opName.trimStart('/')}",
+                    token = token,
+                    maxAttempts = 18
+                )
+                if (!opError.isNullOrBlank()) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "Pembuatan proyek '$cleanPid' ditolak Google Cloud: $opError. " +
+                                "Coba ganti ID Proyek atau impor google-services.json (Mode Tanpa OAuth)."
+                        )
+                    )
+                }
             }
             // Brief settle pause so Owner IAM propagates before enabling APIs / attaching Firebase
             delay(1_500L)
@@ -1196,6 +1240,32 @@ object FirebaseTenantAutoProvisioner {
             }
         }
         return false
+    }
+
+    /**
+     * Polls a Google Cloud / Firebase Long-Running Operation and returns `null` when it completes
+     * cleanly (or times out without an explicit error), or returns the extracted error message if
+     * the operation finished with an `"error"` object (e.g. quota exceeded, ID already in use).
+     */
+    private suspend fun pollGenericOperationError(
+        opUrl: String,
+        token: String,
+        maxAttempts: Int = 15,
+        quotaProjectId: String? = null
+    ): String? {
+        repeat(maxAttempts) {
+            delay(1_200L)
+            val res = executeHttp("GET", opUrl, token, quotaProjectId = quotaProjectId, maxAttempts = 2)
+            if (res.isSuccess) {
+                val json = runCatching { JSONObject(res.body) }.getOrNull() ?: return@repeat
+                if (json.optBoolean("done", false)) {
+                    val errObj = json.optJSONObject("error") ?: return null
+                    val msg = errObj.optString("message").trim()
+                    return msg.ifBlank { extractGoogleApiError(res.body) }
+                }
+            }
+        }
+        return null
     }
 
     private suspend fun pollOperationForAppId(

@@ -1659,7 +1659,7 @@ fun SuperAdminControlsTab(
             license = SuperUserLicense(
                 id = "pool_new",
                 email = StaffAuthConstants.SUPER_USER_ID,
-                displayName = "Pool Auto-BYOB #${byobServerPool.size + 1}"
+                displayName = "Pool Auto-BYOB ${byobServerPool.size + 1}"
             ),
             isMutating = isMutating,
             byobPoolServers = byobServerPool,

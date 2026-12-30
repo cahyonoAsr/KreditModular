@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bukukredit.bukukredit.data.firebase.AutoByobRegistrationOrchestrator
 import com.bukukredit.bukukredit.data.firebase.FirebaseTenantAutoProvisioner
 import com.bukukredit.bukukredit.data.firebase.GoogleServicesJsonParser
 import com.bukukredit.bukukredit.data.firebase.TenantConnectionTestResult
@@ -216,8 +218,11 @@ fun TenantFirebaseBackendDialog(
             val result = FirebaseTenantAutoProvisioner.listAccessibleFirebaseProjects(cleanToken)
             isAuthorizingOrLoadingProjects = false
             result.onSuccess { list ->
-                discoveredProjects = list
-                if (list.isEmpty()) {
+                val filtered = list.filterNot {
+                    it.projectId.equals(AutoByobRegistrationOrchestrator.MASTER_PROJECT_ID, ignoreCase = true)
+                }
+                discoveredProjects = filtered
+                if (filtered.isEmpty()) {
                     showCreateProjectRow = true
                 }
             }.onFailure { err ->
@@ -234,6 +239,10 @@ fun TenantFirebaseBackendDialog(
     ) {
         if (isProvisioning || isMutating) return
         val cleanPid = targetProjectId.trim().lowercase()
+        if (cleanPid.equals(AutoByobRegistrationOrchestrator.MASTER_PROJECT_ID, ignoreCase = true)) {
+            projectDiscoveryError = "Proyek Server Utama ($cleanPid) tidak boleh dipakai sebagai server BYOB/Pool. Pilih proyek lain atau buat proyek baru."
+            return
+        }
         val cleanLbl = targetLabel.trim().ifBlank { license.displayName.ifBlank { cleanPid } }
         scope.launch {
             isProvisioning = true
@@ -353,7 +362,10 @@ fun TenantFirebaseBackendDialog(
             val createRes = FirebaseTenantAutoProvisioner.createNewFirebaseProject(
                 accessToken = cloudAccessToken,
                 projectId = cleanPid,
-                displayName = label.ifBlank { license.displayName.ifBlank { cleanPid } },
+                displayName = FirebaseTenantAutoProvisioner.sanitizeProjectDisplayName(
+                    rawName = label.ifBlank { license.displayName.ifBlank { cleanPid } },
+                    fallbackProjectId = cleanPid
+                ),
                 onStatus = { msg -> provisionStatusMessage = msg }
             )
             createRes.onSuccess { created ->
@@ -367,7 +379,16 @@ fun TenantFirebaseBackendDialog(
                 )
             }.onFailure { err ->
                 isProvisioning = false
-                projectDiscoveryError = err.localizedMessage ?: "Gagal membuat proyek baru."
+                showProjectPicker = true
+                showCreateProjectRow = true
+                val msg = err.localizedMessage ?: "Gagal membuat proyek baru."
+                if (msg.contains("already", ignoreCase = true) || msg.contains("409")) {
+                    newProjectIdInput = FirebaseTenantAutoProvisioner.suggestProjectId(
+                        clientLabelOrEmail = license.displayName.ifBlank { license.email },
+                        randomSuffix = Random.nextInt(1000, 9999).toString()
+                    )
+                }
+                projectDiscoveryError = msg
             }
         }
     }
@@ -565,11 +586,17 @@ fun TenantFirebaseBackendDialog(
             }
         },
         text = {
+            val dialogScrollState = rememberScrollState()
+            LaunchedEffect(showCreateProjectRow) {
+                if (showCreateProjectRow) {
+                    dialogScrollState.animateScrollTo(dialogScrollState.maxValue)
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(dialogScrollState),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // =========================================================================
@@ -652,32 +679,30 @@ fun TenantFirebaseBackendDialog(
                 }
 
                 // =========================================================================
-                // 1B. ONE-CLICK BRAND-NEW DEDICATED PROJECT CREATION (1 Akun = 1 Proyek Baru)
+                // 1B. ONE-CLICK BRAND-NEW DEDICATED / POOL PROJECT CREATION
                 // =========================================================================
-                if (!isPoolMode) {
-                    Button(
-                        onClick = { startOneClickFirebasePicker(autoCreateNewProject = true) },
-                        enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .testTag("byob_one_click_create_new_project_button")
-                    ) {
-                        Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isCurrentlyActiveByob) {
-                                "Buatkan Proyek BARU Otomatis (1 Klik)"
-                            } else {
-                                "Buat Proyek Firebase BARU Otomatis (1 Klik)"
-                            },
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                Button(
+                    onClick = { startOneClickFirebasePicker(autoCreateNewProject = true) },
+                    enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .testTag("byob_one_click_create_new_project_button")
+                ) {
+                    Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            isPoolMode -> "Buat Proyek Pool BARU Otomatis (1 Klik)"
+                            isCurrentlyActiveByob -> "Buatkan Proyek BARU Otomatis (1 Klik)"
+                            else -> "Buat Proyek Firebase BARU Otomatis (1 Klik)"
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 // =========================================================================
@@ -755,6 +780,24 @@ fun TenantFirebaseBackendDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+
+                // =========================================================================
+                // 3B. STANDALONE ERROR BANNER (visible even if project picker is closed)
+                // =========================================================================
+                if (!showProjectPicker && !isProvisioning && !projectDiscoveryError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = projectDiscoveryError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
                 }
 

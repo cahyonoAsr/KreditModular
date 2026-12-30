@@ -344,4 +344,35 @@ class MultiProjectByobTest {
         assertFalse(formatted.contains("HttpMetadata"))
         assertFalse(formatted.contains("cachePolicy"))
     }
+
+    @Test
+    fun autoProvisioner_sanitizesProjectDisplayNameForCloudResourceManager() {
+        val allowedPattern = Regex("^[A-Za-z0-9' !\\-]{4,30}$")
+
+        val poolName = FirebaseTenantAutoProvisioner.sanitizeProjectDisplayName("Pool Auto-BYOB #1", "bk-pool-1234")
+        assertEquals("Pool Auto-BYOB 1", poolName)
+        assertTrue(allowedPattern.matches(poolName))
+
+        val bulletName = FirebaseTenantAutoProvisioner.sanitizeProjectDisplayName(
+            "Rayan • Toko Kredit (Cabang 1)",
+            "bk-rayan-4821"
+        )
+        assertEquals("Rayan Toko Kredit Cabang 1", bulletName)
+        assertTrue(allowedPattern.matches(bulletName))
+
+        val tooShort = FirebaseTenantAutoProvisioner.sanitizeProjectDisplayName("ab", "bk-ab-1234")
+        assertTrue(tooShort.length in 4..30)
+        assertTrue(allowedPattern.matches(tooShort))
+
+        val onlySymbols = FirebaseTenantAutoProvisioner.sanitizeProjectDisplayName("### ••• @@@", "bk-klien-99")
+        assertTrue(onlySymbols.length in 4..30)
+        assertTrue(allowedPattern.matches(onlySymbols))
+
+        val tooLong = FirebaseTenantAutoProvisioner.sanitizeProjectDisplayName(
+            "Super Panjang Nama Toko Kredit Elektronik Sejahtera Cabang Utama #99",
+            "bk-toko-9999"
+        )
+        assertTrue(tooLong.length in 4..30)
+        assertTrue(allowedPattern.matches(tooLong))
+    }
 }
