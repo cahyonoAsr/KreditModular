@@ -13,6 +13,7 @@ on:
         type: choice
         options:
           - r8_apk
+          - arm64_release_apk
           - release_aab
           - all
       create_github_release:
@@ -50,7 +51,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-advanced-r8:
@@ -93,7 +94,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
 
       - name: Make scripts executable
-        run: chmod +x gradlew scripts/build-r8-advanced.sh
+        run: chmod +x gradlew scripts/build-r8-advanced.sh scripts/build-standalone-arm64-release.sh
 
       - name: Determine version & target
         id: meta
@@ -195,7 +196,7 @@ jobs:
 
       - name: Decode & verify optional Play Store release keystore
         id: relkey
-        if: steps.meta.outputs.build_target == 'release_aab' || steps.meta.outputs.build_target == 'all'
+        if: steps.meta.outputs.build_target == 'release_aab' || steps.meta.outputs.build_target == 'arm64_release_apk' || steps.meta.outputs.build_target == 'all'
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -215,8 +216,8 @@ jobs:
             echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
             echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
             echo "Release keystore restored & verified (alias=${KEY_ALIAS}, SHA-1=${SHA1}, SHA-256=${SHA256})."
-          elif [ "${{ steps.meta.outputs.build_target }}" = "release_aab" ]; then
-            echo "::error::RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_PASSWORD wajib diisi untuk target release_aab."
+          elif [ "${{ steps.meta.outputs.build_target }}" = "release_aab" ] || [ "${{ steps.meta.outputs.build_target }}" = "arm64_release_apk" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_PASSWORD wajib diisi untuk target ${{ steps.meta.outputs.build_target }}."
             exit 1
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
@@ -280,7 +281,16 @@ jobs:
             echo "::error::BYOB tenant_firestore.rules is out of sync with root firestore.rules!"
             exit 1
           fi
-          echo "Static security & BYOB parity guard passed."
+          if ! grep -q '^android\.enableR8\.fullMode=true' gradle.properties; then
+            echo "::error::android.enableR8.fullMode=true wajib aktif di gradle.properties!"
+            exit 1
+          fi
+          if ! grep -q '^android\.enableResourceOptimizations=true' gradle.properties; then
+            echo "::error::android.enableResourceOptimizations=true wajib aktif di gradle.properties!"
+            exit 1
+          fi
+          bash -n scripts/build-r8-advanced.sh scripts/build-standalone-arm64-release.sh
+          echo "Static security, R8 Full Mode & BYOB parity guard passed."
 
       - name: Run Unit Tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
@@ -296,7 +306,7 @@ jobs:
 
       - name: Run Optional Android Lint
         if: github.event_name == 'workflow_dispatch' && inputs.run_lint == true
-        run: ./gradlew :app:lintDebug --console=plain --stacktrace
+        run: ./gradlew :app:lintDebug --no-daemon --console=plain --stacktrace
 
       - name: Upload Optional Lint Report
         if: always() && github.event_name == 'workflow_dispatch' && inputs.run_lint == true
@@ -310,6 +320,15 @@ jobs:
       - name: Build & Verify Advanced R8 APK
         if: steps.meta.outputs.build_target == 'r8_apk' || steps.meta.outputs.build_target == 'all'
         run: ./scripts/build-r8-advanced.sh
+
+      - name: Build & Verify Standalone Release APK (arm64-v8a + R8 Full Mode)
+        if: steps.meta.outputs.build_target == 'arm64_release_apk' && steps.relkey.outputs.available == 'true'
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'upload' }}
+        run: ./scripts/build-standalone-arm64-release.sh
 
       - name: Build & Verify Signed Play Store Release AAB & APK
         if: (steps.meta.outputs.build_target == 'release_aab' || steps.meta.outputs.build_target == 'all') && steps.relkey.outputs.available == 'true'
@@ -376,6 +395,7 @@ jobs:
               echo "- **Release AAB/APK Signing SHA-1**: \`${{ steps.relkey.outputs.sha1 }}\`"
               echo "- **Release AAB/APK Signing SHA-256**: \`${{ steps.relkey.outputs.sha256 }}\`"
             fi
+            echo "- **R8 Engine**: Full Mode (\`android.enableR8.fullMode=true\`) + Resource Optimizations + ProGuard 5-pass"
             echo "- **BYOB Tenant Security Rules**: Terpasang & sinkron (\`assets/tenant_firestore.rules\` == \`firestore.rules\`)"
             echo ""
             echo "| Artefak | Ukuran | SHA-256 |"
@@ -390,6 +410,16 @@ jobs:
               SZ="$(du -h "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8-mapping.zip" | cut -f1)"
               MAP_LINES="$(wc -l < app/build/outputs/mapping/r8/mapping.txt 2>/dev/null | tr -d ' ' || echo 0)"
               echo "| \`BukuKredit-v${VER}-r8-mapping.zip\` | ${SZ} | arsip R8 (${MAP_LINES} baris mapping) |"
+            fi
+            if [ -f "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release.apk" ]; then
+              SZ="$(du -h "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release.apk" | cut -f1)"
+              DEX="$(unzip -l "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release.apk" | grep -cE 'classes[0-9]*\.dex$' || true)"
+              SHA="$(cut -d' ' -f1 "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release.apk.sha256")"
+              echo "| \`BukuKredit-v${VER}-arm64-v8a-release.apk\` | ${SZ} (${DEX} DEX) | \`${SHA}\` |"
+            fi
+            if [ -f "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release-mapping.zip" ]; then
+              SZ="$(du -h "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release-mapping.zip" | cut -f1)"
+              echo "| \`BukuKredit-v${VER}-arm64-v8a-release-mapping.zip\` | ${SZ} | arsip R8 arm64-v8a |"
             fi
             if [ -f "app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab" ]; then
               SZ="$(du -h "app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab" | cut -f1)"
@@ -418,6 +448,18 @@ jobs:
             app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk
             app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk.sha256
             app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-mapping.zip
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload Standalone arm64-v8a Release Artifacts
+        if: steps.meta.outputs.build_target == 'arm64_release_apk' && steps.relkey.outputs.available == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release
+          path: |
+            app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk
+            app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk.sha256
+            app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release-mapping.zip
           compression-level: 0
           retention-days: 30
 
@@ -454,6 +496,9 @@ jobs:
             "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk" \
             "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk.sha256" \
             "app/build/outputs/apk/r8/BukuKredit-v${VER}-r8-mapping.zip" \
+            "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release.apk" \
+            "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release.apk.sha256" \
+            "app/build/outputs/apk/release/BukuKredit-v${VER}-arm64-v8a-release-mapping.zip" \
             "app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab" \
             "app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab.sha256" \
             "app/build/outputs/bundle/release/BukuKredit-v${VER}-release-mapping.zip" \
@@ -471,7 +516,7 @@ jobs:
             echo "::error::Tidak ada artefak build yang ditemukan untuk diunggah ke GitHub Release."
             exit 1
           fi
-          NOTES_BODY="${CUSTOM_NOTES:-Rilis otomatis Advanced R8 BukuKredit ${TAG} (Build ${CODE}) — Multi-Project Firebase (BYOB) Tanpa Pengaturan Manual & Auto-Push 3 Aturan Super Admin.}"
+          NOTES_BODY="${CUSTOM_NOTES:-Rilis otomatis Advanced R8 Full Mode BukuKredit ${TAG} (Build ${CODE}) — Pool Auto-BYOB Overflow, Monitor Memori Database Utama, Mode Super Admin Baru, Keamanan & Optimasi Baterai/Kehalusan.}"
           if [ -n "${{ steps.dbgkey.outputs.sha1 }}" ]; then
             NOTES_BODY="${NOTES_BODY}"$'\n\n'"### Sertifikat APK R8 (Untuk Aturan 1 BYOB)"$'\n'"- **SHA-1**: \`${{ steps.dbgkey.outputs.sha1 }}\`"$'\n'"- **SHA-256**: \`${{ steps.dbgkey.outputs.sha256 }}\`"
           fi

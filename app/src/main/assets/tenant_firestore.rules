@@ -503,7 +503,28 @@ service cloud.firestore {
              data.firebaseAppCheckDebugToken is string && data.firebaseAppCheckDebugToken.size() <= 64 &&
              data.active is bool &&
              data.autoAssignNewUsers is bool &&
+             (!('firebasePlan' in data) || data.firebasePlan in ['SPARK', 'BLAZE']) &&
+             (!('maxTenants' in data) || (data.maxTenants is int && data.maxTenants >= 1 && data.maxTenants <= 5000)) &&
+             (!('assignedTenantsCount' in data) || (data.assignedTenantsCount is int && data.assignedTenantsCount >= 0 && data.assignedTenantsCount <= 50000)) &&
+             (!('priorityOrder' in data) || (data.priorityOrder is int && data.priorityOrder >= 1 && data.priorityOrder <= 1000)) &&
              data.managedByEmail is string && data.managedByEmail == 'saputragadel@gmail.com';
+    }
+
+    function canIncrementByobPoolAssignedCount(poolId) {
+      let licPath = /databases/$(database)/documents/superUserLicenses/$(expectedLicenseIdForCaller());
+      return hasVerifiedEmail() &&
+             !isMasterOwner() &&
+             existing().active == true &&
+             existing().autoAssignNewUsers == true &&
+             exists(licPath) &&
+             get(licPath).data.get('firebaseBackendEnabled', false) == true &&
+             get(licPath).data.get('firebaseProjectId', '') == poolId &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['assignedTenantsCount', 'updatedAt']) &&
+             incoming().assignedTenantsCount is int &&
+             incoming().assignedTenantsCount == existing().get('assignedTenantsCount', 0) + 1 &&
+             incoming().assignedTenantsCount <= 50000 &&
+             incoming().updatedAt is timestamp &&
+             incoming().updatedAt <= request.time;
     }
 
     function matchesApprovedByobPoolServer(data) {
@@ -698,6 +719,18 @@ service cloud.firestore {
              (!('expiryWarningDays' in data) || (data.expiryWarningDays is int && data.expiryWarningDays >= 1 && data.expiryWarningDays <= 30)) &&
              (!('autoReplyEnabled' in data) || data.autoReplyEnabled is bool) &&
              (!('autoReplyMessage' in data) || (data.autoReplyMessage is string && data.autoReplyMessage.size() <= 500));
+    }
+
+    function isValidMasterPrivateSetting(data) {
+      return data.enabled is bool &&
+             data.webhookUrl is string && data.webhookUrl.size() <= 512 &&
+             (
+               data.webhookUrl == '' ||
+               data.webhookUrl.matches('^https://script\\.google\\.com/macros/[^\\s]*/exec[^\\s]*$') ||
+               data.webhookUrl.matches('^https://script\\.googleusercontent\\.com/[^\\s]*$')
+             ) &&
+             data.webhookSecret is string && data.webhookSecret.size() <= 128 &&
+             data.managedByEmail is string && data.managedByEmail == 'saputragadel@gmail.com';
     }
 
     function isValidSuperUserRenewal(data) {
@@ -1543,25 +1576,32 @@ service cloud.firestore {
                          'firebaseBackendLabel', 'firebaseProjectId', 'firebaseApiKey',
                          'firebaseApplicationId', 'firebaseDatabaseId', 'firebaseWebClientId',
                          'firebaseStorageBucket', 'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
-                         'active', 'autoAssignNewUsers', 'managedByEmail',
+                         'active', 'autoAssignNewUsers', 'firebasePlan', 'maxTenants',
+                         'assignedTenantsCount', 'priorityOrder', 'managedByEmail',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
 
-      allow update: if isMasterOwner() &&
-                       isValidId(poolId) &&
-                       isValidByobPoolServer(incoming(), poolId) &&
-                       incoming().firebaseProjectId == existing().firebaseProjectId &&
-                       incoming().managedByEmail == existing().managedByEmail &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'firebaseBackendLabel', 'firebaseApiKey', 'firebaseApplicationId',
-                         'firebaseDatabaseId', 'firebaseWebClientId', 'firebaseStorageBucket',
-                         'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
-                         'active', 'autoAssignNewUsers', 'updatedAt'
-                       ]);
+      allow update: if isValidId(poolId) &&
+                       (
+                         (
+                           isMasterOwner() &&
+                           isValidByobPoolServer(incoming(), poolId) &&
+                           incoming().firebaseProjectId == existing().firebaseProjectId &&
+                           incoming().managedByEmail == existing().managedByEmail &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'firebaseBackendLabel', 'firebaseApiKey', 'firebaseApplicationId',
+                             'firebaseDatabaseId', 'firebaseWebClientId', 'firebaseStorageBucket',
+                             'firebaseGcmSenderId', 'firebaseAppCheckDebugToken',
+                             'active', 'autoAssignNewUsers', 'firebasePlan', 'maxTenants',
+                             'assignedTenantsCount', 'priorityOrder', 'updatedAt'
+                           ])
+                         ) ||
+                         canIncrementByobPoolAssignedCount(poolId)
+                       );
 
       allow delete: if isMasterOwner() && isValidId(poolId);
     }
@@ -1772,6 +1812,39 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isMasterOwner() && isValidId(configId);
+    }
+
+    // Strictly private Master Owner settings (e.g., Google Apps Script email forwarder URL/secret).
+    // Zero read/write access for any non-Master or unauthenticated user.
+    match /masterPrivateSettings/{settingId} {
+      allow get: if isMasterOwner() && isValidId(settingId);
+      allow list: if isMasterOwner();
+
+      allow create: if isMasterOwner() &&
+                       isValidId(settingId) &&
+                       isValidMasterPrivateSetting(incoming()) &&
+                       incoming().keys().hasAll([
+                         'enabled', 'webhookUrl', 'webhookSecret', 'managedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'enabled', 'webhookUrl', 'webhookSecret', 'managedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isMasterOwner() &&
+                       isValidId(settingId) &&
+                       isValidMasterPrivateSetting(incoming()) &&
+                       incoming().managedByEmail == existing().managedByEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'enabled', 'webhookUrl', 'webhookSecret', 'updatedAt'
+                       ]);
+
+      allow delete: if isMasterOwner() && isValidId(settingId);
     }
 
     // Super User rental extension requests with payment proof photo reviewed exclusively by saputragadel@gmail.com

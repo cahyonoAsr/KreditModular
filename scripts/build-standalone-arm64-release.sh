@@ -39,6 +39,16 @@ if ! cmp -s "firestore.rules" "app/src/main/assets/tenant_firestore.rules"; then
 fi
 echo "==> Verifikasi sinkronisasi aturan BYOB (firestore.rules == assets/tenant_firestore.rules): OK"
 
+if ! grep -q '^android\.enableR8\.fullMode=true' gradle.properties; then
+  echo "ERROR: android.enableR8.fullMode=true tidak aktif di gradle.properties!" >&2
+  exit 1
+fi
+if ! grep -q '^android\.enableResourceOptimizations=true' gradle.properties; then
+  echo "ERROR: android.enableResourceOptimizations=true tidak aktif di gradle.properties!" >&2
+  exit 1
+fi
+echo "==> Verifikasi R8 Full Mode & Resource Optimizations (gradle.properties): AKTIF"
+
 GRADLE_ARGS=(-PenableArm64ApkSplit=true --console=plain --stacktrace)
 if [[ "${CI:-}" == "true" ]]; then
   GRADLE_ARGS+=(--no-daemon)

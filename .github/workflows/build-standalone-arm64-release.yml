@@ -36,7 +36,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-standalone-arm64-release:
@@ -204,7 +204,16 @@ jobs:
             echo "::error::BYOB tenant_firestore.rules is out of sync with root firestore.rules!"
             exit 1
           fi
-          echo "Static security & BYOB parity guard passed."
+          if ! grep -q '^android\.enableR8\.fullMode=true' gradle.properties; then
+            echo "::error::android.enableR8.fullMode=true wajib aktif di gradle.properties!"
+            exit 1
+          fi
+          if ! grep -q '^android\.enableResourceOptimizations=true' gradle.properties; then
+            echo "::error::android.enableResourceOptimizations=true wajib aktif di gradle.properties!"
+            exit 1
+          fi
+          bash -n scripts/build-standalone-arm64-release.sh
+          echo "Static security, R8 Full Mode & BYOB parity guard passed."
 
       - name: Run Unit Tests
         if: github.event_name != 'workflow_dispatch' || inputs.run_unit_tests == true
@@ -228,7 +237,7 @@ jobs:
           {
             echo "## BukuKredit Standalone Release APK (arm64-v8a • BYOB Ready) — v${VER} (Build ${CODE})"
             echo ""
-            echo "- **Konfigurasi**: Release Build + ABI Split (\`arm64-v8a\` only) + R8 Full Shrinking + Resource Shrinking + BYOB Multi-Project + Official Signing Key"
+            echo "- **Konfigurasi**: Release Build + ABI Split (\`arm64-v8a\` only) + R8 Full Mode + Resource Optimizations + BYOB Multi-Project + Official Signing Key"
             echo "- **Signing SHA-1**: \`${{ steps.relkey.outputs.sha1 }}\`"
             echo "- **Signing SHA-256**: \`${{ steps.relkey.outputs.sha256 }}\`"
             echo ""

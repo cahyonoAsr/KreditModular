@@ -18,7 +18,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   static-analysis-and-security:
@@ -109,7 +109,16 @@ jobs:
             echo "ERROR: app/src/main/assets/tenant_firestore.rules is out of sync with firestore.rules!"
             exit 1
           fi
-          echo "Security, Play Policy & BYOB parity static guard passed."
+          if ! grep -q '^android\.enableR8\.fullMode=true' gradle.properties; then
+            echo "ERROR: android.enableR8.fullMode=true must remain enabled in gradle.properties!"
+            exit 1
+          fi
+          if ! grep -q '^android\.enableResourceOptimizations=true' gradle.properties; then
+            echo "ERROR: android.enableResourceOptimizations=true must remain enabled in gradle.properties!"
+            exit 1
+          fi
+          bash -n scripts/build-r8-advanced.sh scripts/build-standalone-arm64-release.sh
+          echo "Security, Play Policy, R8 Full Mode & BYOB parity static guard passed."
 
       - name: Run Unit Tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
