@@ -1498,7 +1498,9 @@ private fun AutoRebuildDeletedDatabaseScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -1709,7 +1711,9 @@ private fun TenantAutoConnectingScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(

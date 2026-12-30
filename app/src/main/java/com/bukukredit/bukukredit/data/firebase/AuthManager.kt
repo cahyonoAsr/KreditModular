@@ -297,7 +297,7 @@ object AuthManager {
                 return pendingRes.user
             }
         }
-        val providerBuilder = OAuthProvider.newBuilder("google.com")
+        val providerBuilder = OAuthProvider.newBuilder("google.com", auth)
             .setScopes(listOf("email", "profile"))
             .addCustomParameter("prompt", "select_account")
         val cleanHint = loginHintEmail?.trim()?.lowercase().orEmpty()
@@ -669,9 +669,13 @@ object AuthManager {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Tenant interactive Google Sign-In failed: ${e.message}", e)
+                val targetProject = tenantAuth.app.options.projectId.orEmpty()
                 onAuthError(
-                    "Gagal menyambungkan server Firebase tujuan: ${e.localizedMessage ?: e.javaClass.simpleName}. " +
-                        "Anda dapat mencoba tombol 'Sambungkan via Browser Google' di bawah."
+                    formatTenantAuthError(
+                        rawMessage = e.localizedMessage ?: e.message ?: e.javaClass.simpleName,
+                        projectId = targetProject,
+                        usedBrowserOAuth = false
+                    )
                 )
             }
         }
@@ -679,7 +683,9 @@ object AuthManager {
 
     /**
      * Web OAuth Google Sign-In directly targeting a secondary BYOB tenant FirebaseAuth.
-     * Works reliably even if the tenant project hasn't registered the APK's SHA-1 fingerprint yet.
+     * Uses `OAuthProvider.newBuilder("google.com", tenantAuth)` so Firebase routes the OAuth
+     * redirect URI to `<tenant-project>.firebaseapp.com/__/auth/handler` instead of Master's
+     * default auth domain (which previously caused HTTP 401 `unauthorized_client`).
      */
     fun signInTenantWithWebOAuth(
         context: Context,
@@ -696,6 +702,7 @@ object AuthManager {
             return
         }
         val cleanExpected = loginHintEmail.trim().lowercase()
+        val targetProject = tenantAuth.app.options.projectId.orEmpty()
         scope.launch {
             try {
                 val pendingTask = tenantAuth.pendingAuthResult
@@ -703,7 +710,7 @@ object AuthManager {
                     runCatching { pendingTask.await() }.getOrNull()?.user
                 } else null
                 val user = pendingUser ?: run {
-                    val providerBuilder = OAuthProvider.newBuilder("google.com")
+                    val providerBuilder = OAuthProvider.newBuilder("google.com", tenantAuth)
                         .setScopes(listOf("email", "profile"))
                     if (cleanExpected.contains("@") && cleanExpected.length >= 5) {
                         providerBuilder.addCustomParameter("login_hint", cleanExpected)
@@ -734,11 +741,59 @@ object AuthManager {
                 if (isWebOAuthCancelled(e)) {
                     onAuthCancelled()
                 } else {
-                    Log.e(TAG, "Tenant Web OAuth failed: ${e.message}", e)
+                    Log.e(TAG, "Tenant Web OAuth failed for $targetProject: ${e.message}", e)
                     onAuthError(
-                        "Gagal verifikasi server Firebase tujuan: ${e.localizedMessage ?: e.javaClass.simpleName}. " +
-                            "Pastikan penyedia login Google (Authentication -> Sign-in method -> Google) sudah diaktifkan di Firebase Console klien."
+                        formatTenantAuthError(
+                            rawMessage = e.localizedMessage ?: e.message ?: e.javaClass.simpleName,
+                            projectId = targetProject,
+                            usedBrowserOAuth = true
+                        )
                     )
+                }
+            }
+        }
+    }
+
+    internal fun formatTenantAuthError(
+        rawMessage: String?,
+        projectId: String,
+        usedBrowserOAuth: Boolean
+    ): String {
+        val raw = rawMessage.orEmpty().trim()
+        val lower = raw.lowercase()
+        val projectLabel = projectId.trim().ifBlank { "proyek tujuan" }
+        val sanitizedDetail = raw
+            .replace(Regex("httpMetadata:.*", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(180)
+
+        return when {
+            lower.contains("unauthorized_client") || lower.contains("status=401") -> {
+                "Verifikasi OAuth Google di proyek '$projectLabel' ditolak (401 unauthorized_client). " +
+                    "Coba ketuk 'Lanjutkan dengan Google' di bawah, atau buka Firebase Console proyek '$projectLabel' → Authentication → Sign-in method → aktifkan & simpan Google."
+            }
+            lower.contains("operation_not_allowed") || lower.contains("operation-not-allowed") -> {
+                "Login Google belum diaktifkan pada proyek '$projectLabel'. " +
+                    "Buka Firebase Console '$projectLabel' → Authentication → Sign-in method → aktifkan Google."
+            }
+            lower.contains("api_key_invalid") || lower.contains("api key not valid") || lower.contains("project_not_found") -> {
+                "Konfigurasi API Key / proyek Firebase '$projectLabel' tidak ditemukan atau sudah berubah."
+            }
+            lower.contains("access_denied") || lower.contains("unverified") || lower.contains("disetujui developer") -> {
+                "Akses login Browser Google dibatasi sementara pada proyek '$projectLabel'. " +
+                    "Gunakan tombol 'Lanjutkan dengan Google' di bawah."
+            }
+            else -> {
+                val hint = if (usedBrowserOAuth) {
+                    "Pastikan login Google aktif di Firebase Console '$projectLabel'."
+                } else {
+                    "Anda dapat mencoba tombol 'Sambungkan via Browser Google' di bawah."
+                }
+                if (sanitizedDetail.isNotBlank()) {
+                    "Gagal menyambungkan server '$projectLabel': $sanitizedDetail. $hint"
+                } else {
+                    "Gagal menyambungkan server '$projectLabel'. $hint"
                 }
             }
         }

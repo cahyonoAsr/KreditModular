@@ -325,4 +325,23 @@ class MultiProjectByobTest {
         assertFalse(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId("INVALID_UPPER"))
         assertFalse(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId("ab"))
     }
+
+    @Test
+    fun authManager_formatsTenantUnauthorizedClientErrorCleanlyWithoutRawHttpMetadata() {
+        val raw = "The supplied auth credential is incorrect, malformed or has expired. " +
+            "[ Error getting access token from google.com, OAuth2 redirect uri is: " +
+            "https://imperial-signer-281009.firebaseapp.com/__/auth/handler, response: " +
+            "OAuth2TokenResponse{params: error=unauthorized_client&error_description=Unauthorized, " +
+            "httpMetadata: HttpMetadata{status=401, cachePolicy=NO_CACHE, headers=HTTP/1.1 200 OK}} ]"
+
+        val formatted = AuthManager.formatTenantAuthError(
+            rawMessage = raw,
+            projectId = "bukukredit-eb975",
+            usedBrowserOAuth = true
+        )
+        assertTrue(formatted.contains("bukukredit-eb975"))
+        assertTrue(formatted.contains("401 unauthorized_client"))
+        assertFalse(formatted.contains("HttpMetadata"))
+        assertFalse(formatted.contains("cachePolicy"))
+    }
 }
