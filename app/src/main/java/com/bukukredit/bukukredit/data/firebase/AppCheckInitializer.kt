@@ -181,6 +181,17 @@ private fun readRuntimeSigningSha256(context: Context): String {
     }.getOrDefault("")
 }
 
+fun warmRuntimeSigningSha256(context: Context) {
+    val appCtx = context.applicationContext
+    if (AppCheckState.runtimeSigningSha256.isBlank()) {
+        val sha256 = readRuntimeSigningSha256(appCtx)
+        if (sha256.isNotBlank()) {
+            AppCheckState.runtimeSigningSha256 = sha256
+            AppCheckState.publishSnapshot()
+        }
+    }
+}
+
 /**
  * Configures Firebase App Check before any Firebase operation (AI Logic, Firestore, Auth).
  * Must be invoked as the first call in MainActivity.onCreate() after super.onCreate(),
@@ -193,9 +204,6 @@ private fun readRuntimeSigningSha256(context: Context): String {
 fun configureAppCheck(context: Context, intent: Intent? = null) {
     val appCtx = context.applicationContext
     AppCheckState.appContextRef = appCtx
-    if (AppCheckState.runtimeSigningSha256.isBlank()) {
-        AppCheckState.runtimeSigningSha256 = readRuntimeSigningSha256(appCtx)
-    }
     try {
         // 1. Ensure FirebaseApp is initialized
         if (FirebaseApp.getApps(appCtx).isEmpty()) {
@@ -220,9 +228,9 @@ fun configureAppCheck(context: Context, intent: Intent? = null) {
             } else {
                 if (!rawManualToken.isNullOrEmpty()) {
                     // Clean up legacy invalid/non-UUID token (e.g., accidentally pasted FCM token)
-                    metaPrefs.edit().remove(META_MANUAL_DEBUG_TOKEN).commit()
-                    debugPrefs.edit().clear().commit()
-                    tokenPrefs.edit().clear().commit()
+                    metaPrefs.edit().remove(META_MANUAL_DEBUG_TOKEN).apply()
+                    debugPrefs.edit().clear().apply()
+                    tokenPrefs.edit().clear().apply()
                     Log.w(TAG, "Removed invalid non-UUID manual App Check debug token from preferences.")
                 }
                 null
@@ -233,15 +241,16 @@ fun configureAppCheck(context: Context, intent: Intent? = null) {
                 // Case 1: Fresh debug token provided via launch Intent (AI Studio Streaming Emulator / CI)
                 !intentToken.isNullOrEmpty() -> {
                     val previousSecret = debugPrefs.getString(DEBUG_SECRET_KEY, null)?.trim()
-                    // CRITICAL: MUST use synchronous commit() BEFORE FirebaseAppCheck.getInstance().
+                    // apply() updates the in-memory SharedPreferences map immediately for FirebaseAppCheck
+                    // in this process without blocking MainActivity.onCreate() on a disk fsync.
                     debugPrefs.edit()
                         .putString(DEBUG_SECRET_KEY, intentToken)
-                        .commit()
+                        .apply()
                     metaPrefs.edit()
                         .putString(META_VERIFIED_DEBUG_TOKEN, intentToken)
-                        .commit()
+                        .apply()
                     if (previousSecret != intentToken) {
-                        tokenPrefs.edit().clear().commit()
+                        tokenPrefs.edit().clear().apply()
                     }
 
                     val appCheck = FirebaseAppCheck.getInstance()
@@ -255,18 +264,17 @@ fun configureAppCheck(context: Context, intent: Intent? = null) {
                     AppCheckState.activeManualDebugToken = ""
                     AppCheckState.isInitialized = true
                     AppCheckState.providerMode = "Debug Attestation Aktif (Emulator)"
-                    Log.d(TAG, "App Check debug secret configured synchronously from Intent.")
+                    Log.d(TAG, "App Check debug secret configured from Intent.")
                 }
 
                 // Case 2: Valid manual UUID debug token explicitly saved by user on physical phone (Debug APK)
                 !validManualToken.isNullOrEmpty() -> {
                     val previousSecret = debugPrefs.getString(DEBUG_SECRET_KEY, null)?.trim()
-                    // CRITICAL: MUST use synchronous commit() BEFORE FirebaseAppCheck.getInstance().
                     debugPrefs.edit()
                         .putString(DEBUG_SECRET_KEY, validManualToken)
-                        .commit()
+                        .apply()
                     if (previousSecret != validManualToken) {
-                        tokenPrefs.edit().clear().commit()
+                        tokenPrefs.edit().clear().apply()
                     }
 
                     val appCheck = FirebaseAppCheck.getInstance()
@@ -287,7 +295,7 @@ fun configureAppCheck(context: Context, intent: Intent? = null) {
                 !previouslyVerifiedToken.isNullOrEmpty() -> {
                     debugPrefs.edit()
                         .putString(DEBUG_SECRET_KEY, previouslyVerifiedToken)
-                        .commit()
+                        .apply()
 
                     val appCheck = FirebaseAppCheck.getInstance()
                     appCheck.setTokenAutoRefreshEnabled(true)
@@ -308,8 +316,8 @@ fun configureAppCheck(context: Context, intent: Intent? = null) {
                     val siteKey = resolveRecaptchaSiteKey(appCtx)
                     if (siteKey.isNotBlank()) {
                         if (debugPrefs.contains(DEBUG_SECRET_KEY)) {
-                            debugPrefs.edit().clear().commit()
-                            tokenPrefs.edit().clear().commit()
+                            debugPrefs.edit().clear().apply()
+                            tokenPrefs.edit().clear().apply()
                         }
 
                         val appCheck = FirebaseAppCheck.getInstance()

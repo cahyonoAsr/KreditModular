@@ -34,8 +34,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
@@ -49,7 +51,9 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -449,9 +453,10 @@ fun DashboardScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. TOPMOST ITEM: Ultra-slim search-bar-style balance pill with tiny "Total Belum Lunas" label above amount
+            // 1. TOPMOST ITEM: Compact balance pill — merges Masa Aktif seamlessly on non-master Super User client accounts
             val heroBorder = if (hasCrystalBlur) null else cardBorderForAppearance(appearance)
             val heroPillShape = RoundedCornerShape(999.dp)
+            val showIntegratedLicense = !data.isMasterGoogleOwner && ownLicense != null
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -481,35 +486,155 @@ fun DashboardScreen(
                 contentAlignment = Alignment.Center
             ) {
                 HeroShimmerOverlay(modifier = Modifier.matchParentSize())
-                Column(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = "Total Belum Lunas",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            letterSpacing = 0.4.sp
-                        ),
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f),
-                        maxLines = 1
-                    )
-                    AnimatedRupiahText(
-                        targetAmount = data.totalOutstandingReceivables,
-                        masked = appearance.hideBalancesOnDashboard,
-                        formatter = FormatUtils::formatRupiah,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 19.sp,
-                            lineHeight = 22.sp,
-                            letterSpacing = 0.3.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = JetBrainsMonoFontFamily
-                    )
+                if (showIntegratedLicense && ownLicense != null) {
+                    val nowMillis = System.currentTimeMillis()
+                    val isExpired = ownLicense.isExpired(nowMillis)
+                    val remainingDays = ownLicense.remainingDaysCeil(nowMillis)
+                    val safeWarningDays = (data.superUserBillingConfig?.expiryWarningDays ?: 3).coerceIn(1, 30)
+                    val (statusText, statusTint, statusIcon) = when {
+                        !ownLicense.active -> Triple("Nonaktif", LedgerTokens.OutflowRed, Icons.Rounded.Block)
+                        isExpired -> Triple("Habis", LedgerTokens.OutflowRed, Icons.Rounded.TimerOff)
+                        remainingDays <= safeWarningDays -> Triple("Sisa ${remainingDays}h", LedgerTokens.DueSoonAmber, Icons.Rounded.Schedule)
+                        else -> Triple("$remainingDays Hari", LedgerTokens.InflowGreen, Icons.Rounded.CheckCircle)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = "Total Belum Lunas",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    letterSpacing = 0.35.sp
+                                ),
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            AnimatedRupiahText(
+                                targetAmount = data.totalOutstandingReceivables,
+                                masked = appearance.hideBalancesOnDashboard,
+                                formatter = FormatUtils::formatRupiah,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 18.sp,
+                                    lineHeight = 21.sp,
+                                    letterSpacing = 0.2.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = JetBrainsMonoFontFamily
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(26.dp)
+                                .background(MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenRenewalSheet)
+                                .testTag("non_master_super_user_active_period_banner"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(0.8.dp, statusTint.copy(alpha = 0.34f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = statusIcon,
+                                        contentDescription = "Masa Aktif Super User",
+                                        tint = statusTint,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                                    ) {
+                                        Text(
+                                            text = statusText,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                lineHeight = 11.5.sp
+                                            ),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = statusTint,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = if (!ownLicense.active || isExpired) {
+                                                "Perpanjang"
+                                            } else {
+                                                "s/d ${FormatUtils.formatDate(ownLicense.expiresAtMillis)}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 8.5.sp,
+                                                lineHeight = 10.sp
+                                            ),
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "Total Belum Lunas",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                letterSpacing = 0.4.sp
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.84f),
+                            maxLines = 1
+                        )
+                        AnimatedRupiahText(
+                            targetAmount = data.totalOutstandingReceivables,
+                            masked = appearance.hideBalancesOnDashboard,
+                            formatter = FormatUtils::formatRupiah,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 19.sp,
+                                lineHeight = 22.sp,
+                                letterSpacing = 0.3.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = JetBrainsMonoFontFamily
+                        )
+                    }
                 }
             }
 
@@ -830,14 +955,7 @@ fun DashboardScreen(
                 }
             }
 
-            // 8. Masa Aktif Super User Banner (non-master Google accounts)
-            if (!data.isMasterGoogleOwner && ownLicense != null) {
-                SuperUserActivePeriodBanner(
-                    license = ownLicense,
-                    warningDays = (data.superUserBillingConfig?.expiryWarningDays ?: 3).coerceIn(1, 30),
-                    onRenewClick = onOpenRenewalSheet
-                )
-            }
+            // (Masa Aktif Super User sekarang terintegrasi ringkas di pill atas bersama Total Belum Lunas)
         }
     }
 

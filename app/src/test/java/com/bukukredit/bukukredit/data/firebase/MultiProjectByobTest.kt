@@ -294,4 +294,35 @@ class MultiProjectByobTest {
         assertTrue(FirestoreDatabaseAutoRecovery.isDeletedProjectOrAuthError("API_KEY_INVALID: API key not valid"))
         assertFalse(FirestoreDatabaseAutoRecovery.isDeletedProjectOrAuthError("Network timeout"))
     }
+
+    @Test
+    fun autoProvisioner_buildsPrefixAndParsesCloudResourceManagerSearchResults() {
+        assertEquals("bk-rayan-hadi-", FirebaseTenantAutoProvisioner.projectIdPrefixFor("Rayan Hadi"))
+        assertEquals("bk-rayanhadisaput-", FirebaseTenantAutoProvisioner.projectIdPrefixFor("rayanhadisaputra@gmail.com"))
+
+        val sampleCrmSearch = """
+            {
+              "projects": [
+                {"name": "projects/987654321", "projectId": "bk-rayan-4821", "displayName": "Rayan Kredit", "state": "ACTIVE"},
+                {"name": "projects/111222333", "projectId": "bk-rayan-1111", "displayName": "Old Deleted", "state": "DELETE_REQUESTED"},
+                {"name": "projects/444555666", "projectId": "bk-rayan-2200", "displayName": "Rayan Backup", "state": "ACTIVE"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = FirebaseTenantAutoProvisioner.parseCloudResourceManagerProjectsSearch(sampleCrmSearch)
+        assertEquals(2, parsed.size)
+        assertEquals("bk-rayan-2200", parsed[0].projectId)
+        assertEquals("444555666", parsed[0].projectNumber)
+        assertEquals("bk-rayan-4821", parsed[1].projectId)
+        assertEquals("987654321", parsed[1].projectNumber)
+    }
+
+    @Test
+    fun autoByobOrchestrator_allowsManualAndAutoClientProjectsWhileBlockingMaster() {
+        assertTrue(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId("bk-rayan-4821"))
+        assertTrue(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId("toko-rayan-kredit-2026"))
+        assertFalse(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId(AutoByobRegistrationOrchestrator.MASTER_PROJECT_ID))
+        assertFalse(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId("INVALID_UPPER"))
+        assertFalse(AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId("ab"))
+    }
 }

@@ -901,7 +901,9 @@ fun SuperAdminControlsTab(
     var showMasterSecurityDialog by remember { mutableStateOf(false) }
     var showByobGuideDialog by remember { mutableStateOf(false) }
     var showBatchCreateByobDialog by remember { mutableStateOf(false) }
+    var showAddPoolServerDialog by remember { mutableStateOf(false) }
     val pendingDedicatedCount = unassignedByobLicenses.size.coerceAtLeast(unassignedByobLicenseCount)
+    val activePoolCount = remember(byobServerPool) { byobServerPool.count { it.isReadyForAutoAssign() } }
     val listState = rememberLazyListState()
     BindScrollPerformanceGate(listState)
 
@@ -1014,6 +1016,146 @@ fun SuperAdminControlsTab(
                                 text = "Buatkan Manual via Kuota Admin ($pendingDedicatedCount Akun)",
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                    // Pool Server Auto-BYOB (Works 100% even while OAuth Consent Screen is still in Testing!)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (activePoolCount > 0) LedgerTokens.InflowGreen.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = if (activePoolCount > 0) LedgerTokens.InflowGreen else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pool Auto-BYOB (Jalan di Status Testing)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (activePoolCount > 0) {
+                                            "$activePoolCount server aktif • Pendaftar baru & klien otomatis BYOB tanpa OAuth klien"
+                                        } else {
+                                            "Tambah 1 server di sini agar semua pendaftar baru langsung BYOB walau OAuth masih Testing (belum Public)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            byobServerPool.forEach { poolServer ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = poolServer.firebaseBackendLabel.ifBlank { poolServer.firebaseProjectId },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = poolServer.firebaseProjectId,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Switch(
+                                            checked = poolServer.active && poolServer.autoAssignNewUsers,
+                                            enabled = !isMutating,
+                                            onCheckedChange = { checked ->
+                                                onToggleByobPoolServer(poolServer, checked)
+                                            },
+                                            modifier = Modifier.testTag("sa_pool_toggle_${poolServer.firebaseProjectId}")
+                                        )
+                                        IconButton(
+                                            onClick = { onDeleteByobPoolServer(poolServer) },
+                                            enabled = !isMutating,
+                                            modifier = Modifier.testTag("sa_pool_delete_${poolServer.firebaseProjectId}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Hapus server pool ${poolServer.firebaseProjectId}",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            FilledTonalButton(
+                                onClick = { showAddPoolServerDialog = true },
+                                enabled = !isMutating,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sa_controls_add_byob_pool_button")
+                            ) {
+                                Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (byobServerPool.isEmpty()) {
+                                        "Tambah Server Pool Auto-BYOB (1 Klik)"
+                                    } else {
+                                        "Tambah Server Pool Lainnya"
+                                    },
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            if (activePoolCount > 0 && unassignedByobLicenses.isNotEmpty()) {
+                                Button(
+                                    onClick = { onAutoAssignPoolToExistingUsers {} },
+                                    enabled = !isMutating,
+                                    colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("sa_controls_apply_pool_existing_button")
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Terapkan Pool ke ${unassignedByobLicenses.size} Akun Belum BYOB",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1512,6 +1654,30 @@ fun SuperAdminControlsTab(
         )
     }
 
+    if (showAddPoolServerDialog) {
+        TenantFirebaseBackendDialog(
+            license = SuperUserLicense(
+                id = "pool_new",
+                email = StaffAuthConstants.SUPER_USER_ID,
+                displayName = "Pool Auto-BYOB #${byobServerPool.size + 1}"
+            ),
+            isMutating = isMutating,
+            byobPoolServers = byobServerPool,
+            isPoolMode = true,
+            onDismiss = { showAddPoolServerDialog = false },
+            onOpenGuide = {
+                showAddPoolServerDialog = false
+                showByobGuideDialog = true
+            },
+            onSaveBackend = { cfg, _, done ->
+                onUpsertByobPoolServer(cfg) {
+                    done()
+                    showAddPoolServerDialog = false
+                }
+            }
+        )
+    }
+
     if (showByobGuideDialog) {
         ByobFirebaseSetupGuideDialog(
             onDismiss = { showByobGuideDialog = false }
@@ -1548,6 +1714,7 @@ private fun BatchAutoCreateDedicatedByobDialog(
                         accessToken = token,
                         displayName = targetName,
                         email = lic.email,
+                        reuseMatchingOwnBkProject = false,
                         onProgress = { msg ->
                             progressLabel = "(${idx + 1}/${licenses.size} $targetName) $msg"
                         }
@@ -1601,7 +1768,9 @@ private fun BatchAutoCreateDedicatedByobDialog(
         errorMessage = null
         progressLabel = "Meminta izin Google Cloud sekali untuk membuat ${licenses.size} proyek baru..."
         runCatching {
-            val req = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest()
+            val req = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest(
+                accountEmail = StaffAuthConstants.SUPER_USER_ID
+            )
             Identity.getAuthorizationClient(context)
                 .authorize(req)
                 .addOnSuccessListener { authResult ->

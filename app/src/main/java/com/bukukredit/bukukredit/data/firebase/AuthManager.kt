@@ -440,6 +440,17 @@ object AuthManager {
         val lower = raw.lowercase()
         val sha1 = readRuntimeSigningSha1(context)
 
+        if (lower.contains("access_denied") ||
+            lower.contains("unverified") ||
+            lower.contains("testing") ||
+            lower.contains("disetujui developer") ||
+            lower.contains("verifikasi google")
+        ) {
+            return "Akses login Google ditolak sementara oleh pengaturan Google Cloud (Error 403: access_denied — status OAuth Consent Screen masih 'Testing / Sedang diuji').\n\n" +
+                "Developer perlu membuka console.cloud.google.com -> Google Auth Platform / OAuth consent screen -> Audience -> klik 'PUBLISH APP' (Publikasikan Aplikasi) agar semua pendaftar baru bebas mendaftar & login." +
+                if (raw.isNotBlank()) "\n\nDetail: $raw" else ""
+        }
+
         if (error is GetCredentialCancellationException ||
             isLikelyConfigOrReauthError(raw) ||
             lower.contains("cannot find a matching credential") ||

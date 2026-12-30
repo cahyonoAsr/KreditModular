@@ -210,9 +210,10 @@ object FirebaseTenantAutoProvisioner {
         PROJECT_ID_REGEX.matches(projectId.trim())
 
     /**
-     * Generates a clean, valid Firebase Project ID suggestion derived from the client's name/email.
+     * Deterministic prefix (`bk-<slug>-`) matching [suggestProjectId] so retries can locate and reuse
+     * a client's already-created GCP/Firebase project instead of burning extra GCP project quota.
      */
-    fun suggestProjectId(clientLabelOrEmail: String, randomSuffix: String): String {
+    fun projectIdPrefixFor(clientLabelOrEmail: String): String {
         val rawBase = clientLabelOrEmail
             .substringBefore("@")
             .lowercase()
@@ -220,13 +221,70 @@ object FirebaseTenantAutoProvisioner {
             .trim('-')
             .take(14)
             .ifBlank { "klien" }
+        return "bk-$rawBase-".replace(Regex("-+"), "-")
+    }
+
+    /**
+     * Generates a clean, valid Firebase Project ID suggestion derived from the client's name/email.
+     */
+    fun suggestProjectId(clientLabelOrEmail: String, randomSuffix: String): String {
+        val prefix = projectIdPrefixFor(clientLabelOrEmail)
         val cleanSuffix = randomSuffix.lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(5).ifBlank { "01" }
-        val candidate = "bk-$rawBase-$cleanSuffix"
+        val candidate = "$prefix$cleanSuffix"
             .replace(Regex("-+"), "-")
             .trim('-')
             .take(28)
             .trimEnd('-')
         return if (isValidProjectId(candidate)) candidate else "bk-klien-$cleanSuffix"
+    }
+
+    /**
+     * Searches the authorized Google account for an existing ACTIVE `bk-<slug>-*` project (either
+     * already attached to Firebase or a raw GCP project created on an earlier attempt before 403).
+     */
+    suspend fun findExistingReusableBkProject(
+        accessToken: String,
+        projectIdPrefix: String
+    ): FirebaseProjectSummary? = withContext(Dispatchers.IO) {
+        val token = accessToken.trim().removePrefix("Bearer ").trim()
+        val cleanPrefix = projectIdPrefix.trim().lowercase()
+        if (token.length < 20 || !cleanPrefix.startsWith("bk-")) return@withContext null
+
+        // 1) Prefer an existing ACTIVE Firebase project matching the prefix
+        listAccessibleFirebaseProjects(token).getOrNull()
+            ?.firstOrNull { it.projectId.startsWith(cleanPrefix, ignoreCase = true) }
+            ?.let { return@withContext it }
+
+        // 2) Fallback: search Cloud Resource Manager v3 for a dangling ACTIVE GCP project
+        val encodedQuery = URLEncoder.encode("id:$cleanPrefix*", "UTF-8")
+        val searchUrl = "https://cloudresourcemanager.googleapis.com/v3/projects:search?query=$encodedQuery&pageSize=10"
+        val searchRes = executeHttp("GET", searchUrl, token, maxAttempts = 2)
+        if (!searchRes.isSuccess) return@withContext null
+        parseCloudResourceManagerProjectsSearch(searchRes.body)
+            .firstOrNull { it.projectId.startsWith(cleanPrefix, ignoreCase = true) }
+    }
+
+    internal fun parseCloudResourceManagerProjectsSearch(rawJson: String): List<FirebaseProjectSummary> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("projects") ?: return emptyList()
+        val items = mutableListOf<FirebaseProjectSummary>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val pid = obj.optString("projectId").trim().lowercase()
+            if (pid.isBlank() || !isValidProjectId(pid)) continue
+            val state = obj.optString("state", "ACTIVE").trim()
+            if (!state.equals("ACTIVE", ignoreCase = true)) continue
+            val displayName = obj.optString("displayName").trim().ifBlank { pid }
+            val namePath = obj.optString("name").trim()
+            val number = namePath.substringAfter("projects/", "").filter { it.isDigit() }
+            items += FirebaseProjectSummary(
+                projectId = pid,
+                displayName = displayName,
+                projectNumber = number,
+                state = state
+            )
+        }
+        return items.sortedBy { it.projectId }
     }
 
     /**
@@ -287,6 +345,116 @@ object FirebaseTenantAutoProvisioner {
     }
 
     /**
+     * Attaches Firebase to an existing GCP project (checking first if already attached, proactively
+     * enabling `firebase.googleapis.com`, and retrying on transient newly-created-project IAM propagation 403s).
+     */
+    suspend fun attachFirebaseToExistingGcpProject(
+        accessToken: String,
+        projectId: String,
+        displayName: String,
+        onStatus: (String) -> Unit = {}
+    ): Result<FirebaseProjectSummary> = withContext(Dispatchers.IO) {
+        val token = accessToken.trim().removePrefix("Bearer ").trim()
+        val cleanPid = projectId.trim().lowercase()
+        val cleanName = displayName.trim().ifBlank { cleanPid }.take(30)
+        if (token.length < 20) {
+            return@withContext Result.failure(IllegalArgumentException("Token otorisasi Google Cloud belum siap."))
+        }
+        if (!isValidProjectId(cleanPid)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("ID Proyek tidak valid (6-30 karakter, huruf kecil, angka, tanda hubung).")
+            )
+        }
+
+        // 1) Fast check: if Firebase is ALREADY active on this project (e.g. client attached it in console), skip :addFirebase
+        val checkUrl = "https://firebase.googleapis.com/v1beta1/projects/$cleanPid"
+        val checkRes = executeHttp("GET", checkUrl, token, maxAttempts = 2)
+        if (checkRes.isSuccess) {
+            val existingObj = runCatching { JSONObject(checkRes.body) }.getOrNull()
+            val resolvedName = existingObj?.optString("displayName").orEmpty().trim().ifBlank { cleanName }
+            val resolvedNum = existingObj?.optString("projectNumber").orEmpty().trim()
+            return@withContext Result.success(
+                FirebaseProjectSummary(
+                    projectId = cleanPid,
+                    displayName = resolvedName,
+                    projectNumber = resolvedNum
+                )
+            )
+        }
+
+        // 2) Proactively enable firebase.googleapis.com on the target GCP project before :addFirebase
+        onStatus("Menyiapkan layanan Firebase Management pada '$cleanPid'...")
+        val enableUrl = "https://serviceusage.googleapis.com/v1/projects/$cleanPid/services/firebase.googleapis.com:enable"
+        val enableRes = executeHttp("POST", enableUrl, token, "{}", maxAttempts = 2)
+        if (enableRes.isSuccess) {
+            val opName = runCatching { JSONObject(enableRes.body).optString("name") }.getOrDefault("")
+            val done = runCatching { JSONObject(enableRes.body).optBoolean("done", false) }.getOrDefault(false)
+            if (opName.isNotBlank() && !done) {
+                pollGenericOperation(
+                    opUrl = "https://serviceusage.googleapis.com/v1/${opName.trimStart('/')}",
+                    token = token,
+                    maxAttempts = 6
+                )
+            }
+        }
+
+        // 3) Call :addFirebase with IAM-propagation-aware retries (fresh GCP projects take 2-8s to propagate Owner IAM)
+        onStatus("Mengaktifkan Firebase pada '$cleanPid'...")
+        val addUrl = "https://firebase.googleapis.com/v1beta1/projects/$cleanPid:addFirebase"
+        val retryDelaysMs = longArrayOf(2_000L, 3_000L, 4_000L)
+        var lastAddRes = HttpResult(-1, "")
+        for (attempt in 0 until 4) {
+            val useQuotaHeader = attempt == 1 || attempt == 3
+            lastAddRes = executeHttp(
+                method = "POST",
+                urlString = addUrl,
+                bearerToken = token,
+                jsonBody = "{}",
+                quotaProjectId = if (useQuotaHeader) cleanPid else null,
+                maxAttempts = 2
+            )
+            if (lastAddRes.isSuccess) {
+                val opName = runCatching { JSONObject(lastAddRes.body).optString("name") }.getOrDefault("")
+                if (opName.isNotBlank()) {
+                    pollGenericOperation(
+                        opUrl = "https://firebase.googleapis.com/v1beta1/${opName.trimStart('/')}",
+                        token = token,
+                        maxAttempts = 15
+                    )
+                }
+                return@withContext Result.success(
+                    FirebaseProjectSummary(
+                        projectId = cleanPid,
+                        displayName = cleanName
+                    )
+                )
+            }
+            if (lastAddRes.code == 409) {
+                val verify = executeHttp("GET", checkUrl, token, maxAttempts = 2)
+                if (verify.isSuccess) {
+                    return@withContext Result.success(
+                        FirebaseProjectSummary(projectId = cleanPid, displayName = cleanName)
+                    )
+                }
+            }
+            val retryable = attempt < 3 && (lastAddRes.code == 403 || lastAddRes.code == 404 || lastAddRes.code >= 500 || lastAddRes.code == -1)
+            if (!retryable) break
+            onStatus("Menunggu izin proyek baru '$cleanPid' aktif (${attempt + 2}/4)...")
+            delay(retryDelaysMs[attempt.coerceAtMost(retryDelaysMs.lastIndex)])
+        }
+
+        val err = extractGoogleApiError(lastAddRes.body)
+        val friendlyMessage = if (lastAddRes.code == 403) {
+            "Proyek '$cleanPid' sudah dibuat, tetapi akun Google ini belum menyetujui Syarat Layanan Firebase (HTTP 403: $err). " +
+                "Ketuk 'Buka Firebase Console' di bawah 1x untuk menyetujui syarat, lalu coba lagi — atau pakai Mode Tanpa OAuth (Impor google-services.json)."
+        } else {
+            "Proyek cloud '$cleanPid' dibuat tetapi aktivasi Firebase gagal (HTTP ${lastAddRes.code}): $err. " +
+                "Buka console.firebase.google.com sekali atau gunakan Mode Tanpa OAuth."
+        }
+        Result.failure(IllegalStateException(friendlyMessage))
+    }
+
+    /**
      * Creates a brand-new Google Cloud project and attaches Firebase to it in one sequence so
      * Super Admin does not even need to open a browser console when creating a new client server.
      */
@@ -320,7 +488,7 @@ object FirebaseTenantAutoProvisioner {
             return@withContext Result.failure(
                 IllegalStateException(
                     "Tidak bisa membuat proyek otomatis (HTTP ${crmRes.code}): $err. " +
-                        "Anda bisa membuat proyek 1x di console.firebase.google.com lalu pilih di daftar proyek."
+                        "Anda bisa membuat proyek 1x di console.firebase.google.com lalu impor google-services.json (Mode Tanpa OAuth)."
                 )
             )
         }
@@ -329,37 +497,16 @@ object FirebaseTenantAutoProvisioner {
             if (opName.isNotBlank()) {
                 pollGenericOperation("https://cloudresourcemanager.googleapis.com/v3/${opName.trimStart('/')}", token, maxAttempts = 15)
             }
+            // Brief settle pause so Owner IAM propagates before enabling APIs / attaching Firebase
+            delay(1_500L)
         }
 
-        // Step B: Attach Firebase to the newly created GCP Project
-        onStatus("Mengaktifkan Firebase pada '$cleanPid'...")
-        val addFbRes = executeHttp(
-            "POST",
-            "https://firebase.googleapis.com/v1beta1/projects/$cleanPid:addFirebase",
-            token,
-            "{}"
-        )
-        if (!addFbRes.isSuccess && addFbRes.code != 409) {
-            val err = extractGoogleApiError(addFbRes.body)
-            return@withContext Result.failure(
-                IllegalStateException(
-                    "Proyek cloud dibuat tetapi aktivasi Firebase gagal (HTTP ${addFbRes.code}): $err. " +
-                        "Buka console.firebase.google.com sekali untuk menyetujui syarat Firebase."
-                )
-            )
-        }
-        if (addFbRes.isSuccess) {
-            val opName = runCatching { JSONObject(addFbRes.body).optString("name") }.getOrDefault("")
-            if (opName.isNotBlank()) {
-                pollGenericOperation("https://firebase.googleapis.com/v1beta1/${opName.trimStart('/')}", token, maxAttempts = 15)
-            }
-        }
-
-        Result.success(
-            FirebaseProjectSummary(
-                projectId = cleanPid,
-                displayName = cleanName
-            )
+        // Step B: Attach Firebase to the newly created GCP Project (with API enablement & IAM retry)
+        attachFirebaseToExistingGcpProject(
+            accessToken = token,
+            projectId = cleanPid,
+            displayName = cleanName,
+            onStatus = onStatus
         )
     }
 

@@ -3,7 +3,6 @@ package com.bukukredit.bukukredit
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.bukukredit.bukukredit.data.firebase.LocalFirstDeltaSyncEngine
-import com.bukukredit.bukukredit.data.preferences.AppCustomizationStore
 import com.bukukredit.bukukredit.data.preferences.MmkvEngine
 import com.bukukredit.bukukredit.service.AppIntelligenceGuardian
 import com.bukukredit.bukukredit.service.GlobalCrashRecoveryManager
@@ -30,7 +29,6 @@ class BukuKreditApplication : Application() {
         val initExecutor = Executors.newSingleThreadExecutor()
         try {
             initExecutor.execute {
-                runCatching { AppCustomizationStore(appCtx) }
                 runCatching { CustomerMediaUtils.bindPersistentCacheDirs(appCtx) }
                 runCatching { ReminderNotificationHelper.ensureChannel(appCtx) }
                 runCatching {

@@ -1616,8 +1616,9 @@ class WorkspaceAccessRepository(
             val expiresAtMillis = now + trialDays.toLong() * StaffAuthConstants.MILLIS_PER_DAY
             val reqRef = db.collection("superUserRequests").document()
 
-            // Zero-Touch Dedicated Auto-BYOB: attach the brand-new dedicated Firebase project
-            // created specifically for this registrant (never shared from a pool).
+            // Zero-Touch BYOB: prefer brand-new dedicated project if provided, otherwise automatically
+            // pick an active Master-approved Auto-BYOB Pool Server (works 100% with ZERO client OAuth
+            // even while Google Cloud OAuth status is still Testing / not Public).
             val validatedDedicatedByob = dedicatedByobConfig
                 ?.copy(
                     enabled = true,
@@ -1626,17 +1627,27 @@ class WorkspaceAccessRepository(
                 )
                 ?.validateForSave()
                 ?.getOrNull()
-                ?.takeIf { it.projectId.startsWith("bk-") }
+                ?.takeIf { AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId(it.projectId) }
+
+            val matchedPoolServer = if (validatedDedicatedByob == null) {
+                val activePool = fetchActiveAutoAssignByobPool()
+                com.bukukredit.bukukredit.data.model.ByobPoolServer.pickForEmail(signedInEmail, activePool)
+            } else {
+                null
+            }
 
             val licensePayload = linkedMapOf<String, Any>(
                 "email" to signedInEmail.take(120),
                 "displayName" to cleanName,
                 "passwordHash" to passwordHash,
                 "phone" to cleanWa,
-                "notes" to if (validatedDedicatedByob != null) {
-                    "Aktif otomatis $trialDays hari • Server pribadi baru (${validatedDedicatedByob.projectId})"
-                } else {
-                    "Aktif otomatis $trialDays hari dari pendaftaran Super User"
+                "notes" to when {
+                    validatedDedicatedByob != null ->
+                        "Aktif otomatis $trialDays hari • Server pribadi (${validatedDedicatedByob.projectId})"
+                    matchedPoolServer != null ->
+                        "Aktif otomatis $trialDays hari • Auto-BYOB (${matchedPoolServer.firebaseProjectId})"
+                    else ->
+                        "Aktif otomatis $trialDays hari dari pendaftaran Super User"
                 },
                 "durationDays" to trialDays,
                 "expiresAtMillis" to expiresAtMillis,
@@ -1662,6 +1673,19 @@ class WorkspaceAccessRepository(
                 licensePayload["firebaseStorageBucket"] = validatedDedicatedByob.storageBucket
                 licensePayload["firebaseGcmSenderId"] = validatedDedicatedByob.gcmSenderId
                 licensePayload["firebaseAppCheckDebugToken"] = ""
+            } else if (matchedPoolServer != null) {
+                licensePayload["firebaseBackendEnabled"] = true
+                licensePayload["firebaseBackendLabel"] = matchedPoolServer.firebaseBackendLabel
+                licensePayload["firebaseProjectId"] = matchedPoolServer.firebaseProjectId
+                licensePayload["firebaseApiKey"] = matchedPoolServer.firebaseApiKey
+                licensePayload["firebaseApplicationId"] = matchedPoolServer.firebaseApplicationId
+                licensePayload["firebaseDatabaseId"] = matchedPoolServer.firebaseDatabaseId.ifBlank {
+                    TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID
+                }
+                licensePayload["firebaseWebClientId"] = matchedPoolServer.firebaseWebClientId
+                licensePayload["firebaseStorageBucket"] = matchedPoolServer.firebaseStorageBucket
+                licensePayload["firebaseGcmSenderId"] = matchedPoolServer.firebaseGcmSenderId
+                licensePayload["firebaseAppCheckDebugToken"] = matchedPoolServer.firebaseAppCheckDebugToken
             }
 
             val batch = db.batch()

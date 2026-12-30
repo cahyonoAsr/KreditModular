@@ -305,7 +305,8 @@ object AdaptivePerformanceAiEngine {
         if (frameMonitorRunning.compareAndSet(false, true)) {
             mainHandler.post {
                 mainHandler.removeCallbacks(scheduledBurstRunnable)
-                beginFrameBurstOnMain()
+                // Wait until initial window SurfaceSyncGroup finishes before starting Choreographer sampling
+                mainHandler.postDelayed(scheduledBurstRunnable, 1_800L)
             }
         }
     }

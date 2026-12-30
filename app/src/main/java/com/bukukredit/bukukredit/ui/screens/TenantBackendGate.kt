@@ -1,12 +1,19 @@
 package com.bukukredit.bukukredit.ui.screens
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,24 +23,33 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -60,20 +76,26 @@ import androidx.credentials.CredentialManager
 import com.bukukredit.bukukredit.R
 import com.bukukredit.bukukredit.data.firebase.AuthManager
 import com.bukukredit.bukukredit.data.firebase.AutoByobRegistrationOrchestrator
+import com.bukukredit.bukukredit.data.firebase.FirebaseTenantAutoProvisioner
 import com.bukukredit.bukukredit.data.firebase.FirestoreDatabaseAutoRecovery
 import com.bukukredit.bukukredit.data.firebase.FirestoreProvider
+import com.bukukredit.bukukredit.data.firebase.GoogleServicesJsonParser
 import com.bukukredit.bukukredit.data.firebase.TenantFirebaseManager
+import com.bukukredit.bukukredit.data.model.ByobPoolServer
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.SuperUserLicense
 import com.bukukredit.bukukredit.data.model.TenantBackendRoute
 import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
+import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.firebase.FirebaseApp
 import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ResolvedTenantSession(
     val masterUid: String,
@@ -152,12 +174,113 @@ fun TenantBackendGate(
     var isActivatingRemoteByob by remember { mutableStateOf(false) }
     var remoteByobProgressMsg by remember { mutableStateOf("") }
     var remoteByobErrorMsg by remember { mutableStateOf<String?>(null) }
+    var pendingCreatedByobProjectId by remember(masterUid, cleanEmail) { mutableStateOf<String?>(null) }
+    var availableApprovedPoolServer by remember(masterUid, cleanEmail) { mutableStateOf<ByobPoolServer?>(null) }
 
     var activeOAuthPurpose by remember { mutableStateOf<CloudOAuthPurpose?>(null) }
 
     // Forward reference lambda updated after gateState is created for non-master path
     var onSelfProvisionedBackendReady by remember {
         mutableStateOf<(TenantFirebaseBackendConfig) -> Unit>({})
+    }
+
+    // Whenever remote BYOB activation is shown, check if Super Admin configured an active Pool Server
+    // so the client can activate in 1 tap with ZERO Google Cloud OAuth (works 100% in Testing mode).
+    LaunchedEffect(remoteByobLicense?.email) {
+        if (remoteByobLicense != null && cleanEmail.contains("@")) {
+            val masterDb = FirestoreProvider.getDatabase(context)
+            availableApprovedPoolServer = AutoByobRegistrationOrchestrator.fetchApprovedPoolServerForEmail(
+                masterDb = masterDb,
+                email = cleanEmail
+            )
+        } else {
+            availableApprovedPoolServer = null
+        }
+    }
+
+    fun activateRemoteByobFromConfig(
+        cfg: TenantFirebaseBackendConfig,
+        isFromApprovedPool: Boolean
+    ) {
+        scope.launch {
+            isActivatingRemoteByob = true
+            remoteByobErrorMsg = null
+            remoteByobProgressMsg = "Menghubungkan akun Anda ke server (${cfg.projectId})..."
+            val masterDb = FirestoreProvider.getDatabase(context)
+            val saveRes = AutoByobRegistrationOrchestrator.completeSelfProvisionedByobOnMaster(
+                masterDb = masterDb,
+                ownerEmail = cleanEmail,
+                rawConfig = cfg,
+                isFromApprovedPool = isFromApprovedPool
+            )
+            isActivatingRemoteByob = false
+            saveRes.onSuccess { savedCfg ->
+                remoteByobLicense = null
+                remoteByobProgressMsg = ""
+                remoteByobErrorMsg = null
+                pendingCreatedByobProjectId = null
+                Toast.makeText(
+                    context,
+                    "Server Firebase pribadi (${savedCfg.projectId}) aktif otomatis!",
+                    Toast.LENGTH_LONG
+                ).show()
+                onSelfProvisionedBackendReady(savedCfg)
+            }.onFailure { err ->
+                remoteByobErrorMsg = err.localizedMessage
+                    ?: "Gagal menyimpan konfigurasi server ${cfg.projectId} ke akun Anda. Coba lagi."
+            }
+        }
+    }
+
+    val remoteByobJsonPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val lic = remoteByobLicense ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            isActivatingRemoteByob = true
+            remoteByobErrorMsg = null
+            remoteByobProgressMsg = "Membaca file google-services.json..."
+            val rawJson = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+            }
+            if (rawJson.isNullOrBlank()) {
+                isActivatingRemoteByob = false
+                remoteByobErrorMsg = "File google-services.json kosong atau tidak dapat dibaca."
+                return@launch
+            }
+            val pkgName = TenantFirebaseManager.readAppPackageName(context)
+            val parsedRes = GoogleServicesJsonParser.parse(rawJson, expectedPackageName = pkgName)
+            parsedRes.onFailure { err ->
+                isActivatingRemoteByob = false
+                remoteByobErrorMsg = err.localizedMessage
+                    ?: "Format google-services.json tidak valid. Pastikan file berasal dari Firebase Console."
+                return@launch
+            }.onSuccess { parsed ->
+                if (!parsed.packageNameMatches) {
+                    isActivatingRemoteByob = false
+                    remoteByobErrorMsg = "File google-services.json tidak memuat aplikasi Android '$pkgName'. " +
+                        "Tambahkan aplikasi Android dengan package '$pkgName' di Firebase Console lalu unduh ulang google-services.json."
+                    return@launch
+                }
+                val displayLabel = lic.displayName.ifBlank { cleanEmail.substringBefore("@") }
+                val cfg = parsed.config.copy(
+                    enabled = true,
+                    label = displayLabel.ifBlank { parsed.config.projectId },
+                    databaseId = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                    appCheckDebugToken = "",
+                    ownerEmail = cleanEmail
+                ).normalized()
+                if (!AutoByobRegistrationOrchestrator.isAllowedClientByobProjectId(cfg.projectId)) {
+                    isActivatingRemoteByob = false
+                    remoteByobErrorMsg = "Proyek '${cfg.projectId}' tidak valid untuk Server Pribadi (gunakan proyek Firebase milik Anda sendiri)."
+                    return@launch
+                }
+                activateRemoteByobFromConfig(cfg = cfg, isFromApprovedPool = false)
+            }
+        }
     }
 
     fun executeRemoteByobWithToken(license: SuperUserLicense, token: String) {
@@ -171,15 +294,21 @@ fun TenantBackendGate(
                     accessToken = token,
                     displayName = displayLabel,
                     email = cleanEmail,
+                    preferredExistingProjectId = pendingCreatedByobProjectId,
+                    reuseMatchingOwnBkProject = true,
                     onProgress = { msg -> remoteByobProgressMsg = msg }
                 )
             }.getOrNull()
+
+            if (!outcome?.projectId.isNullOrBlank()) {
+                pendingCreatedByobProjectId = outcome?.projectId
+            }
 
             val cfg = outcome?.config
             if (cfg == null) {
                 isActivatingRemoteByob = false
                 remoteByobErrorMsg = outcome?.detailMessage
-                    ?: "Gagal membuat proyek Firebase pribadi. Pastikan koneksi lancar lalu coba lagi."
+                    ?: "Gagal membuat proyek Firebase pribadi. Pastikan koneksi lancar atau gunakan Mode Tanpa OAuth di bawah."
                 return@launch
             }
 
@@ -188,13 +317,15 @@ fun TenantBackendGate(
             val saveRes = AutoByobRegistrationOrchestrator.completeSelfProvisionedByobOnMaster(
                 masterDb = masterDb,
                 ownerEmail = cleanEmail,
-                rawConfig = cfg
+                rawConfig = cfg,
+                isFromApprovedPool = false
             )
             isActivatingRemoteByob = false
             saveRes.onSuccess { savedCfg ->
                 remoteByobLicense = null
                 remoteByobProgressMsg = ""
                 remoteByobErrorMsg = null
+                pendingCreatedByobProjectId = null
                 Toast.makeText(
                     context,
                     "Server Firebase pribadi (${savedCfg.projectId}) aktif otomatis!",
@@ -337,7 +468,7 @@ fun TenantBackendGate(
             }
         }
         runCatching {
-            val req = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest()
+            val req = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest(cleanEmail)
             Identity.getAuthorizationClient(context)
                 .authorize(req)
                 .addOnSuccessListener { authResult ->
@@ -754,7 +885,7 @@ fun TenantBackendGate(
         return
     }
 
-    // Priority 2: Remote BYOB Activation Trigger sent by Super Admin (uses 100% Super User's Google quota)
+    // Priority 2: Remote BYOB Activation Trigger sent by Super Admin (works in BOTH Testing & Public OAuth modes!)
     val activeRemoteLicense = remoteByobLicense?.takeIf { !dismissedRemoteByobThisSession }
     if (activeRemoteLicense != null) {
         RemoteByobActivationPromptScaffold(
@@ -763,7 +894,38 @@ fun TenantBackendGate(
             isLoading = isActivatingRemoteByob,
             progressMessage = remoteByobProgressMsg,
             errorMessage = remoteByobErrorMsg,
+            pendingProjectId = pendingCreatedByobProjectId,
+            approvedPoolServer = availableApprovedPoolServer,
+            onActivateWithApprovedPool = { poolServer ->
+                activateRemoteByobFromConfig(
+                    cfg = poolServer.toTenantFirebaseBackendConfig(cleanEmail),
+                    isFromApprovedPool = true
+                )
+            },
             onActivateNow = { requestCloudTokenFor(CloudOAuthPurpose.REMOTE_BYOB_ACTIVATION, silentOnly = false) },
+            onPickGoogleServicesJson = {
+                runCatching {
+                    remoteByobJsonPickerLauncher.launch(arrayOf("application/json", "*/*"))
+                }.onFailure { err ->
+                    remoteByobErrorMsg = err.localizedMessage ?: "Gagal membuka pemilih file google-services.json."
+                }
+            },
+            onOpenFirebaseConsole = {
+                val targetUrl = if (!pendingCreatedByobProjectId.isNullOrBlank()) {
+                    "https://console.firebase.google.com/u/0/project/$pendingCreatedByobProjectId/overview"
+                } else {
+                    "https://console.firebase.google.com/"
+                }
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }.onFailure {
+                    Toast.makeText(context, "Buka console.firebase.google.com di browser Anda.", Toast.LENGTH_LONG).show()
+                }
+            },
             onDismissLater = { dismissedRemoteByobThisSession = true },
             onSwitchAccount = {
                 TenantFirebaseManager.signOutAllTenantSessions(context)
@@ -902,10 +1064,43 @@ private fun RemoteByobActivationPromptScaffold(
     isLoading: Boolean,
     progressMessage: String,
     errorMessage: String?,
+    pendingProjectId: String? = null,
+    approvedPoolServer: ByobPoolServer? = null,
+    onActivateWithApprovedPool: (ByobPoolServer) -> Unit = {},
     onActivateNow: () -> Unit,
+    onPickGoogleServicesJson: () -> Unit = {},
+    onOpenFirebaseConsole: () -> Unit = {},
     onDismissLater: () -> Unit,
     onSwitchAccount: () -> Unit
 ) {
+    val context = LocalContext.current
+    val hasFirebaseTosOrOAuthError = remember(errorMessage) {
+        val msg = errorMessage.orEmpty()
+        msg.contains("403", ignoreCase = true) ||
+            msg.contains("permission", ignoreCase = true) ||
+            msg.contains("console.firebase.google.com", ignoreCase = true) ||
+            msg.contains("Syarat", ignoreCase = true) ||
+            msg.contains("dibatalkan", ignoreCase = true) ||
+            msg.contains("access_denied", ignoreCase = true) ||
+            msg.contains("OAuth", ignoreCase = true)
+    }
+    var showZeroOAuthMode by remember { mutableStateOf(false) }
+    LaunchedEffect(hasFirebaseTosOrOAuthError) {
+        if (hasFirebaseTosOrOAuthError) {
+            showZeroOAuthMode = true
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        if (text.isBlank()) {
+            Toast.makeText(context, "$label tidak tersedia.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(context, "$label berhasil disalin!", Toast.LENGTH_SHORT).show()
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -914,34 +1109,36 @@ private fun RemoteByobActivationPromptScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 440.dp),
+                    .widthIn(max = 460.dp),
                 shape = RoundedCornerShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                 tonalElevation = 2.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(64.dp)
+                        modifier = Modifier.size(60.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.CloudDone,
                                 contentDescription = "Aktivasi Server Pribadi",
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                     }
@@ -955,7 +1152,7 @@ private fun RemoteByobActivationPromptScaffold(
 
                     Text(
                         text = license.byobActivationNote.ifBlank {
-                            "Super Admin meminta pengaktifan Server Firebase Pribadi khusus usaha Anda (gratis memakai kuota akun Google Anda sendiri). Cukup ketuk 1 tombol — aplikasi otomatis membuat server baru & seluruh aturan keamanannya."
+                            "Super Admin meminta pengaktifan Server Firebase Pribadi khusus usaha Anda. Pilih cara paling mudah di bawah — tetap berjalan penuh walau status OAuth masih Testing."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -993,7 +1190,7 @@ private fun RemoteByobActivationPromptScaffold(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
                             Text(
-                                text = progressMessage.ifBlank { "Membuat Proyek Firebase pribadi Anda..." },
+                                text = progressMessage.ifBlank { "Menyiapkan Proyek Firebase pribadi Anda..." },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 textAlign = TextAlign.Center
@@ -1007,16 +1204,52 @@ private fun RemoteByobActivationPromptScaffold(
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            Column(
                                 modifier = Modifier.padding(12.dp),
-                                textAlign = TextAlign.Center
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (!pendingProjectId.isNullOrBlank()) {
+                                    Text(
+                                        text = "Proyek tersimpan: $pendingProjectId (akan dilanjutkan otomatis agar kuota hemat)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Option 0: Instant Zero-OAuth Master Pool Server (works 100% even in Testing mode!)
+                    if (approvedPoolServer != null) {
+                        Button(
+                            onClick = { onActivateWithApprovedPool(approvedPoolServer) },
+                            enabled = !isLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = LedgerTokens.InflowGreen),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("remote_byob_activate_pool_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Aktifkan Instan Tanpa OAuth (${approvedPoolServer.firebaseProjectId})",
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
+                    // Option 1: 1-Click OAuth Auto-Provision (for Test Users / Public OAuth)
                     Button(
                         onClick = onActivateNow,
                         enabled = !isLoading,
@@ -1029,9 +1262,189 @@ private fun RemoteByobActivationPromptScaffold(
                         Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Aktifkan Server Pribadi (1 Klik)",
+                            text = if (!pendingProjectId.isNullOrBlank()) {
+                                "Lanjutkan Aktivasi ($pendingProjectId)"
+                            } else {
+                                "Aktifkan Server Pribadi (1 Klik)"
+                            },
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    // Direct 1-tap Firebase Console button whenever 403/ToS occurs
+                    if (hasFirebaseTosOrOAuthError) {
+                        FilledTonalButton(
+                            onClick = onOpenFirebaseConsole,
+                            enabled = !isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("remote_byob_open_firebase_console_button"),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Buka Firebase Console (Setujui Syarat 1x)",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    // Option 2: Zero-OAuth Client Personal Server via google-services.json (100% Testing-Mode-Safe!)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            TextButton(
+                                onClick = { showZeroOAuthMode = !showZeroOAuthMode },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("remote_byob_toggle_zero_oauth_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Mode Tanpa OAuth (Impor google-services.json)",
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                    textAlign = TextAlign.Start
+                                )
+                                Icon(
+                                    imageVector = if (showZeroOAuthMode) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (showZeroOAuthMode) "Tutup" else "Buka"
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showZeroOAuthMode) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "Tetap berjalan 100% walaupun status OAuth aplikasi masih Testing (belum Public) dan tanpa daftar penguji:\n" +
+                                            "1. Buka Firebase Console pakai akun $userEmail, buat proyek baru & tambah aplikasi Android.\n" +
+                                            "2. Tempel SHA-1 & SHA-256, aktifkan Auth Google + Firestore (tempel Rules), lalu unduh google-services.json.\n" +
+                                            "3. Ketuk tombol impor di bawah.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    "Package Name",
+                                                    TenantFirebaseManager.readAppPackageName(context)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remote_byob_copy_pkg_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Package")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    "SHA-1",
+                                                    TenantFirebaseManager.readRuntimeSigningSha1(context)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remote_byob_copy_sha1_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("SHA-1")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    "SHA-256",
+                                                    TenantFirebaseManager.readRuntimeSigningSha256(context)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remote_byob_copy_sha256_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("SHA-256")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                copyToClipboard(
+                                                    "firestore.rules",
+                                                    FirebaseTenantAutoProvisioner.loadBundledTenantRules(context)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remote_byob_copy_rules_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Rules")
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onOpenFirebaseConsole,
+                                            enabled = !isLoading,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remote_byob_console_helper_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Console")
+                                        }
+                                        FilledTonalButton(
+                                            onClick = onPickGoogleServicesJson,
+                                            enabled = !isLoading,
+                                            modifier = Modifier
+                                                .weight(1.4f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remote_byob_import_json_button"),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Impor JSON", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     OutlinedButton(

@@ -530,7 +530,8 @@ service cloud.firestore {
 
     function isValidSelfProvisionedByob(data) {
       return data.firebaseBackendEnabled == true &&
-             data.firebaseProjectId.matches('^bk-[a-z0-9\\-]{2,28}[a-z0-9]$') &&
+             data.firebaseProjectId.matches('^[a-z][a-z0-9\\-]{4,30}[a-z0-9]$') &&
+             data.firebaseProjectId != 'imperial-signer-281009' &&
              data.firebaseBackendLabel.size() >= 1 &&
              data.firebaseApiKey.matches('^AIza[0-9A-Za-z_\\-]{16,124}$') &&
              data.firebaseApplicationId.matches('^1:[0-9]+:android:[a-fA-F0-9]+$') &&
@@ -628,7 +629,7 @@ service cloud.firestore {
                    prev.get('firebaseBackendEnabled', false) == true
                  ) &&
                  data.get('byobActivationRequested', false) == false &&
-                 isValidSelfProvisionedByob(data) &&
+                 (isValidSelfProvisionedByob(data) || matchesApprovedByobPoolServer(data)) &&
                  data.diff(prev).affectedKeys().hasOnly([
                    'firebaseBackendEnabled', 'firebaseBackendLabel', 'firebaseProjectId',
                    'firebaseApiKey', 'firebaseApplicationId', 'firebaseDatabaseId',

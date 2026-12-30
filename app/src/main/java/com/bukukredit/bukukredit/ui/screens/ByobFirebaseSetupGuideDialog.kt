@@ -325,6 +325,11 @@ fun ByobFirebaseSetupGuideDialog(
                     title = "Klien & Staf Install APK -> Langsung Pakai!",
                     body = "Klien dan semua staf (Admin/Kolektor) cukup menginstall APK yang sama lalu Login Google. Aplikasi otomatis mendeteksi server khusus mereka (0ms dari cache saat buka ulang & tetap jalan offline), menyimpan 100% data bisnis terpisah di Firebase klien, sementara lisensi & notifikasi push tetap dikelola aman oleh Firebase Utama."
                 )
+                GuideStepCard(
+                    stepNumber = 5,
+                    title = "Wajib untuk Umum: Publish OAuth Consent Screen (Agar Tidak Error 403)",
+                    body = "Jika pendaftar baru muncul pesan 'Error 403: access_denied / aplikasi sedang diuji', buka Google Cloud Console (imperial-signer-281009) -> Google Auth Platform -> Audience -> klik 'PUBLISH APP' (Publikasikan Aplikasi). Tambahkan juga SHA-1 APK rilis ke Firebase Project Settings."
+                )
 
                 HorizontalDivider()
 

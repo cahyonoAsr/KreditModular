@@ -1,10 +1,13 @@
 package com.bukukredit.bukukredit.data.firebase
 
+import android.accounts.Account
 import android.content.Context
+import com.bukukredit.bukukredit.data.model.ByobPoolServer
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.bukukredit.bukukredit.data.model.TenantFirebaseBackendConfig
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.common.api.Scope
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
@@ -12,17 +15,20 @@ import kotlinx.coroutines.tasks.await
 import kotlin.random.Random
 
 /**
- * Orchestrates 100% automatic creation & provisioning of a BRAND-NEW dedicated Firebase project
- * (`bk-<nama>-<4digit>`) for each newly registering Super User — never sharing or picking from
- * a pre-existing pool.
+ * Orchestrates dedicated BYOB Firebase provisioning (`bk-<nama>-<4digit>`) AND Zero-OAuth BYOB
+ * activation paths (Master-approved `byobServerPool` or client-imported `google-services.json`) so
+ * BYOB works seamlessly even while Master's Google Cloud OAuth Consent Screen is still in Testing.
  *
- * Security: The OAuth2 access token is held strictly in volatile memory during the call and never
+ * Security: Any OAuth2 access token is held strictly in volatile memory during the call and never
  * persisted or logged.
  */
 object AutoByobRegistrationOrchestrator {
 
-    fun buildGoogleCloudAuthorizationRequest(): AuthorizationRequest =
-        AuthorizationRequest.builder()
+    const val MASTER_PROJECT_ID = "imperial-signer-281009"
+
+    fun buildGoogleCloudAuthorizationRequest(accountEmail: String? = null): AuthorizationRequest {
+        val cleanEmail = accountEmail?.trim()?.lowercase().orEmpty()
+        val builder = AuthorizationRequest.builder()
             .setRequestedScopes(
                 listOf(
                     Scope("https://www.googleapis.com/auth/cloud-platform"),
@@ -30,7 +36,16 @@ object AutoByobRegistrationOrchestrator {
                     Scope("https://www.googleapis.com/auth/userinfo.email")
                 )
             )
-            .build()
+        if (cleanEmail.contains("@")) {
+            builder.setAccount(Account(cleanEmail, "com.google"))
+        }
+        return builder.build()
+    }
+
+    fun isAllowedClientByobProjectId(projectId: String): Boolean {
+        val clean = projectId.trim().lowercase()
+        return FirebaseTenantAutoProvisioner.isValidProjectId(clean) && clean != MASTER_PROJECT_ID
+    }
 
     data class DedicatedProvisionOutcome(
         val config: TenantFirebaseBackendConfig?,
@@ -39,16 +54,44 @@ object AutoByobRegistrationOrchestrator {
     )
 
     /**
-     * Automatically creates a brand-new Firebase project (`bk-...`) under the authorized Google
-     * account, installs Rule 1 (Android App + SHA-1/SHA-256 + Auth Init + Google Sign-In) and
-     * Rule 2 (Firestore Jakarta + tenant_firestore.rules), and returns a validated
-     * [TenantFirebaseBackendConfig] ready to store on the user's `AUTO-7H` license.
+     * Fetches the deterministic Master-approved Auto-BYOB Pool Server for [email] (if Super Admin
+     * configured at least one active pool server). Works 100% with ZERO Google Cloud OAuth so it
+     * operates smoothly even when OAuth Consent Screen status is still Testing (not Public).
+     */
+    suspend fun fetchApprovedPoolServerForEmail(
+        masterDb: FirebaseFirestore,
+        email: String
+    ): ByobPoolServer? {
+        val cleanEmail = email.trim().lowercase()
+        if (!cleanEmail.contains("@")) return null
+        return runCatching {
+            val snap = masterDb.collection("byobServerPool")
+                .whereEqualTo("active", true)
+                .whereEqualTo("autoAssignNewUsers", true)
+                .get()
+                .await()
+            val pool = snap.toObjects(
+                ByobPoolServer::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).filter { it.isReadyForAutoAssign() }
+                .sortedBy { it.firebaseProjectId.lowercase() }
+            ByobPoolServer.pickForEmail(cleanEmail, pool)
+        }.getOrNull()
+    }
+
+    /**
+     * Automatically creates (or reuses on retry) a dedicated Firebase project (`bk-...`) under the
+     * authorized Google account, installs Rule 1 (Android App + SHA-1/SHA-256 + Auth Init + Google
+     * Sign-In) and Rule 2 (Firestore Jakarta + tenant_firestore.rules), and returns a validated
+     * [TenantFirebaseBackendConfig] ready to store on the user's license.
      */
     suspend fun createAndProvisionBrandNewProject(
         context: Context,
         accessToken: String,
         displayName: String,
         email: String,
+        preferredExistingProjectId: String? = null,
+        reuseMatchingOwnBkProject: Boolean = true,
         onProgress: (String) -> Unit
     ): DedicatedProvisionOutcome {
         val cleanToken = accessToken.trim().removePrefix("Bearer ").trim()
@@ -60,32 +103,84 @@ object AutoByobRegistrationOrchestrator {
             )
         }
 
-        val cleanLabel = displayName.trim().ifBlank { email.substringBefore("@").ifBlank { "Usaha Kredit" } }.take(40)
+        val cleanEmail = email.trim().lowercase()
+        val cleanLabel = displayName.trim().ifBlank { cleanEmail.substringBefore("@").ifBlank { "Usaha Kredit" } }.take(40)
+
+        // Verify token belongs to the signed-in client account on multi-account phones
+        if (reuseMatchingOwnBkProject && cleanEmail.contains("@")) {
+            val authorizedEmail = FirebaseTenantAutoProvisioner.fetchAuthorizedAccountEmail(cleanToken)
+                ?.trim()
+                ?.lowercase()
+            if (!authorizedEmail.isNullOrBlank() && authorizedEmail != cleanEmail) {
+                return DedicatedProvisionOutcome(
+                    config = null,
+                    projectId = "",
+                    detailMessage = "Izin Google Cloud diberikan untuk akun '$authorizedEmail', bukan '$cleanEmail'. " +
+                        "Pilih akun '$cleanEmail' saat memberi izin, atau gunakan Mode Tanpa OAuth di bawah."
+                )
+            }
+        }
+
         var createdSummary: FirebaseTenantAutoProvisioner.FirebaseProjectSummary? = null
         var lastCreateError = ""
         var attemptedPid = ""
 
-        // Up to 2 attempts with fresh random suffixes in case of global GCP project ID collision
-        for (attempt in 0 until 2) {
-            val suffix = Random.nextInt(1000, 9999).toString()
-            attemptedPid = FirebaseTenantAutoProvisioner.suggestProjectId(
-                clientLabelOrEmail = cleanLabel.ifBlank { email },
-                randomSuffix = suffix
-            )
-            onProgress("1/4 Membuat proyek Firebase baru ($attemptedPid)...")
-            val createRes = FirebaseTenantAutoProvisioner.createNewFirebaseProject(
+        // Step 0: Reuse an already-created bk-* project from an earlier attempt (prevents burning GCP quota!)
+        val candidateReusablePid = preferredExistingProjectId?.trim()?.lowercase()
+            ?.takeIf { it.startsWith("bk-") && FirebaseTenantAutoProvisioner.isValidProjectId(it) }
+            ?: if (reuseMatchingOwnBkProject) {
+                onProgress("1/4 Memeriksa proyek Firebase pribadi yang sudah ada...")
+                val prefix = FirebaseTenantAutoProvisioner.projectIdPrefixFor(cleanLabel.ifBlank { cleanEmail })
+                FirebaseTenantAutoProvisioner.findExistingReusableBkProject(cleanToken, prefix)?.projectId
+            } else {
+                null
+            }
+
+        if (!candidateReusablePid.isNullOrBlank()) {
+            attemptedPid = candidateReusablePid
+            onProgress("1/4 Melanjutkan proyek '$candidateReusablePid' (hemat kuota)...")
+            val attachRes = FirebaseTenantAutoProvisioner.attachFirebaseToExistingGcpProject(
                 accessToken = cleanToken,
-                projectId = attemptedPid,
+                projectId = candidateReusablePid,
                 displayName = cleanLabel,
                 onStatus = { status -> onProgress("1/4 $status") }
             )
-            if (createRes.isSuccess) {
-                createdSummary = createRes.getOrNull()
-                break
+            if (attachRes.isSuccess) {
+                createdSummary = attachRes.getOrNull()
             } else {
-                lastCreateError = createRes.exceptionOrNull()?.localizedMessage.orEmpty()
-                if (!lastCreateError.contains("409") && !lastCreateError.contains("already", ignoreCase = true)) {
+                lastCreateError = attachRes.exceptionOrNull()?.localizedMessage.orEmpty()
+                // Do NOT spawn a brand-new duplicate project when the existing one just needs Firebase ToS approval
+                return DedicatedProvisionOutcome(
+                    config = null,
+                    projectId = candidateReusablePid,
+                    detailMessage = lastCreateError.ifBlank { "Gagal mengaktifkan Firebase pada proyek '$candidateReusablePid'." }
+                )
+            }
+        }
+
+        // Step 1: Create brand-new GCP + Firebase project only if no reusable bk-* project exists yet
+        if (createdSummary == null) {
+            for (attempt in 0 until 2) {
+                val suffix = Random.nextInt(1000, 9999).toString()
+                attemptedPid = FirebaseTenantAutoProvisioner.suggestProjectId(
+                    clientLabelOrEmail = cleanLabel.ifBlank { cleanEmail },
+                    randomSuffix = suffix
+                )
+                onProgress("1/4 Membuat proyek Firebase baru ($attemptedPid)...")
+                val createRes = FirebaseTenantAutoProvisioner.createNewFirebaseProject(
+                    accessToken = cleanToken,
+                    projectId = attemptedPid,
+                    displayName = cleanLabel,
+                    onStatus = { status -> onProgress("1/4 $status") }
+                )
+                if (createRes.isSuccess) {
+                    createdSummary = createRes.getOrNull()
                     break
+                } else {
+                    lastCreateError = createRes.exceptionOrNull()?.localizedMessage.orEmpty()
+                    if (!lastCreateError.contains("409") && !lastCreateError.contains("already", ignoreCase = true)) {
+                        break
+                    }
                 }
             }
         }
@@ -102,7 +197,7 @@ object AutoByobRegistrationOrchestrator {
             label = cleanLabel,
             projectId = summary.projectId,
             databaseId = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
-            ownerEmail = email.trim().lowercase()
+            ownerEmail = cleanEmail
         ).normalized()
 
         val report = FirebaseTenantAutoProvisioner.provisionTargetFirebaseProject(
@@ -127,7 +222,7 @@ object AutoByobRegistrationOrchestrator {
             projectId = summary.projectId,
             databaseId = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
             appCheckDebugToken = "",
-            ownerEmail = email.trim().lowercase()
+            ownerEmail = cleanEmail
         ).normalized()
 
         val validated = finalConfig.validateForSave()
@@ -135,7 +230,7 @@ object AutoByobRegistrationOrchestrator {
             it.ruleNumber == 2 && it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.SUCCESS
         }
 
-        return if (validated.isSuccess && rule2Succeeded && finalConfig.projectId.startsWith("bk-")) {
+        return if (validated.isSuccess && rule2Succeeded && isAllowedClientByobProjectId(finalConfig.projectId)) {
             DedicatedProvisionOutcome(
                 config = validated.getOrThrow(),
                 projectId = summary.projectId,
@@ -152,14 +247,17 @@ object AutoByobRegistrationOrchestrator {
     }
 
     /**
-     * Persists a freshly self-provisioned `bk-*` project onto the caller's own `superUserLicenses/{hash}`
-     * document on Master Firestore (validated by zero-trust `isValidSuperUserLicenseUpdate`), clears
-     * `byobActivationRequested = false`, and updates any staff routing entries in `tenantBackendRoutes`.
+     * Persists a self-provisioned BYOB project (auto-created via OAuth, manually imported via
+     * `google-services.json`, OR selected from Master's approved `byobServerPool`) onto the caller's
+     * own `superUserLicenses/{hash}` document on Master Firestore (validated by zero-trust
+     * `isValidSuperUserLicenseUpdate`), clears `byobActivationRequested = false`, and updates any
+     * staff routing entries in `tenantBackendRoutes`.
      */
     suspend fun completeSelfProvisionedByobOnMaster(
         masterDb: FirebaseFirestore,
         ownerEmail: String,
-        rawConfig: TenantFirebaseBackendConfig
+        rawConfig: TenantFirebaseBackendConfig,
+        isFromApprovedPool: Boolean = false
     ): Result<TenantFirebaseBackendConfig> {
         val cleanEmail = ownerEmail.trim().lowercase()
         val docId = StaffAuthConstants.licenseDocumentIdForEmail(cleanEmail)
@@ -167,24 +265,29 @@ object AutoByobRegistrationOrchestrator {
         return try {
             val normalized = rawConfig.copy(
                 enabled = true,
-                databaseId = TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
-                appCheckDebugToken = "",
+                databaseId = if (isFromApprovedPool) {
+                    rawConfig.effectiveDatabaseId()
+                } else {
+                    TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID
+                },
+                appCheckDebugToken = if (isFromApprovedPool) rawConfig.appCheckDebugToken.trim() else "",
                 ownerEmail = cleanEmail
             ).validateForSave().getOrThrow()
-            require(normalized.projectId.startsWith("bk-")) {
-                "ID proyek pribadi harus diawali bk-."
+            require(isAllowedClientByobProjectId(normalized.projectId)) {
+                "ID proyek Firebase pribadi tidak valid atau bentrok dengan server utama."
             }
+            val effectiveDbId = normalized.effectiveDatabaseId()
             val updateMap = mapOf(
                 "firebaseBackendEnabled" to true,
-                "firebaseBackendLabel" to normalized.label,
+                "firebaseBackendLabel" to normalized.label.ifBlank { normalized.projectId },
                 "firebaseProjectId" to normalized.projectId,
                 "firebaseApiKey" to normalized.apiKey,
                 "firebaseApplicationId" to normalized.applicationId,
-                "firebaseDatabaseId" to TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                "firebaseDatabaseId" to effectiveDbId,
                 "firebaseWebClientId" to normalized.webClientId,
                 "firebaseStorageBucket" to normalized.storageBucket,
                 "firebaseGcmSenderId" to normalized.gcmSenderId,
-                "firebaseAppCheckDebugToken" to "",
+                "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
                 "byobActivationRequested" to false,
                 "byobActivationNote" to "",
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -203,15 +306,15 @@ object AutoByobRegistrationOrchestrator {
                         batch.update(
                             doc.reference,
                             mapOf(
-                                "firebaseBackendLabel" to normalized.label,
+                                "firebaseBackendLabel" to normalized.label.ifBlank { normalized.projectId },
                                 "firebaseProjectId" to normalized.projectId,
                                 "firebaseApiKey" to normalized.apiKey,
                                 "firebaseApplicationId" to normalized.applicationId,
-                                "firebaseDatabaseId" to TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                                "firebaseDatabaseId" to effectiveDbId,
                                 "firebaseWebClientId" to normalized.webClientId,
                                 "firebaseStorageBucket" to normalized.storageBucket,
                                 "firebaseGcmSenderId" to normalized.gcmSenderId,
-                                "firebaseAppCheckDebugToken" to "",
+                                "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
                                 "active" to true,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )

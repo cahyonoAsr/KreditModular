@@ -138,6 +138,7 @@ import com.bukukredit.bukukredit.data.firebase.NetworkSyncMonitor
 import com.bukukredit.bukukredit.data.firebase.TenantFirebaseManager
 import com.bukukredit.bukukredit.data.firebase.WorkspaceAccessRepository
 import com.bukukredit.bukukredit.data.firebase.configureAppCheck
+import com.bukukredit.bukukredit.data.firebase.warmRuntimeSigningSha256
 import com.bukukredit.bukukredit.data.model.AppOperatingMode
 import com.bukukredit.bukukredit.data.model.BuiltInFeatureModule
 import com.bukukredit.bukukredit.data.model.ContractType
@@ -373,12 +374,7 @@ class MainActivity : FragmentActivity() {
         if (isFinishing || isDestroyed) return
         if (isCoverImmersiveApplied) return
         val decor = window.decorView
-        if (!decor.isAttachedToWindow) {
-            decor.post {
-                if (!isFinishing && !isDestroyed && !isCoverImmersiveApplied && window.decorView.isAttachedToWindow) {
-                    hideSystemNavigationBarAutomatically(force = force)
-                }
-            }
+        if (!decor.isAttachedToWindow || !hasWindowFocus()) {
             return
         }
         val now = SystemClock.uptimeMillis()
@@ -492,15 +488,8 @@ class MainActivity : FragmentActivity() {
                 window.isStatusBarContrastEnforced = false
             }
         }
-        // Hide system navigation bar immediately before first layout settles to prevent a post-launch bottom jump/flicker
-        runCatching {
-            val initialInsetsController = WindowCompat.getInsetsController(window, window.decorView)
-            initialInsetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            initialInsetsController.hide(WindowInsetsCompat.Type.navigationBars())
-            isSystemNavBarHiddenByApp = true
-            lastNavBarHideUptimeMs = SystemClock.uptimeMillis()
-        }
+        // Defer navigation bar hiding until window attachment & focus in onWindowFocusChanged()
+        // so initial WindowManager SurfaceSyncGroup transactions never contend with pre-attach insets changes.
         lifecycleScope.launch(Dispatchers.IO) {
             // Pre-warm initial wallpaper backdrop immediately off main thread to eliminate first-frame swap flicker
             runCatching {
@@ -518,10 +507,12 @@ class MainActivity : FragmentActivity() {
                     context = appCtx
                 )
             }
+            warmRuntimeSigningSha256(appCtx)
             AppSoundEngine.init(appCtx)
+            delay(180L)
             AppIntelligenceGuardian.init(appCtx)
             AdaptivePerformanceAiEngine.initialize(appCtx)
-            delay(320L)
+            delay(220L)
             val snap = AppIntelligenceGuardian.snapshot.value
             val allowRemoteConfigFetch = snap.settings.remoteConfigSduiEnabled &&
                 !(snap.settings.smartNetworkThrottleEnabled && snap.activeBatteryProfile == AdaptiveBatteryProfile.DEEP_ECO)
@@ -692,11 +683,11 @@ class MainActivity : FragmentActivity() {
                     (isCreditScreenActive && creditScreenAntiScreenshot)
                 )
             LaunchedEffect(shouldSecureScreen, privacyCurtainEnabled) {
-                // Wait until initial surface sync, scrolling, or active horizontal swipe settles so WindowManager
+                // Wait until initial SurfaceSyncGroup (1000ms), scrolling, or active horizontal swipe settles so WindowManager
                 // FLAG_SECURE / recents state updates NEVER flash or stall SurfaceSyncGroup on startup or swipe.
                 if (!shouldSecureScreen && !hasAppliedScreenSecureOnce) {
                     withFrameNanos { }
-                    delay(450L)
+                    delay(1_250L)
                 } else if (hasAppliedScreenSecureOnce && !masterSecurityPrefs.screenSecurityFlagEnabled) {
                     if (TabTransitionGate.isTransitioning || ScrollPerformanceGate.isActivelyScrolling) {
                         snapshotFlow { TabTransitionGate.isTransitioning || ScrollPerformanceGate.isActivelyScrolling }
@@ -803,6 +794,7 @@ class MainActivity : FragmentActivity() {
                 LaunchedEffect(authUser?.uid) {
                     val signedInUid = authUser?.uid
                     if (!signedInUid.isNullOrBlank()) {
+                        delay(1_200L)
                         withContext(Dispatchers.IO) {
                             com.bukukredit.bukukredit.service.FcmTokenSyncManager.syncCurrentToken(applicationContext)
                         }
@@ -810,6 +802,10 @@ class MainActivity : FragmentActivity() {
                 }
                 LaunchedEffect(isLightSystemBars) {
                     withFrameNanos { }
+                    withFrameNanos { }
+                    if (!window.decorView.isAttachedToWindow) {
+                        delay(120L)
+                    }
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     if (controller.isAppearanceLightStatusBars != isLightSystemBars) {
                         controller.isAppearanceLightStatusBars = isLightSystemBars
@@ -1481,39 +1477,46 @@ fun BukuKreditWorkspace(
     fun startRegistrationWithAutoNewByob(req: PendingDedicatedByobRegistration) {
         isAutoSubmittingPreLoginReg = true
         autoRegistrationFeedbackError = null
-        autoRegProgressMessage = "Menyiapkan Proyek Firebase BARU khusus akun Anda..."
-        runCatching {
-            val authReq = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest()
-            Identity.getAuthorizationClient(context)
-                .authorize(authReq)
-                .addOnSuccessListener { authResult ->
-                    val resolution = authResult.pendingIntent
-                    val directToken = authResult.accessToken
-                    when {
-                        authResult.hasResolution() && resolution != null -> {
-                            pendingDedicatedByobReg = req
-                            runCatching {
-                                byobRegAuthLauncher.launch(
-                                    IntentSenderRequest.Builder(resolution.intentSender).build()
-                                )
-                            }.onFailure {
-                                pendingDedicatedByobReg = null
-                                finishDedicatedRegistration(req, dedicatedConfig = null)
-                            }
-                        }
-                        !directToken.isNullOrBlank() -> {
+        val targetEmail = req.emailInput.ifBlank { googleEmail }.trim().lowercase()
+        autoRegProgressMessage = "Menyiapkan akun & Server Firebase otomatis..."
+        coroutineScope.launch {
+            // 1) Testing-Mode-Safe Path: if Super Admin configured an active Auto-BYOB Pool Server,
+            //    skip restricted Google Cloud OAuth completely so new registrants NEVER see
+            //    "Akses diblokir: Error 403 access_denied" even while OAuth is still in Testing!
+            val masterDb = FirestoreProvider.getDatabase(context)
+            val approvedPool = AutoByobRegistrationOrchestrator.fetchApprovedPoolServerForEmail(
+                masterDb = masterDb,
+                email = targetEmail
+            )
+            if (approvedPool != null) {
+                autoRegProgressMessage = "Menghubungkan otomatis ke Server BYOB (${approvedPool.firebaseProjectId})..."
+                finishDedicatedRegistration(req, dedicatedConfig = null)
+                return@launch
+            }
+
+            // 2) Otherwise check silently if Cloud OAuth token is ALREADY granted (zero popup!).
+            //    Never force an interactive restricted-scope OAuth consent popup during initial
+            //    registration because Google blocks non-test users with "403: access_denied" while
+            //    OAuth status is still Testing. Users can still activate a personal BYOB server
+            //    anytime via Zero-OAuth google-services.json or 1-Click OAuth.
+            runCatching {
+                val authReq = AutoByobRegistrationOrchestrator.buildGoogleCloudAuthorizationRequest(targetEmail)
+                Identity.getAuthorizationClient(context)
+                    .authorize(authReq)
+                    .addOnSuccessListener { authResult ->
+                        val directToken = authResult.accessToken
+                        if (!directToken.isNullOrBlank() && !authResult.hasResolution()) {
                             runProvisionAndFinishDedicatedReg(req, directToken)
-                        }
-                        else -> {
+                        } else {
                             finishDedicatedRegistration(req, dedicatedConfig = null)
                         }
                     }
-                }
-                .addOnFailureListener {
-                    finishDedicatedRegistration(req, dedicatedConfig = null)
-                }
-        }.onFailure {
-            finishDedicatedRegistration(req, dedicatedConfig = null)
+                    .addOnFailureListener {
+                        finishDedicatedRegistration(req, dedicatedConfig = null)
+                    }
+            }.onFailure {
+                finishDedicatedRegistration(req, dedicatedConfig = null)
+            }
         }
     }
 
