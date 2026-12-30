@@ -594,4 +594,16 @@ class MultiProjectByobTest {
 
         FirebaseRealtimeSyncMonitor.reset()
     }
+
+    @Test
+    fun autoProvisioner_detectsUserProjectDeniedAndServicePropagation403Errors() {
+        val userProjDeniedBody = """{"error":{"code":403,"message":"Caller does not have required permission to use project bk-pool-auto-byob-1980. Grant the caller the roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use permission (USER_PROJECT_DENIED)"}}"""
+        assertTrue(FirebaseTenantAutoProvisioner.isUserProjectDeniedError(403, userProjDeniedBody))
+        assertFalse(FirebaseTenantAutoProvisioner.isUserProjectDeniedError(404, userProjDeniedBody))
+        assertFalse(FirebaseTenantAutoProvisioner.isUserProjectDeniedError(403, """{"error":{"message":"Permission denied"}}"""))
+
+        val svcDisabledBody = """{"error":{"code":403,"message":"Firebase Management API has not been used in project 12345 before or it is disabled. (SERVICE_DISABLED)"}}"""
+        assertTrue(FirebaseTenantAutoProvisioner.isServicePropagationError(403, svcDisabledBody))
+        assertFalse(FirebaseTenantAutoProvisioner.isServicePropagationError(200, svcDisabledBody))
+    }
 }

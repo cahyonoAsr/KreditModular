@@ -45,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,8 +67,9 @@ import kotlinx.coroutines.launch
 /**
  * Exclusive Master Owner settings card for forwarding EVERY incoming BukuKredit notification
  * automatically to `saputragadel@gmail.com` via the user's own free Google Apps Script Web App.
- * Webhook URL and secret are kept strictly on-device in SharedPreferences so non-Master accounts
- * can never read them.
+ * Webhook URL and secret are stored locally AND synced exclusively to Master-only Cloud Firestore
+ * (`/masterPrivateSettings/email_forwarder`) so settings survive APK updates and reinstalls while
+ * non-Master accounts can never read them.
  */
 @Composable
 fun MasterEmailForwarderCard(
@@ -83,7 +85,31 @@ fun MasterEmailForwarderCard(
     var secretInput by remember { mutableStateOf(stats.webhookSecret) }
     var showGuide by remember { mutableStateOf(stats.webhookUrl.isBlank()) }
     var isTesting by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var isCloudSynced by remember { mutableStateOf(false) }
+    var hasUserEdited by remember { mutableStateOf(false) }
     var queuedCount by remember { mutableStateOf(MasterEmailAlertForwarder.getQueuedCount(context)) }
+
+    LaunchedEffect(Unit) {
+        MasterEmailAlertForwarder.syncConfigFromMasterCloud(context).onSuccess { cloudConfig ->
+            if (cloudConfig != null) {
+                isCloudSynced = true
+                if (!hasUserEdited) {
+                    enabled = cloudConfig.enabled
+                    urlInput = cloudConfig.webhookUrl
+                    secretInput = cloudConfig.webhookSecret
+                    if (cloudConfig.webhookUrl.isNotBlank()) {
+                        showGuide = false
+                    }
+                }
+                stats = SuperUserNotificationStateStore.getEmailForwardStats(context)
+                queuedCount = MasterEmailAlertForwarder.getQueuedCount(context)
+                if (cloudConfig.restoredFromCloud) {
+                    onMessage("Pengaturan Google Apps Script dipulihkan otomatis dari Cloud Master")
+                }
+            }
+        }
+    }
 
     val urlIsValid = MasterEmailAlertForwarder.isValidAppsScriptUrl(urlInput)
 
@@ -141,12 +167,36 @@ fun MasterEmailForwarderCard(
                     checked = enabled,
                     onCheckedChange = { checked ->
                         enabled = checked
+                        hasUserEdited = true
                         SuperUserNotificationStateStore.setEmailForwardingEnabled(context, checked)
                         stats = SuperUserNotificationStateStore.getEmailForwardStats(context)
                         onMessage(
                             if (checked) "Penerusan notifikasi ke email diaktifkan"
                             else "Penerusan notifikasi ke email dimatikan"
                         )
+                        val urlToSync = urlInput.trim().takeIf {
+                            it.isEmpty() || MasterEmailAlertForwarder.isValidAppsScriptUrl(it)
+                        } ?: SuperUserNotificationStateStore.getEmailWebhookUrl(context)
+                        val secretToSync = secretInput.trim()
+                        scope.launch {
+                            val saveRes = MasterEmailAlertForwarder.saveConfigToMasterCloud(
+                                context = context,
+                                enabled = checked,
+                                webhookUrl = urlToSync,
+                                webhookSecret = secretToSync
+                            )
+                            if (saveRes.isSuccess) {
+                                isCloudSynced = true
+                            }
+                            if (checked && MasterEmailAlertForwarder.isValidAppsScriptUrl(urlToSync)) {
+                                val flushed = MasterEmailAlertForwarder.flushQueue(context)
+                                stats = SuperUserNotificationStateStore.getEmailForwardStats(context)
+                                queuedCount = MasterEmailAlertForwarder.getQueuedCount(context)
+                                if (flushed > 0) {
+                                    onMessage("$flushed email notifikasi tertunda berhasil dikirim")
+                                }
+                            }
+                        }
                     },
                     modifier = Modifier.testTag("master_email_forward_switch")
                 )
@@ -171,6 +221,7 @@ fun MasterEmailForwarderCard(
                         text = when {
                             !enabled -> "Nonaktif"
                             !urlIsValid -> "Perlu URL"
+                            isCloudSynced -> "Siap Kirim • Cloud"
                             else -> "Siap Kirim"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -208,7 +259,10 @@ fun MasterEmailForwarderCard(
 
             OutlinedTextField(
                 value = urlInput,
-                onValueChange = { urlInput = it.trim() },
+                onValueChange = {
+                    urlInput = it.trim()
+                    hasUserEdited = true
+                },
                 label = { Text("URL Web App Google Apps Script") },
                 placeholder = { Text("https://script.google.com/macros/s/.../exec") },
                 isError = urlInput.isNotBlank() && !urlIsValid,
@@ -216,7 +270,7 @@ fun MasterEmailForwarderCard(
                     if (urlInput.isNotBlank() && !urlIsValid) {
                         Text("Harus berawal https://script.google.com/macros/.../exec")
                     } else {
-                        Text("Disimpan aman hanya di perangkat Super User Utama")
+                        Text("Disimpan aman di perangkat & Cloud Master (tetap tersimpan saat update aplikasi)")
                     }
                 },
                 singleLine = true,
@@ -227,7 +281,12 @@ fun MasterEmailForwarderCard(
 
             OutlinedTextField(
                 value = secretInput,
-                onValueChange = { if (it.length <= 128) secretInput = it },
+                onValueChange = {
+                    if (it.length <= 128) {
+                        secretInput = it
+                        hasUserEdited = true
+                    }
+                },
                 label = { Text("Token Rahasia (Opsional)") },
                 placeholder = { Text("Kosongkan jika SHARED_SECRET kosong") },
                 visualTransformation = PasswordVisualTransformation(),
@@ -242,19 +301,35 @@ fun MasterEmailForwarderCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
+                    enabled = !isSaving,
                     onClick = {
                         val trimmedUrl = urlInput.trim()
+                        val trimmedSecret = secretInput.trim()
                         if (trimmedUrl.isNotEmpty() && !MasterEmailAlertForwarder.isValidAppsScriptUrl(trimmedUrl)) {
                             onMessage("URL Google Apps Script tidak valid (harus HTTPS /macros/.../exec)")
                             return@Button
                         }
-                        SuperUserNotificationStateStore.setEmailWebhookUrl(context, trimmedUrl)
-                        SuperUserNotificationStateStore.setEmailWebhookSecret(context, secretInput.trim())
-                        SuperUserNotificationStateStore.setEmailForwardingEnabled(context, enabled)
-                        stats = SuperUserNotificationStateStore.getEmailForwardStats(context)
-                        onMessage("Pengaturan email notifikasi disimpan")
-                        if (enabled && MasterEmailAlertForwarder.isValidAppsScriptUrl(trimmedUrl)) {
-                            scope.launch {
+                        isSaving = true
+                        hasUserEdited = false
+                        scope.launch {
+                            val saveRes = MasterEmailAlertForwarder.saveConfigToMasterCloud(
+                                context = context,
+                                enabled = enabled,
+                                webhookUrl = trimmedUrl,
+                                webhookSecret = trimmedSecret
+                            )
+                            stats = SuperUserNotificationStateStore.getEmailForwardStats(context)
+                            isSaving = false
+                            if (saveRes.isSuccess) {
+                                isCloudSynced = true
+                                if (trimmedUrl.isNotBlank()) {
+                                    showGuide = false
+                                }
+                                onMessage("Tersimpan di perangkat & Cloud Master (aman saat update aplikasi)")
+                            } else {
+                                onMessage("Tersimpan di perangkat (Cloud menunggu koneksi online)")
+                            }
+                            if (enabled && MasterEmailAlertForwarder.isValidAppsScriptUrl(trimmedUrl)) {
                                 val flushed = MasterEmailAlertForwarder.flushQueue(context)
                                 stats = SuperUserNotificationStateStore.getEmailForwardStats(context)
                                 queuedCount = MasterEmailAlertForwarder.getQueuedCount(context)
@@ -269,9 +344,17 @@ fun MasterEmailForwarderCard(
                         .height(48.dp)
                         .testTag("master_email_save_button")
                 ) {
-                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
                     Spacer(Modifier.width(4.dp))
-                    Text("Simpan", maxLines = 1)
+                    Text(if (isSaving) "Menyimpan..." else "Simpan", maxLines = 1)
                 }
 
                 FilledTonalButton(

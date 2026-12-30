@@ -700,6 +700,18 @@ service cloud.firestore {
              (!('autoReplyMessage' in data) || (data.autoReplyMessage is string && data.autoReplyMessage.size() <= 500));
     }
 
+    function isValidMasterPrivateSetting(data) {
+      return data.enabled is bool &&
+             data.webhookUrl is string && data.webhookUrl.size() <= 512 &&
+             (
+               data.webhookUrl == '' ||
+               data.webhookUrl.matches('^https://script\\.google\\.com/macros/[^\\s]*/exec[^\\s]*$') ||
+               data.webhookUrl.matches('^https://script\\.googleusercontent\\.com/[^\\s]*$')
+             ) &&
+             data.webhookSecret is string && data.webhookSecret.size() <= 128 &&
+             data.managedByEmail is string && data.managedByEmail == 'saputragadel@gmail.com';
+    }
+
     function isValidSuperUserRenewal(data) {
       return data.requesterUid is string && isValidId(data.requesterUid) &&
              data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
@@ -1772,6 +1784,39 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isMasterOwner() && isValidId(configId);
+    }
+
+    // Strictly private Master Owner settings (e.g., Google Apps Script email forwarder URL/secret).
+    // Zero read/write access for any non-Master or unauthenticated user.
+    match /masterPrivateSettings/{settingId} {
+      allow get: if isMasterOwner() && isValidId(settingId);
+      allow list: if isMasterOwner();
+
+      allow create: if isMasterOwner() &&
+                       isValidId(settingId) &&
+                       isValidMasterPrivateSetting(incoming()) &&
+                       incoming().keys().hasAll([
+                         'enabled', 'webhookUrl', 'webhookSecret', 'managedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'enabled', 'webhookUrl', 'webhookSecret', 'managedByEmail',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isMasterOwner() &&
+                       isValidId(settingId) &&
+                       isValidMasterPrivateSetting(incoming()) &&
+                       incoming().managedByEmail == existing().managedByEmail &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'enabled', 'webhookUrl', 'webhookSecret', 'updatedAt'
+                       ]);
+
+      allow delete: if isMasterOwner() && isValidId(settingId);
     }
 
     // Super User rental extension requests with payment proof photo reviewed exclusively by saputragadel@gmail.com

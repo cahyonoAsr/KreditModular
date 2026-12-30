@@ -1026,6 +1026,7 @@ class MainActivity : FragmentActivity() {
         }
         lifecycleScope.launch(Dispatchers.IO) {
             SuperUserBackgroundNotificationEngine.onAppForegrounded(appCtx)
+            runCatching { com.bukukredit.bukukredit.service.MasterEmailAlertForwarder.syncConfigFromMasterCloud(appCtx) }
             com.bukukredit.bukukredit.service.MasterEmailAlertForwarder.flushQueue(appCtx)
             if (shouldSyncForeground) {
                 AdaptivePerformanceAiEngine.sampleDeviceTelemetry(appCtx)

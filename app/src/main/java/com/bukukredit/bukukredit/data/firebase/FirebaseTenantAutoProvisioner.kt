@@ -727,6 +727,7 @@ object FirebaseTenantAutoProvisioner {
             put(
                 "serviceIds",
                 JSONArray().apply {
+                    put("serviceusage.googleapis.com")
                     put("firebase.googleapis.com")
                     put("firebaserules.googleapis.com")
                     put("firestore.googleapis.com")
@@ -734,7 +735,9 @@ object FirebaseTenantAutoProvisioner {
                 }
             )
         }.toString()
-        val res = executeHttp("POST", url, token, body, quotaProjectId = projectId)
+        // Omit X-Goog-User-Project first so freshly created projects don't fail with 403 USER_PROJECT_DENIED
+        // before serviceusage.services.use propagates; executeHttp will still fall back to projectId if needed.
+        val res = executeHttp("POST", url, token, body, quotaProjectId = null, fallbackQuotaProjectId = projectId)
         if (res.isSuccess) {
             val json = runCatching { JSONObject(res.body) }.getOrNull()
             val opName = json?.optString("name").orEmpty()
@@ -744,7 +747,7 @@ object FirebaseTenantAutoProvisioner {
                     opUrl = "https://serviceusage.googleapis.com/v1/${opName.trimStart('/')}",
                     token = token,
                     maxAttempts = 8,
-                    quotaProjectId = projectId
+                    quotaProjectId = null
                 )
                 return true
             }
@@ -897,10 +900,15 @@ object FirebaseTenantAutoProvisioner {
         val listRes = executeHttp("GET", listUrl, token, quotaProjectId = projectId)
         if (!listRes.isSuccess) {
             val apiMsg = extractGoogleApiError(listRes.body)
-            val friendlyHint = when (listRes.code) {
-                403 -> "Proyek '$projectId' bukan milik akun Google yang sedang diotorisasi atau izin Owner/Editor belum diberikan."
-                404 -> "Proyek Firebase '$projectId' belum ada di Firebase Console Anda."
-                else -> "Pastikan proyek '$projectId' aktif di Firebase Console."
+            val friendlyHint = when {
+                isUserProjectDeniedError(listRes.code, listRes.body) ->
+                    "Proyek baru '$projectId' sudah dibuat, tetapi propagasi izin Service Usage di Google Cloud masih berlangsung. Tunggu 15-30 detik lalu ketuk 'Ulangi Terapkan Otomatis'."
+                listRes.code == 403 ->
+                    "Proyek '$projectId' bukan milik akun Google yang sedang diotorisasi atau izin Owner/Editor belum diberikan."
+                listRes.code == 404 ->
+                    "Proyek Firebase '$projectId' belum ada di Firebase Console Anda."
+                else ->
+                    "Pastikan proyek '$projectId' aktif di Firebase Console."
             }
             return updatedConfig to ProvisionStepOutcome(
                 ruleNumber = 1,
@@ -1304,11 +1312,18 @@ object FirebaseTenantAutoProvisioner {
         return ""
     }
 
-    private fun isServicePropagationError(code: Int, body: String): Boolean {
+    internal fun isServicePropagationError(code: Int, body: String): Boolean {
         if (code != 403) return false
         return body.contains("SERVICE_DISABLED", ignoreCase = true) ||
             body.contains("has not been used in project", ignoreCase = true) ||
             body.contains("is not enabled", ignoreCase = true)
+    }
+
+    internal fun isUserProjectDeniedError(code: Int, body: String): Boolean {
+        if (code != 403) return false
+        return body.contains("USER_PROJECT_DENIED", ignoreCase = true) ||
+            body.contains("serviceusage.services.use", ignoreCase = true) ||
+            body.contains("serviceUsageConsumer", ignoreCase = true)
     }
 
     private suspend fun executeHttp(
@@ -1317,18 +1332,21 @@ object FirebaseTenantAutoProvisioner {
         bearerToken: String,
         jsonBody: String? = null,
         quotaProjectId: String? = null,
-        maxAttempts: Int = 4
+        maxAttempts: Int = 5,
+        fallbackQuotaProjectId: String? = quotaProjectId
     ): HttpResult {
-        val backoffDelaysMs = longArrayOf(1_200L, 2_500L, 4_000L)
+        val backoffDelaysMs = longArrayOf(1_200L, 2_500L, 4_000L, 5_000L)
         var lastResult = HttpResult(code = -1, body = "Gagal terhubung ke Google API")
+        var currentQuotaProject: String? = quotaProjectId
+        val altQuotaProject: String? = fallbackQuotaProjectId?.takeIf { it.isNotBlank() }
 
         for (attempt in 0 until maxAttempts) {
             val reqBuilder = Request.Builder()
                 .url(urlString)
                 .header("Authorization", "Bearer $bearerToken")
                 .header("Accept", "application/json")
-            if (!quotaProjectId.isNullOrBlank()) {
-                reqBuilder.header("X-Goog-User-Project", quotaProjectId)
+            if (!currentQuotaProject.isNullOrBlank()) {
+                reqBuilder.header("X-Goog-User-Project", currentQuotaProject)
             }
             val bodyObj = jsonBody?.toRequestBody(JSON_MEDIA_TYPE)
             when (method.uppercase()) {
@@ -1359,14 +1377,36 @@ object FirebaseTenantAutoProvisioner {
             }
 
             lastResult = result
-            val shouldRetry = attempt < maxAttempts - 1 && (
-                result.code == -1 ||
+            val isUserProjDenied = isUserProjectDeniedError(result.code, result.body)
+            val isSvcDisabled = isServicePropagationError(result.code, result.body)
+
+            if (attempt < maxAttempts - 1) {
+                // Freshly created GCP projects frequently reject X-Goog-User-Project:<newProject> with
+                // 403 USER_PROJECT_DENIED while Owner IAM / Service Usage propagates. Dropping the header
+                // bills to the OAuth client's own project (which already has IAM & APIs active) and succeeds immediately.
+                if (isUserProjDenied && !currentQuotaProject.isNullOrBlank()) {
+                    currentQuotaProject = null
+                    delay(350L)
+                    continue
+                }
+                // Conversely, if omitting X-Goog-User-Project hits SERVICE_DISABLED on the OAuth client project,
+                // switch over to the target project's quota header and retry.
+                if (isSvcDisabled && currentQuotaProject.isNullOrBlank() && !altQuotaProject.isNullOrBlank()) {
+                    currentQuotaProject = altQuotaProject
+                    delay(900L)
+                    continue
+                }
+                val shouldRetry = result.code == -1 ||
                     result.code == 429 ||
                     result.code in 500..599 ||
-                    isServicePropagationError(result.code, result.body)
-                )
-            if (!shouldRetry) return result
-            delay(backoffDelaysMs[attempt.coerceAtMost(backoffDelaysMs.lastIndex)])
+                    isSvcDisabled ||
+                    isUserProjDenied
+                if (shouldRetry) {
+                    delay(backoffDelaysMs[attempt.coerceAtMost(backoffDelaysMs.lastIndex)])
+                    continue
+                }
+            }
+            return result
         }
 
         return lastResult

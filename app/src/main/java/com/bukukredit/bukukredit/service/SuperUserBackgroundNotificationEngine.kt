@@ -432,6 +432,12 @@ object SuperUserBackgroundNotificationEngine {
         var postedCount = 0
 
         try {
+            // Sync Master-only Google Apps Script config from Cloud so updates/reinstalls never lose email forwarding
+            if (isMaster) {
+                withTimeoutOrNull(6_000L) {
+                    runCatching { MasterEmailAlertForwarder.syncConfigFromMasterCloud(appCtx) }
+                }
+            }
             // Flush any previously queued email alerts opportunistically
             runCatching { MasterEmailAlertForwarder.flushQueue(appCtx) }
 

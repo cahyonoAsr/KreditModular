@@ -3,14 +3,22 @@ package com.bukukredit.bukukredit.service
 import android.content.Context
 import android.util.Log
 import com.bukukredit.bukukredit.BuildConfig
+import com.bukukredit.bukukredit.data.firebase.FirestoreProvider
+import com.bukukredit.bukukredit.data.firebase.OperationType
+import com.bukukredit.bukukredit.data.firebase.handleFirestoreError
 import com.bukukredit.bukukredit.data.model.FormatUtils
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +38,9 @@ import java.util.Locale
 object MasterEmailAlertForwarder {
     private const val TAG = "MasterEmailForwarder"
     const val MASTER_ALERT_EMAIL = StaffAuthConstants.SUPER_USER_ID
+    private const val CLOUD_COLLECTION = "masterPrivateSettings"
+    private const val CLOUD_DOC_ID = "email_forwarder"
+    private const val CLOUD_PATH = "$CLOUD_COLLECTION/$CLOUD_DOC_ID"
     private const val QUEUE_FILE_NAME = "email_alert_queue.json"
     private const val MAX_QUEUE_SIZE = 100
     private const val CONNECT_TIMEOUT_MS = 12_000
@@ -44,6 +55,176 @@ object MasterEmailAlertForwarder {
     private val forwardScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueLock = Any()
     private val flushMutex = Mutex()
+    private val cloudSyncMutex = Mutex()
+
+    data class CloudEmailForwarderConfig(
+        val enabled: Boolean,
+        val webhookUrl: String,
+        val webhookSecret: String,
+        val restoredFromCloud: Boolean = false
+    )
+
+    private fun isCurrentMasterSignedIn(): Boolean {
+        val user = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull() ?: return false
+        return StaffAuthConstants.isMasterGoogleAccount(user.email)
+    }
+
+    /**
+     * Persists the Master Owner's Google Apps Script forwarder settings both locally and in
+     * strictly Master-only Master Cloud Firestore (`/masterPrivateSettings/email_forwarder`),
+     * so future APK updates, reinstalls, or device switches never lose the saved configuration.
+     */
+    suspend fun saveConfigToMasterCloud(
+        context: Context,
+        enabled: Boolean,
+        webhookUrl: String,
+        webhookSecret: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val cleanUrl = webhookUrl.trim().take(512)
+        val cleanSecret = webhookSecret.trim().take(128)
+        if (cleanUrl.isNotEmpty() && !isValidAppsScriptUrl(cleanUrl)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("URL Google Apps Script tidak valid (harus HTTPS /macros/.../exec)")
+            )
+        }
+
+        // Always persist locally first for instant offline access
+        SuperUserNotificationStateStore.setEmailWebhookUrl(appCtx, cleanUrl)
+        SuperUserNotificationStateStore.setEmailWebhookSecret(appCtx, cleanSecret)
+        SuperUserNotificationStateStore.setEmailForwardingEnabled(appCtx, enabled)
+
+        if (!isCurrentMasterSignedIn()) {
+            return@withContext Result.failure(
+                IllegalStateException("Masuk dengan akun Super User Utama untuk menyimpan ke Cloud")
+            )
+        }
+
+        cloudSyncMutex.withLock {
+            try {
+                val docRef = FirestoreProvider.getDatabase(appCtx)
+                    .collection(CLOUD_COLLECTION)
+                    .document(CLOUD_DOC_ID)
+
+                val updatePayload = mapOf(
+                    "enabled" to enabled,
+                    "webhookUrl" to cleanUrl,
+                    "webhookSecret" to cleanSecret,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                val createPayload = mapOf(
+                    "enabled" to enabled,
+                    "webhookUrl" to cleanUrl,
+                    "webhookSecret" to cleanSecret,
+                    "managedByEmail" to MASTER_ALERT_EMAIL,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+
+                val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+                if (existingSnap != null && existingSnap.exists()) {
+                    docRef.update(updatePayload).await()
+                } else {
+                    try {
+                        docRef.set(createPayload).await()
+                    } catch (createErr: FirebaseFirestoreException) {
+                        if (createErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            // Document already existed on server (createdAt immutable); retry as update
+                            docRef.update(updatePayload).await()
+                        } else {
+                            throw createErr
+                        }
+                    }
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.WRITE, CLOUD_PATH)
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Synchronizes the Google Apps Script configuration from Master Cloud Firestore into local
+     * [SuperUserNotificationStateStore].
+     * - If Cloud holds a saved configuration, hydrates local storage so APK updates/reinstalls
+     *   restore the URL, optional secret, and enabled toggle automatically.
+     * - If Cloud does not yet have a document but local storage already holds a valid URL
+     *   (upgrading from an older APK), automatically backfills local settings to Master Cloud.
+     */
+    suspend fun syncConfigFromMasterCloud(context: Context): Result<CloudEmailForwarderConfig?> =
+        withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            if (!isCurrentMasterSignedIn()) {
+                return@withContext Result.success(null)
+            }
+
+            cloudSyncMutex.withLock {
+                try {
+                    val docRef = FirestoreProvider.getDatabase(appCtx)
+                        .collection(CLOUD_COLLECTION)
+                        .document(CLOUD_DOC_ID)
+                    val snap = docRef.get().await()
+
+                    val localUrl = SuperUserNotificationStateStore.getEmailWebhookUrl(appCtx)
+                    val localSecret = SuperUserNotificationStateStore.getEmailWebhookSecret(appCtx)
+                    val localEnabled = SuperUserNotificationStateStore.isEmailForwardingEnabled(appCtx)
+
+                    if (snap.exists()) {
+                        val cloudUrl = snap.getString("webhookUrl")?.trim().orEmpty()
+                        val cloudSecret = snap.getString("webhookSecret")?.trim().orEmpty()
+                        val cloudEnabled = snap.getBoolean("enabled") ?: false
+
+                        val validOrEmpty = cloudUrl.isEmpty() || isValidAppsScriptUrl(cloudUrl)
+                        if (!validOrEmpty) {
+                            return@withLock Result.success(null)
+                        }
+
+                        val wasRestored = cloudUrl.isNotBlank() && localUrl != cloudUrl
+                        SuperUserNotificationStateStore.setEmailWebhookUrl(appCtx, cloudUrl)
+                        SuperUserNotificationStateStore.setEmailWebhookSecret(appCtx, cloudSecret)
+                        SuperUserNotificationStateStore.setEmailForwardingEnabled(appCtx, cloudEnabled)
+
+                        Result.success(
+                            CloudEmailForwarderConfig(
+                                enabled = cloudEnabled,
+                                webhookUrl = cloudUrl,
+                                webhookSecret = cloudSecret,
+                                restoredFromCloud = wasRestored
+                            )
+                        )
+                    } else if (localUrl.isNotBlank() && isValidAppsScriptUrl(localUrl)) {
+                        // First-time seamless migration of existing on-device Apps Script config to Cloud
+                        val createPayload = mapOf(
+                            "enabled" to localEnabled,
+                            "webhookUrl" to localUrl.take(512),
+                            "webhookSecret" to localSecret.take(128),
+                            "managedByEmail" to MASTER_ALERT_EMAIL,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        runCatching { docRef.set(createPayload).await() }
+                        Result.success(
+                            CloudEmailForwarderConfig(
+                                enabled = localEnabled,
+                                webhookUrl = localUrl,
+                                webhookSecret = localSecret,
+                                restoredFromCloud = false
+                            )
+                        )
+                    } else {
+                        Result.success(null)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.GET, CLOUD_PATH)
+                    Result.failure(e)
+                }
+            }
+        }
 
     data class EmailAlertPayload(
         val eventKey: String,
@@ -227,6 +408,10 @@ object MasterEmailAlertForwarder {
      */
     suspend fun flushQueue(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
+        // If local URL was wiped after an APK update/reinstall, restore from Master Cloud before bailing out
+        if (SuperUserNotificationStateStore.getEmailWebhookUrl(appCtx).isBlank() && isCurrentMasterSignedIn()) {
+            runCatching { syncConfigFromMasterCloud(appCtx) }
+        }
         if (!SuperUserNotificationStateStore.isEmailForwardingEnabled(appCtx)) return@withContext 0
         val webhookUrl = SuperUserNotificationStateStore.getEmailWebhookUrl(appCtx)
         if (!isValidAppsScriptUrl(webhookUrl)) return@withContext 0

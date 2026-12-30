@@ -217,6 +217,27 @@
         "updatedAt"
       ]
     },
+    "MasterPrivateSetting": {
+      "title": "MasterPrivateSetting",
+      "description": "Private configuration document readable and writable exclusively by Master Owner (saputragadel@gmail.com), such as the Google Apps Script email forwarder webhook URL and optional secret so settings persist across APK updates and reinstalls.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "webhookUrl": { "type": "string" },
+        "webhookSecret": { "type": "string" },
+        "managedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "enabled",
+        "webhookUrl",
+        "webhookSecret",
+        "managedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "SuperUserRequest": {
       "title": "SuperUserRequest",
       "description": "Super User registration request submitted from the login form and reviewed (Approve & Add or Reject) exclusively by saputragadel@gmail.com.",
@@ -1139,6 +1160,10 @@
     "/byobServerPool/{poolId}": {
       "schema": { "$ref": "#/entities/ByobPoolServer" },
       "description": "Master-managed pool of pre-provisioned BYOB Firebase projects automatically assigned to new Super Users on self-registration."
+    },
+    "/masterPrivateSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/MasterPrivateSetting" },
+      "description": "Strictly private Master Owner settings (such as Google Apps Script email forwarder webhook configuration) accessible exclusively by saputragadel@gmail.com."
     }
   }
 }

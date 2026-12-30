@@ -695,7 +695,7 @@ fun TenantFirebaseBackendDialog(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = when {
-                            isPoolMode -> "Buat Proyek Pool BARU Otomatis (1 Klik)"
+                            isPoolMode -> "Buat Proyek Pool Baru (1 Klik)"
                             isCurrentlyActiveByob -> "Buatkan Proyek BARU Otomatis (1 Klik)"
                             else -> "Buat Proyek Firebase BARU Otomatis (1 Klik)"
                         },

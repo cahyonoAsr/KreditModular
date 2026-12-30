@@ -4191,6 +4191,108 @@ test("36. Remote BYOB Activation Trigger & Deleted BYOB Auto-Heal self-update ru
   );
 });
 
+test("masterPrivateSettings: strictly Master-only CRUD with Google Apps Script URL validation", async () => {
+  const masterEmail = "saputragadel@gmail.com";
+  const masterDb = testEnv.authenticatedContext("master_uid_private", {
+    email: masterEmail,
+    email_verified: true,
+  }).firestore();
+  const nonMasterDb = testEnv.authenticatedContext("user_non_master_private", {
+    email: "toko.biasa@example.com",
+    email_verified: true,
+  }).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  const createdAt = new Date(Date.now() - 5000);
+  const validPayload = {
+    enabled: true,
+    webhookUrl: "https://script.google.com/macros/s/AKfycbTest1234567890/exec",
+    webhookSecret: "rahasia-super-aman",
+    managedByEmail: masterEmail,
+    createdAt,
+    updatedAt: new Date(Date.now() - 4000),
+  };
+
+  // 1. Unauthenticated and non-Master users CANNOT create
+  await assertFails(
+    anonDb.collection("masterPrivateSettings").doc("email_forwarder").set(validPayload)
+  );
+  await assertFails(
+    nonMasterDb.collection("masterPrivateSettings").doc("email_forwarder").set(validPayload)
+  );
+
+  // 2. Master CANNOT save non-Apps-Script URL (prevents SSRF/cleartext)
+  await assertFails(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").set({
+      ...validPayload,
+      webhookUrl: "https://evil.example.com/macros/s/abc/exec",
+    })
+  );
+  await assertFails(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").set({
+      ...validPayload,
+      webhookUrl: "http://script.google.com/macros/s/AKfycbTest/exec",
+    })
+  );
+
+  // 3. Master creates email_forwarder setting with valid Google Apps Script URL -> SUCCEEDS
+  await assertSucceeds(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").set(validPayload)
+  );
+
+  // 4. Master can read (get & list) -> SUCCEEDS
+  await assertSucceeds(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").get()
+  );
+  await assertSucceeds(
+    masterDb.collection("masterPrivateSettings").get()
+  );
+
+  // 5. Non-Master & unauthenticated CANNOT read (get or list), update, or delete
+  await assertFails(
+    nonMasterDb.collection("masterPrivateSettings").doc("email_forwarder").get()
+  );
+  await assertFails(
+    nonMasterDb.collection("masterPrivateSettings").get()
+  );
+  await assertFails(
+    anonDb.collection("masterPrivateSettings").doc("email_forwarder").get()
+  );
+  await assertFails(
+    nonMasterDb.collection("masterPrivateSettings").doc("email_forwarder").update({
+      enabled: false,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertFails(
+    nonMasterDb.collection("masterPrivateSettings").doc("email_forwarder").delete()
+  );
+
+  // 6. Master can update enabled / webhookUrl / webhookSecret while preserving createdAt
+  await assertSucceeds(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").update({
+      enabled: false,
+      webhookUrl: "",
+      webhookSecret: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // 7. Master CANNOT mutate createdAt on update
+  await assertFails(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // 8. Master can delete -> SUCCEEDS
+  await assertSucceeds(
+    masterDb.collection("masterPrivateSettings").doc("email_forwarder").delete()
+  );
+});
+
+
 
 
 
