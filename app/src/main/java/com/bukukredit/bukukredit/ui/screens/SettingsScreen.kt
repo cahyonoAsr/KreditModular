@@ -2117,6 +2117,9 @@ fun SettingsScreen(
             }
             }
 
+            // Brankas Media Hybrid (Opsi 4: 0% Media di Firestore + Lokal WebP + Google Drive 15 GB + Vektor TTD)
+            HybridMediaVaultSettingsCard(onMessage = onMessage)
+
             // SD Card / External Storage Backup (Folder: Buku Kredit + Foto Buku Kredit terpisah)
             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)) {
                 SdCardBackupCard(
@@ -2128,6 +2131,7 @@ fun SettingsScreen(
                 )
             }
         } else {
+            HybridMediaVaultSettingsCard(onMessage = onMessage)
             if (data.permissions.canExportBackup &&
                 data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)
             ) {

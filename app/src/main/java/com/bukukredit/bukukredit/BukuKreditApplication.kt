@@ -3,6 +3,7 @@ package com.bukukredit.bukukredit
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.bukukredit.bukukredit.data.firebase.LocalFirstDeltaSyncEngine
+import com.bukukredit.bukukredit.data.local.HybridMediaVault
 import com.bukukredit.bukukredit.data.preferences.MmkvEngine
 import com.bukukredit.bukukredit.service.AppIntelligenceGuardian
 import com.bukukredit.bukukredit.service.GlobalCrashRecoveryManager
@@ -19,6 +20,7 @@ class BukuKreditApplication : Application() {
         GlobalCrashRecoveryManager.install(this)
         // Database #2: Tencent MMKV (memory-mapped native local storage); Database #1 is Cloud Firestore
         MmkvEngine.initialize(this)
+        HybridMediaVault.initialize(this)
         LocalFirstDeltaSyncEngine.initialize(this)
         OfflineAiConnectivity.init(this)
         // NOTE: Do NOT initialize Firebase or App Check here!

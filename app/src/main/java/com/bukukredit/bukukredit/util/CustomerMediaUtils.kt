@@ -11,6 +11,7 @@ import android.graphics.Path
 import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.LruCache
@@ -21,7 +22,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import com.bukukredit.bukukredit.data.local.HybridMediaVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -58,6 +61,7 @@ object CustomerMediaUtils {
 
     fun bindPersistentCacheDirs(context: Context) {
         val app = context.applicationContext
+        HybridMediaVault.initialize(app)
         turboDiskImageDir = File(app.cacheDir, "turbo_image_cache").apply {
             runCatching { mkdirs() }
         }
@@ -122,6 +126,30 @@ object CustomerMediaUtils {
             if (raw.isBlank()) continue
             val key = cacheKeyFor(raw)
             if (!seenKeys.add(key)) continue
+            if (VectorSignatureCodec.isVectorSignature(raw)) {
+                if (warmedRam < maxRamWarmCount && imageBitmapCache.get(key) == null) {
+                    VectorSignatureCodec.renderToBitmap(raw)?.asImageBitmap()?.let { bmp ->
+                        imageBitmapCache.put(key, bmp)
+                        warmedRam++
+                    }
+                }
+                continue
+            }
+            if (HybridMediaVault.isVaultPointerRef(raw)) {
+                val localVaultFile = HybridMediaVault.resolveLocalFile(context, raw)
+                if (localVaultFile != null) {
+                    totalBytes += localVaultFile.length()
+                    savedInternal++
+                    if (warmedRam < maxRamWarmCount && imageBitmapCache.get(key) == null) {
+                        val bmp = decodeFileBoundedToImageBitmap(localVaultFile, preferLowMemoryRgb565 = false)
+                        if (bmp != null) {
+                            imageBitmapCache.put(key, bmp)
+                            warmedRam++
+                        }
+                    }
+                }
+                continue
+            }
             val fileName = stableFileNameForKey(key)
             val internalFile = internalDir?.let { File(it, fileName) }
             val diskFile = diskDir?.let { File(it, fileName) }
@@ -347,6 +375,28 @@ object CustomerMediaUtils {
                 rotatedBitmap
             }
 
+            if (HybridMediaVault.isZeroCloudMediaActive(context)) {
+                val cfg = HybridMediaVault.currentConfig()
+                var quality = cfg.webpQuality.coerceIn(50, 90)
+                val targetMaxBytes = 120_000
+                var webpBytes: ByteArray
+                do {
+                    val out = ByteArrayOutputStream()
+                    scaledBitmap.compress(webpCompressFormat(), quality, out)
+                    webpBytes = out.toByteArray()
+                    quality -= 10
+                } while (webpBytes.size > targetMaxBytes && quality >= 40)
+
+                val pointerRef = HybridMediaVault.storeMediaBytes(
+                    context = context,
+                    bytes = webpBytes,
+                    extension = "webp",
+                    mimeType = "image/webp"
+                )
+                imageBitmapCache.put(cacheKeyFor(pointerRef), scaledBitmap.asImageBitmap())
+                return pointerRef
+            }
+
             var quality = initialQuality.coerceIn(35, 92)
             var encoded: String
             do {
@@ -363,11 +413,56 @@ object CustomerMediaUtils {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun webpCompressFormat(): Bitmap.CompressFormat {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.WEBP
+        }
+    }
+
+    private fun decodeFileBoundedToImageBitmap(file: File, preferLowMemoryRgb565: Boolean): ImageBitmap? {
+        return runCatching {
+            val maxDim = aiMaxDecodeDimensionPx.coerceIn(240, 1200)
+            val useRgb565 = preferLowMemoryRgb565 || aiForceRgb565
+            val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, b)
+            var sample = 1
+            if (b.outWidth > 0 && b.outHeight > 0) {
+                val longest = max(b.outWidth, b.outHeight)
+                while (longest / sample > maxDim) {
+                    sample *= 2
+                }
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inMutable = false
+                if (useRgb565) inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+        }.getOrNull()
+    }
+
     fun encodeSignatureStrokesToBase64(
         strokes: List<List<Offset>>,
         sourceWidthPx: Float,
         sourceHeightPx: Float
     ): String {
+        if (HybridMediaVault.isVectorSignatureEnabled()) {
+            val vector = VectorSignatureCodec.encodeStrokes(
+                strokes = strokes,
+                sourceWidthPx = sourceWidthPx,
+                sourceHeightPx = sourceHeightPx
+            )
+            if (vector.isNotBlank()) {
+                VectorSignatureCodec.renderToBitmap(vector)?.asImageBitmap()?.let { rendered ->
+                    imageBitmapCache.put(cacheKeyFor(vector), rendered)
+                }
+                return vector
+            }
+        }
+
         val targetW = 600
         val targetH = 260
         val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
@@ -419,16 +514,53 @@ object CustomerMediaUtils {
         return imageBitmapCache.get(cacheKeyFor(base64))
     }
 
+    /**
+     * Resolves any media payload (`vec_sig://`, `local_media://`, `gdrive_media://`, or legacy Base64)
+     * into an Android [Bitmap] for PDF rendering or native canvas drawing.
+     */
+    fun decodeRawToAndroidBitmap(raw: String, context: Context? = null): Bitmap? {
+        if (raw.isBlank()) return null
+        if (VectorSignatureCodec.isVectorSignature(raw)) {
+            return VectorSignatureCodec.renderToBitmap(raw)
+        }
+        if (HybridMediaVault.isVaultPointerRef(raw)) {
+            val bytes = HybridMediaVault.loadMediaBytes(context = context, ref = raw) ?: return null
+            if (bytes.isEmpty()) return null
+            return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        }
+        return runCatching {
+            val bytes = Base64.decode(raw, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+
+    /**
+     * Resolves any media payload (`vec_sig://`, `local_media://`, `gdrive_media://`, or legacy Base64)
+     * into image bytes suitable for Excel/SD Card folder exports.
+     */
+    fun resolveMediaBytesForExport(raw: String, context: Context? = null): ByteArray? {
+        if (raw.isBlank()) return null
+        if (VectorSignatureCodec.isVectorSignature(raw)) {
+            return VectorSignatureCodec.renderToPngBytes(raw)
+        }
+        if (HybridMediaVault.isVaultPointerRef(raw)) {
+            return HybridMediaVault.loadMediaBytes(context = context, ref = raw)
+        }
+        return runCatching { Base64.decode(raw, Base64.DEFAULT) }.getOrNull()
+    }
+
     fun decodeBase64ToImageBitmap(base64: String, preferLowMemoryRgb565: Boolean = false): ImageBitmap? {
         if (base64.isBlank()) return null
         val key = cacheKeyFor(base64)
         imageBitmapCache.get(key)?.let { return it }
 
-        val fileName = stableFileNameForKey(key)
-        // Check cold-start preloaded file-keyed RAM hit first
-        imageBitmapCache.get("file:$fileName")?.let { preloaded ->
-            imageBitmapCache.put(key, preloaded)
-            return preloaded
+        // 1. Ultra-compact Vector Signature (`vec_sig://v1;...`)
+        if (VectorSignatureCodec.isVectorSignature(base64)) {
+            val rendered = VectorSignatureCodec.renderToBitmap(base64)?.asImageBitmap()
+            if (rendered != null) {
+                imageBitmapCache.put(key, rendered)
+            }
+            return rendered
         }
 
         val maxDim = aiMaxDecodeDimensionPx.coerceIn(240, 1200)
@@ -449,6 +581,29 @@ object CustomerMediaUtils {
                     inPreferredConfig = Bitmap.Config.RGB_565
                 }
             }
+        }
+
+        // 2. Hybrid Zero-Media Vault Pointer (`local_media://...` or `gdrive_media://...`)
+        if (HybridMediaVault.isVaultPointerRef(base64)) {
+            val bytes = HybridMediaVault.loadMediaBytes(ref = base64) ?: return null
+            if (bytes.isEmpty()) return null
+            return runCatching {
+                val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, b)
+                val opts = buildDecodeOptionsForBounds(b.outWidth, b.outHeight)
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                if (decoded != null) {
+                    imageBitmapCache.put(key, decoded)
+                }
+                decoded
+            }.getOrNull()
+        }
+
+        val fileName = stableFileNameForKey(key)
+        // Check cold-start preloaded file-keyed RAM hit first
+        imageBitmapCache.get("file:$fileName")?.let { preloaded ->
+            imageBitmapCache.put(key, preloaded)
+            return preloaded
         }
 
         // Fast-path: decode directly from internal memory or disk cache file (skips Base64 decode!)
@@ -528,6 +683,8 @@ object CustomerMediaUtils {
         maxRawBytes: Int = 480_000
     ): Result<EncodedChatVideo> {
         return try {
+            val isZeroCloud = HybridMediaVault.isZeroCloudMediaActive(context)
+            val effectiveMaxBytes = if (isZeroCloud) max(maxRawBytes, 4_000_000) else maxRawBytes
             val resolver = context.contentResolver
             var displayName = ""
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -548,10 +705,15 @@ object CustomerMediaUtils {
                     val read = input.read(buf)
                     if (read <= 0) break
                     total += read
-                    if (total > maxRawBytes) {
+                    if (total > effectiveMaxBytes) {
+                        val maxLabel = if (effectiveMaxBytes >= 1_000_000) {
+                            "${effectiveMaxBytes / 1_000_000} MB"
+                        } else {
+                            "${effectiveMaxBytes / 1000} KB"
+                        }
                         return Result.failure(
                             IllegalArgumentException(
-                                "Ukuran video melebihi batas kirim langsung (maks ${maxRawBytes / 1000} KB). Gunakan tombol Rekam Video di chat agar durasi & ukuran otomatis pas."
+                                "Ukuran video melebihi batas (maks $maxLabel). Gunakan tombol Rekam Video agar durasi & ukuran otomatis pas."
                             )
                         )
                     }
@@ -565,7 +727,7 @@ object CustomerMediaUtils {
             }
 
             var durationMs = 0L
-            var thumbBase64 = ""
+            var thumbRefOrBase64 = ""
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, uri)
@@ -588,17 +750,47 @@ object CustomerMediaUtils {
                         frame
                     }
                     val thumbOut = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 70, thumbOut)
-                    scaled.recycle()
-                    val encodedThumb = Base64.encodeToString(thumbOut.toByteArray(), Base64.NO_WRAP)
-                    if (encodedThumb.length <= 90_000) {
-                        thumbBase64 = encodedThumb
+                    if (isZeroCloud) {
+                        scaled.compress(webpCompressFormat(), 72, thumbOut)
+                        val thumbBytes = thumbOut.toByteArray()
+                        thumbRefOrBase64 = HybridMediaVault.storeMediaBytes(
+                            context = context,
+                            bytes = thumbBytes,
+                            extension = "webp",
+                            mimeType = "image/webp"
+                        )
+                        imageBitmapCache.put(cacheKeyFor(thumbRefOrBase64), scaled.asImageBitmap())
+                    } else {
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, thumbOut)
+                        scaled.recycle()
+                        val encodedThumb = Base64.encodeToString(thumbOut.toByteArray(), Base64.NO_WRAP)
+                        if (encodedThumb.length <= 90_000) {
+                            thumbRefOrBase64 = encodedThumb
+                        }
                     }
                 }
             } catch (_: Exception) {
                 // Thumbnail extraction is best-effort
             } finally {
                 runCatching { retriever.release() }
+            }
+
+            if (isZeroCloud) {
+                val videoRef = HybridMediaVault.storeMediaBytes(
+                    context = context,
+                    bytes = bytes,
+                    extension = "mp4",
+                    mimeType = "video/mp4"
+                )
+                return Result.success(
+                    EncodedChatVideo(
+                        videoBase64 = videoRef,
+                        thumbnailBase64 = thumbRefOrBase64,
+                        fileName = displayName.take(120),
+                        durationMs = durationMs,
+                        sizeBytes = bytes.size.toLong()
+                    )
+                )
             }
 
             val videoBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -610,7 +802,7 @@ object CustomerMediaUtils {
             Result.success(
                 EncodedChatVideo(
                     videoBase64 = videoBase64,
-                    thumbnailBase64 = thumbBase64,
+                    thumbnailBase64 = thumbRefOrBase64,
                     fileName = displayName.take(120),
                     durationMs = durationMs,
                     sizeBytes = bytes.size.toLong()
@@ -627,6 +819,9 @@ object CustomerMediaUtils {
         videoBase64: String
     ): File? {
         if (videoBase64.isBlank()) return null
+        if (HybridMediaVault.isVaultPointerRef(videoBase64)) {
+            return HybridMediaVault.resolvePlayableVideoFile(context, videoBase64)
+        }
         return try {
             val dir = File(context.cacheDir, "chat_video_playback").apply { mkdirs() }
             val safeId = messageId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
@@ -644,12 +839,16 @@ object CustomerMediaUtils {
 }
 
 /**
- * High-performance Compose image decoder:
- * - Instant synchronous LruCache hit on frame 0 (zero flash)
- * - Off-main-thread decoding on Dispatchers.Default for uncached Base64 strings (zero frame drops)
+ * High-performance Compose image decoder supporting:
+ * - Zero-cloud Hybrid Media pointers (`local_media://` & `gdrive_media://`)
+ * - Compact Vector Signatures (`vec_sig://v1;...`)
+ * - Legacy Base64 images (100% backward compatible)
+ *
+ * Instant synchronous LruCache hit on frame 0; off-main-thread I/O or decode for uncached media.
  */
 @Composable
 fun rememberDecodedImageBitmap(base64: String): ImageBitmap? {
+    val context = LocalContext.current
     val cached = remember(base64) {
         if (base64.isBlank()) null else CustomerMediaUtils.getCachedImageBitmap(base64)
     }
@@ -660,7 +859,15 @@ fun rememberDecodedImageBitmap(base64: String): ImageBitmap? {
         if (base64.isBlank()) {
             decodedState.value = null
         } else if (decodedState.value == null) {
-            decodedState.value = withContext(Dispatchers.Default) {
+            if (HybridMediaVault.boundContextOrNull() == null) {
+                HybridMediaVault.initialize(context)
+            }
+            val dispatcher = if (HybridMediaVault.isVaultPointerRef(base64)) {
+                Dispatchers.IO
+            } else {
+                Dispatchers.Default
+            }
+            decodedState.value = withContext(dispatcher) {
                 CustomerMediaUtils.decodeBase64ToImageBitmap(base64)
             }
         }

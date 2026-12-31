@@ -38,15 +38,33 @@ object ExcelBackupGenerator {
 
         fun addAsset(baseName: String, base64: String) {
             if (base64.isBlank()) return
-            val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull() ?: return
+            val bytes = com.bukukredit.bukukredit.util.CustomerMediaUtils.resolveMediaBytesForExport(base64)
+                ?: return
             if (bytes.isEmpty()) return
             val isPng = bytes.size >= 4 &&
                 bytes[0] == 0x89.toByte() &&
                 bytes[1] == 0x50.toByte() &&
                 bytes[2] == 0x4E.toByte() &&
                 bytes[3] == 0x47.toByte()
-            val ext = if (isPng) "png" else "jpg"
-            val mime = if (isPng) "image/png" else "image/jpeg"
+            val isWebp = bytes.size >= 12 &&
+                bytes[0] == 'R'.code.toByte() &&
+                bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte() &&
+                bytes[8] == 'W'.code.toByte() &&
+                bytes[9] == 'E'.code.toByte() &&
+                bytes[10] == 'B'.code.toByte() &&
+                bytes[11] == 'P'.code.toByte()
+            val ext = when {
+                isPng -> "png"
+                isWebp -> "webp"
+                else -> "jpg"
+            }
+            val mime = when {
+                isPng -> "image/png"
+                isWebp -> "image/webp"
+                else -> "image/jpeg"
+            }
             var candidate = "${baseName}.$ext"
             var counter = 2
             while (!usedNames.add(candidate.lowercase())) {
@@ -111,6 +129,13 @@ object ExcelBackupGenerator {
     }
 
     private fun guessExtension(base64: String): String {
+        if (com.bukukredit.bukukredit.util.VectorSignatureCodec.isVectorSignature(base64)) return "png"
+        if (com.bukukredit.bukukredit.data.local.HybridMediaVault.isVaultPointerRef(base64)) {
+            val localName = com.bukukredit.bukukredit.data.local.HybridMediaVault.extractLocalFileName(base64)
+            val ext = localName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+            if (ext in setOf("webp", "png", "jpg", "jpeg")) return ext
+            return "webp"
+        }
         val bytes = runCatching { Base64.decode(base64.take(24), Base64.DEFAULT) }.getOrNull()
         val isPng = bytes != null && bytes.size >= 4 &&
             bytes[0] == 0x89.toByte() &&

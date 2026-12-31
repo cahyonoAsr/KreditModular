@@ -373,10 +373,7 @@ object CreditAgreementPdfGenerator {
 
     private fun decodeBitmap(base64: String): Bitmap? {
         if (base64.isBlank()) return null
-        return runCatching {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
+        return com.bukukredit.bukukredit.util.CustomerMediaUtils.decodeRawToAndroidBitmap(base64)
     }
 
     private fun drawBitmapFit(canvas: Canvas, bmp: Bitmap, left: Float, top: Float, maxW: Float, maxH: Float) {
