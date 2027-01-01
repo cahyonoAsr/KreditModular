@@ -34,10 +34,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
@@ -183,7 +183,7 @@ jobs:
 
       - name: Upload Unit Test Report Artifact
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
@@ -192,7 +192,7 @@ jobs:
 
       - name: Upload Lint Report Artifact
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: android-lint-report
           path: app/build/reports/lint-results-debug.html
@@ -210,7 +210,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Summarize Incoming Crash Telemetry
         env:
@@ -222,7 +222,7 @@ jobs:
           printf "Title: %s\n\nStacktrace:\n%s\n" "${CRASH_TITLE:-N/A}" "${CRASH_STACK:-N/A}" > build/crash-triage/report.txt
 
       - name: Upload Crash Triage Package for AI Autofix PR Review
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: crash-autofix-triage
           path: build/crash-triage/report.txt

@@ -36,10 +36,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
@@ -64,7 +64,7 @@ jobs:
           fi
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Make scripts executable
         run: chmod +x gradlew scripts/build-r8-advanced.sh
@@ -257,7 +257,7 @@ jobs:
 
       - name: Upload Direct R8 APK (No ZIP Wrapper)
         if: steps.meta.outputs.build_variant == 'r8' || steps.meta.outputs.build_variant == 'both'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           path: app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk
           archive: false
@@ -265,7 +265,7 @@ jobs:
 
       - name: Upload R8 Checksum & Mapping Archive
         if: steps.meta.outputs.build_variant == 'r8' || steps.meta.outputs.build_variant == 'both'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-mapping-and-sha256
           path: |
@@ -275,7 +275,7 @@ jobs:
 
       - name: Upload Direct Debug APK (No ZIP Wrapper)
         if: steps.meta.outputs.build_variant == 'debug' || steps.meta.outputs.build_variant == 'both'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           path: app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk
           archive: false
@@ -283,7 +283,7 @@ jobs:
 
       - name: Upload Debug Checksum
         if: steps.meta.outputs.build_variant == 'debug' || steps.meta.outputs.build_variant == 'both'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: BukuKredit-v${{ steps.meta.outputs.version_name }}-debug-sha256
           path: app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk.sha256
