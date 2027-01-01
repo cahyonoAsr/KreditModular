@@ -10,6 +10,15 @@
 -renamesourcefileattribute SourceFile
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,AnnotationDefault,SourceFile,LineNumberTable
 
+# 0b. Pertahankan komponen AndroidManifest utama agar tidak pernah direpackage/diubah R8 Full Mode
+-keep class com.bukukredit.bukukredit.BukuKreditApplication { *; }
+-keep class com.bukukredit.bukukredit.MainActivity { *; }
+-keep class com.bukukredit.bukukredit.service.DueReminderJobService { *; }
+-keep class com.bukukredit.bukukredit.service.SuperUserNotificationJobService { *; }
+-keep class com.bukukredit.bukukredit.service.BukuKreditFirebaseMessagingService { *; }
+-keep class com.bukukredit.bukukredit.service.SuperUserBootReceiver { *; }
+-keep class com.bukukredit.bukukredit.service.SuperUserNotificationActionReceiver { *; }
+
 # 1. Pertahankan semua data model Firestore & serialisasi (@Keep, @DocumentId, @ServerTimestamp, @IgnoreExtraProperties)
 -keep @androidx.annotation.Keep class * { *; }
 -keep @com.google.firebase.firestore.IgnoreExtraProperties class * { *; }

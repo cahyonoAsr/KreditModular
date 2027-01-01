@@ -136,8 +136,27 @@ if [[ -n "$BT_DIR" && -x "$BT_DIR/aapt2" ]]; then
     echo "ERROR: APK Release masih memiliki flag application-debuggable!" >&2
     exit 1
   fi
-  echo "==> APK Release terkonfirmasi v${VERSION_NAME} (Build ${VERSION_CODE}), non-debuggable."
+  MANIFEST_TREE="$("$BT_DIR/aapt2" dump xmltree --file AndroidManifest.xml "$OUT_APK")"
+  if ! echo "$MANIFEST_TREE" | grep -q 'package="com.bukukredit.bukukredit"' || ! echo "$MANIFEST_TREE" | grep -q 'MainActivity'; then
+    echo "ERROR: Binary AndroidManifest.xml di dalam APK Release gagal di-parse atau kehilangan MainActivity!" >&2
+    exit 1
+  fi
+  echo "==> APK Release terkonfirmasi v${VERSION_NAME} (Build ${VERSION_CODE}), non-debuggable, binary AndroidManifest.xml valid."
 fi
+
+# 3b. Verify resources.arsc is stored uncompressed (mandatory for Android 11-16 PackageInstaller)
+python3 - "$OUT_APK" <<'PY'
+import sys, zipfile
+apk = sys.argv[1]
+with zipfile.ZipFile(apk, "r") as zf:
+    info_manifest = zf.getinfo("AndroidManifest.xml")
+    info_arsc = zf.getinfo("resources.arsc")
+    if info_manifest.file_size <= 0:
+        raise SystemExit("ERROR: AndroidManifest.xml di dalam APK berukuran 0 byte!")
+    if info_arsc.compress_type != zipfile.ZIP_STORED:
+        raise SystemExit(f"ERROR: resources.arsc terkompresi (compress_type={info_arsc.compress_type}); wajib STORED untuk Android 11+!")
+    print(f"==> Verifikasi struktur APK: AndroidManifest.xml ({info_manifest.file_size} B) & resources.arsc (STORED, {info_arsc.file_size} B) OK.")
+PY
 
 # 4. Verify merged manifest stays clean (non-debuggable, no prohibited foreground service)
 if [[ -f "$MERGED_MANIFEST" ]]; then

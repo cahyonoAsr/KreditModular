@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@string/default_web_client_id,@string/recaptcha_site_key,@string/firestore_database_id,@string/super_user_alert_channel_id,@drawable/ic_launcher_foreground"
+    tools:keep="@string/app_name,@string/default_web_client_id,@string/recaptcha_site_key,@string/firestore_database_id,@string/super_user_alert_channel_id,@string/widget_payment_label,@string/widget_payment_description,@drawable/ic_launcher_foreground,@drawable/ic_launcher_background,@mipmap/ic_launcher,@mipmap/ic_launcher_round,@style/Theme.MyApplication,@xml/file_paths,@xml/backup_rules,@xml/data_extraction_rules,@xml/network_security_config,@xml/home_payment_widget_info,@layout/widget_home_payment,@layout/widget_home_payment_preview"
     tools:shrinkMode="safe" />

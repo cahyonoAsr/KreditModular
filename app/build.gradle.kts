@@ -126,9 +126,12 @@ android {
       all { testTask ->
         // Isolate Robolectric + Compose UI test classes in fresh forks so shared Choreographer/Looper state
         // never leaks between test classes and triggers AppNotIdleException in GitHub CI.
+        // On CI runners (2-4 vCPU / 7-16 GB RAM), keep maxParallelForks=1 so forked Robolectric JVMs
+        // never trigger Linux OOM killer (exit 137) or CPU starvation timeouts.
+        val isCi = System.getenv("CI").equals("true", ignoreCase = true)
         testTask.forkEvery = 1L
         testTask.maxHeapSize = "1536m"
-        testTask.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
+        testTask.maxParallelForks = if (isCi) 1 else (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
         testTask.testLogging {
           events(
             org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED,

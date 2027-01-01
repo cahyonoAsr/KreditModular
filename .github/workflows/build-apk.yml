@@ -27,7 +27,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-apk:
@@ -252,30 +252,41 @@ jobs:
               echo "| \`BukuKredit-v${VER}-debug.apk\` | ${SZ} | \`${SHA}\` |"
             fi
             echo ""
-            echo "> **Cara Install**: Ekstrak file \`.zip\` hasil unduhan terlebih dahulu sebelum mengetuk \`.apk\` (jangan jalankan \`.apk\` langsung dari dalam arsip \`.zip\`). Jika gagal menimpa aplikasi lama karena beda kunci tanda tangan, hapus instalasi versi lama terlebih dahulu."
+            echo "> **Cara Install**: Unduh artefak **\`.apk\` langsung** (tanpa perlu ekstrak \`.zip\`) lalu ketuk untuk memasang. Jika gagal menimpa aplikasi lama karena beda kunci tanda tangan, hapus instalasi versi lama terlebih dahulu."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload R8 APK Artifact
+      - name: Upload Direct R8 APK (No ZIP Wrapper)
         if: steps.meta.outputs.build_variant == 'r8' || steps.meta.outputs.build_variant == 'both'
         uses: actions/upload-artifact@v6
         with:
-          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-apk
-          path: |
-            app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk
-            app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk.sha256
-            app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-mapping.zip
-          compression-level: 0
+          path: app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk
+          archive: false
           retention-days: 30
 
-      - name: Upload Debug APK Artifact
+      - name: Upload R8 Checksum & Mapping Archive
+        if: steps.meta.outputs.build_variant == 'r8' || steps.meta.outputs.build_variant == 'both'
+        uses: actions/upload-artifact@v6
+        with:
+          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-mapping-and-sha256
+          path: |
+            app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8.apk.sha256
+            app/build/outputs/apk/r8/BukuKredit-v${{ steps.meta.outputs.version_name }}-r8-mapping.zip
+          retention-days: 30
+
+      - name: Upload Direct Debug APK (No ZIP Wrapper)
         if: steps.meta.outputs.build_variant == 'debug' || steps.meta.outputs.build_variant == 'both'
         uses: actions/upload-artifact@v6
         with:
-          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-debug-apk
-          path: |
-            app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk
-            app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk.sha256
-          compression-level: 0
+          path: app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk
+          archive: false
+          retention-days: 14
+
+      - name: Upload Debug Checksum
+        if: steps.meta.outputs.build_variant == 'debug' || steps.meta.outputs.build_variant == 'both'
+        uses: actions/upload-artifact@v6
+        with:
+          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-debug-sha256
+          path: app/build/outputs/apk/debug/BukuKredit-v${{ steps.meta.outputs.version_name }}-debug.apk.sha256
           retention-days: 14
 
       - name: Cleanup sensitive decoded files

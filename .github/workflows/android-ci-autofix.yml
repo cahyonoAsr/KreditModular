@@ -25,7 +25,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx1g -Dfile.encoding=UTF-8"
 
 jobs:
   static-analysis-and-security:
@@ -132,7 +132,7 @@ jobs:
           echo "Security, Play Policy, R8 Full Mode, Hybrid Media Vault & BYOB parity static guard passed."
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain
 
       - name: Summarize Failed Unit Tests
         if: failure()
@@ -150,22 +150,26 @@ jobs:
                           if el is not None:
                               cname = tc.attrib.get("classname", "")
                               name = tc.attrib.get("name", "")
-                              msg = (el.attrib.get("message") or "").strip().splitlines()[:3]
-                              failures.append((cname, name, " ".join(msg)))
+                              msg_lines = (el.attrib.get("message") or "").strip().splitlines()[:4]
+                              body_lines = (el.text or "").strip().splitlines()[:8]
+                              msg = " ".join(msg_lines) or (body_lines[0] if body_lines else tag)
+                              failures.append((cname, name, msg, "\n".join(body_lines)))
               except Exception as exc:
                   print(f"Parse warning {path}: {exc}")
           if failures:
               print("=== FAILED UNIT TESTS ===")
               summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
               lines = ["## Unit Test Failures", ""]
-              for cname, name, msg in failures:
+              for cname, name, msg, body in failures:
                   print(f"- {cname}.{name}: {msg}")
+                  if body:
+                      print(body)
                   lines.append(f"- `{cname}.{name}`: {msg}")
               if summary_path:
                   with open(summary_path, "a", encoding="utf-8") as sf:
                       sf.write("\n".join(lines) + "\n")
           else:
-              print("No failed testcase entries found in testDebugUnitTest XML results.")
+              print(f"No failed testcase entries found across {len(files)} XML files (check compilation or JVM OOM logs above).")
           PY
 
       - name: Verify Advanced R8 Shrinking & Packaging (PR & Manual Runs)

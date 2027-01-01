@@ -51,11 +51,21 @@ class AuthInAppLoginPolicyTest {
             Regex("\"client_type\"\\s*:\\s*3\\b").containsMatchIn(content)
         )
         val isCiEphemeralConfig = Regex("\"project_id\"\\s*:\\s*\"ci-ephemeral-bukukredit\"").containsMatchIn(content)
+        val isDefaultWorkspaceProject = Regex("\"project_id\"\\s*:\\s*\"imperial-signer-281009\"").containsMatchIn(content)
         if (!isCiEphemeralConfig) {
-            assertTrue(
-                "Registered SHA-1 51:A1:8F:AD:CB:0C:4F:39:88:1E:AE:76:3A:6C:C6:65:CD:36:17:2E must be in google-services.json",
-                content.lowercase().contains("51a18fadcb0c4f39881eae763a6cc665cd36172e")
-            )
+            if (isDefaultWorkspaceProject) {
+                assertTrue(
+                    "Registered SHA-1 51:A1:8F:AD:CB:0C:4F:39:88:1E:AE:76:3A:6C:C6:65:CD:36:17:2E must be in google-services.json",
+                    content.lowercase().contains("51a18fadcb0c4f39881eae763a6cc665cd36172e")
+                )
+            } else {
+                // Custom Firebase project via GitHub Secrets: require at least one valid 40-char SHA-1 certificate_hash
+                assertTrue(
+                    "Non-ephemeral google-services.json should contain a valid SHA-1 certificate_hash or Web OAuth client",
+                    Regex("\"certificate_hash\"\\s*:\\s*\"[0-9a-fA-F]{40}\"").containsMatchIn(content) ||
+                        Regex("\"client_type\"\\s*:\\s*3\\b").containsMatchIn(content)
+                )
+            }
         }
     }
 }

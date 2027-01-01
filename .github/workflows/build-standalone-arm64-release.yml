@@ -36,7 +36,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-standalone-arm64-release:
@@ -221,7 +221,7 @@ jobs:
 
       - name: Run Unit Tests
         if: github.event_name != 'workflow_dispatch' || inputs.run_unit_tests == true
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain
 
       - name: Build & Verify Standalone Release APK (arm64-v8a + R8)
         env:
@@ -259,18 +259,23 @@ jobs:
               echo "| \`BukuKredit-v${VER}-arm64-v8a-release-mapping.zip\` | ${SZ} | arsip R8 (${MAP_LINES} baris mapping) |"
             fi
             echo ""
-            echo "> **Cara Install**: Ekstrak file \`.zip\` hasil unduhan Artifact terlebih dahulu sebelum mengetuk \`.apk\`, atau unduh file \`.apk\` langsung dari halaman **GitHub Releases**."
+            echo "> **Cara Install**: Unduh artefak **\`.apk\` langsung** (tanpa perlu ekstrak \`.zip\`) atau dari halaman **GitHub Releases**, lalu ketuk untuk memasang."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Standalone arm64-v8a Release Artifacts
+      - name: Upload Direct Standalone arm64-v8a Release APK (No ZIP Wrapper)
         uses: actions/upload-artifact@v6
         with:
-          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release
+          path: app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk
+          archive: false
+          retention-days: 30
+
+      - name: Upload Standalone arm64-v8a Checksum & Mapping
+        uses: actions/upload-artifact@v6
+        with:
+          name: BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release-mapping
           path: |
-            app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk
             app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk.sha256
             app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release-mapping.zip
-          compression-level: 0
           retention-days: 30
 
       - name: Create or Update GitHub Release
