@@ -257,19 +257,21 @@ fun DashboardPaymentWidget(
     }
     BindScrollPerformanceGate(listState)
 
-    // Restore exact saved position whenever period filter or operating mode changes
-    LaunchedEffect(modeKey, selectedPeriod, filteredRows.size) {
+    // Restore exact saved position ONLY when period filter or operating mode changes (or initial
+    // non-empty load), NOT on every filteredRows.size change after paying a bill so the list
+    // never jumps after Pay & Print.
+    val hasRows = filteredRows.isNotEmpty()
+    LaunchedEffect(modeKey, selectedPeriod, hasRows) {
+        if (!hasRows) return@LaunchedEffect
         val (savedIndex, savedOffset) = DashboardPaymentWidgetMemory.loadPosition(context, modeKey, selectedPeriod)
-        if (filteredRows.isNotEmpty()) {
-            val clampedIndex = savedIndex.coerceIn(0, (filteredRows.size - 1).coerceAtLeast(0))
-            if (listState.firstVisibleItemIndex != clampedIndex ||
-                (clampedIndex == savedIndex && listState.firstVisibleItemScrollOffset != savedOffset)
-            ) {
-                listState.scrollToItem(
-                    index = clampedIndex,
-                    scrollOffset = if (clampedIndex == savedIndex) savedOffset else 0
-                )
-            }
+        val clampedIndex = savedIndex.coerceIn(0, (filteredRows.size - 1).coerceAtLeast(0))
+        if (listState.firstVisibleItemIndex != clampedIndex ||
+            (clampedIndex == savedIndex && listState.firstVisibleItemScrollOffset != savedOffset)
+        ) {
+            listState.scrollToItem(
+                index = clampedIndex,
+                scrollOffset = if (clampedIndex == savedIndex) savedOffset else 0
+            )
         }
     }
 

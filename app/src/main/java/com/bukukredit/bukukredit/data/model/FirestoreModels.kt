@@ -1023,16 +1023,73 @@ data class AppUpdateRelease(
         }
     }
 
-    fun isNewerThan(installedVersionCode: Int, installedVersionName: String): Boolean {
-        if (versionCode > installedVersionCode) return true
+    fun isSameInstalledVersion(installedVersionCode: Int, installedVersionName: String): Boolean {
+        val normCandidate = normalizeVersionName(versionName)
+        val normInstalled = normalizeVersionName(installedVersionName)
+        if (normCandidate.isNotEmpty() && normInstalled.isNotEmpty()) {
+            if (normCandidate == normInstalled) return true
+        }
         if (versionCode == installedVersionCode &&
-            versionName.isNotBlank() &&
-            installedVersionName.isNotBlank() &&
-            !versionName.trim().equals(installedVersionName.trim(), ignoreCase = true)
+            (normCandidate.isEmpty() || normInstalled.isEmpty())
         ) {
             return true
         }
         return false
+    }
+
+    fun isNewerThan(installedVersionCode: Int, installedVersionName: String): Boolean {
+        // Apabila versi yang terpasang dan versi update sama persis, sembunyikan dari tampilan.
+        if (isSameInstalledVersion(installedVersionCode, installedVersionName)) {
+            return false
+        }
+        val semVerCmp = compareSemanticVersions(versionName, installedVersionName)
+        if (versionCode > installedVersionCode) {
+            if (semVerCmp != null && semVerCmp < 0) return false
+            return true
+        }
+        if (versionCode == installedVersionCode) {
+            return semVerCmp != null && semVerCmp > 0
+        }
+        return false
+    }
+
+    companion object {
+        fun normalizeVersionName(raw: String): String {
+            var cleaned = raw.trim()
+            while (cleaned.startsWith("v", ignoreCase = true)) {
+                cleaned = cleaned.substring(1).trimStart()
+            }
+            return cleaned.lowercase(Locale.ROOT)
+        }
+
+        fun compareSemanticVersions(candidateRaw: String, installedRaw: String): Int? {
+            val cand = normalizeVersionName(candidateRaw)
+            val inst = normalizeVersionName(installedRaw)
+            if (cand.isEmpty() || inst.isEmpty()) return null
+            if (cand == inst) return 0
+
+            val candParts = parseCoreNumericParts(cand) ?: return null
+            val instParts = parseCoreNumericParts(inst) ?: return null
+            val maxLen = maxOf(candParts.size, instParts.size)
+            for (i in 0 until maxLen) {
+                val c = candParts.getOrElse(i) { 0 }
+                val n = instParts.getOrElse(i) { 0 }
+                if (c != n) return c.compareTo(n)
+            }
+            return 0
+        }
+
+        private fun parseCoreNumericParts(normalized: String): List<Int>? {
+            val core = normalized.substringBefore('-').substringBefore('+').trim()
+            if (core.isEmpty()) return null
+            val segments = core.split('.')
+            val parsed = ArrayList<Int>(segments.size)
+            for (seg in segments) {
+                val num = seg.toIntOrNull() ?: return null
+                parsed.add(num)
+            }
+            return parsed
+        }
     }
 }
 

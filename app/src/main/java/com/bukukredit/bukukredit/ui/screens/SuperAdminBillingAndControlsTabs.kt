@@ -831,7 +831,7 @@ fun SuperAdminBroadcastTab(
     }
 }
 
-private enum class SuperAdminControlsFilter(val label: String) {
+enum class SuperAdminControlsFilter(val label: String) {
     ALL("Semua"),
     SERVER_DB("Server & DB"),
     HEALTH_SECURITY("Keamanan & R8"),
@@ -845,6 +845,7 @@ fun SuperAdminControlsTab(
     masterSecurityPrefs: MasterSecurityPreferences,
     appUpdateReleases: List<AppUpdateRelease>,
     workspaceData: com.bukukredit.bukukredit.ui.LedgerWorkspaceData? = null,
+    initialFilter: SuperAdminControlsFilter = SuperAdminControlsFilter.ALL,
     customByobCount: Int = 0,
     unassignedByobLicenseCount: Int = 0,
     unassignedByobLicenses: List<SuperUserLicense> = emptyList(),
@@ -874,6 +875,7 @@ fun SuperAdminControlsTab(
     onToggleAppUpdateActive: (AppUpdateRelease, Boolean) -> Unit,
     onToggleAppUpdateMandatory: (AppUpdateRelease, Boolean) -> Unit,
     onDeleteAppUpdate: (AppUpdateRelease) -> Unit,
+    onRefreshAppUpdates: () -> Unit = {},
     onMessage: (String) -> Unit,
     onChangeMasterPassword: (String, String, (Boolean, String) -> Unit) -> Unit,
     onConfigureMasterPin: (Boolean, String?, (Boolean, String) -> Unit) -> Unit,
@@ -889,7 +891,7 @@ fun SuperAdminControlsTab(
     onAutoAssignPoolToExistingUsers: (() -> Unit) -> Unit = { done -> done() },
     onReconcileByobPoolCounts: (List<ByobPoolServer>, List<SuperUserLicense>) -> Unit = { _, _ -> }
 ) {
-    var selectedFilter by remember { mutableStateOf(SuperAdminControlsFilter.ALL) }
+    var selectedFilter by remember(initialFilter) { mutableStateOf(initialFilter) }
     var allowNewRegistrations by remember(billingConfig) {
         mutableStateOf(billingConfig?.allowNewRegistrations ?: true)
     }
@@ -1261,6 +1263,7 @@ fun SuperAdminControlsTab(
                     onToggleActive = onToggleAppUpdateActive,
                     onToggleMandatory = onToggleAppUpdateMandatory,
                     onDeleteRelease = onDeleteAppUpdate,
+                    onRefreshReleases = onRefreshAppUpdates,
                     onMessage = onMessage
                 )
             }

@@ -77,6 +77,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,10 @@ import com.bukukredit.bukukredit.service.AppUpdateDownloader
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.bukukredit.bukukredit.ui.theme.LocalAppAppearance
 import com.bukukredit.bukukredit.ui.theme.cardBorderForAppearance
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Normalizes Google Drive / Dropbox share links into direct HTTPS download endpoints
@@ -146,31 +151,108 @@ fun copyUpdateLinkToClipboard(
     onMessage("Tautan update disalin ke clipboard.")
 }
 
-private fun readApkMetadataFromUri(context: Context, uri: Uri): Pair<String, Long> {
-    var displayName = ""
-    var sizeBytes = 0L
-    runCatching {
-        context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (nameIdx >= 0) displayName = cursor.getString(nameIdx).orEmpty()
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+internal data class PickedApkMetadata(
+    val displayName: String,
+    val sizeBytes: Long,
+    val detectedVersionName: String? = null,
+    val detectedVersionCode: Int? = null
+)
+
+private val APK_FILENAME_VERSION_REGEX = Regex(
+    "(?:^|[-_\\s])v([0-9]+(?:\\.[0-9]+)*(?:-[a-zA-Z0-9._-]+)?)(?=(?:-r8|-release|-debug|-arm64-v8a)?\\.apk$)",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun extractVersionNameFromApkFileName(fileName: String): String? {
+    val clean = fileName.trim()
+    val match = APK_FILENAME_VERSION_REGEX.find(clean)?.groupValues?.getOrNull(1) ?: return null
+    return match
+        .removeSuffix("-r8")
+        .removeSuffix("-release")
+        .removeSuffix("-debug")
+        .removeSuffix("-arm64-v8a")
+        .trim()
+        .takeIf { it.isNotEmpty() }
+}
+
+private suspend fun readApkMetadataFromUri(context: Context, uri: Uri): PickedApkMetadata =
+    withContext(Dispatchers.IO) {
+        var displayName = ""
+        var sizeBytes = 0L
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) displayName = cursor.getString(nameIdx).orEmpty()
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                }
             }
         }
+        if (displayName.isBlank()) {
+            displayName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "update-aplikasi.apk" }
+                ?: "update-aplikasi.apk"
+        }
+
+        // Inspect real APK manifest versionName & versionCode safely via a temporary cache copy
+        var detectedVerName: String? = null
+        var detectedVerCode: Int? = null
+        var tempFile: File? = null
+        try {
+            if (sizeBytes <= 250L * 1024L * 1024L) {
+                val inspectDir = File(context.cacheDir, "apk_inspect").apply { mkdirs() }
+                tempFile = File(inspectDir, "inspect_${System.currentTimeMillis()}.apk")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    tempFile.outputStream().use { output ->
+                        val copied = input.copyTo(output, bufferSize = 32 * 1024)
+                        if (sizeBytes <= 0L && copied > 0L) sizeBytes = copied
+                    }
+                }
+                val pm = context.packageManager
+                val pkgInfo = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(
+                        tempFile.absolutePath,
+                        android.content.pm.PackageManager.PackageInfoFlags.of(0L)
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(tempFile.absolutePath, 0)
+                }
+                if (pkgInfo != null) {
+                    val rawVer = pkgInfo.versionName?.trim().orEmpty()
+                    if (rawVer.isNotEmpty()) detectedVerName = rawVer
+                    val rawCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                        pkgInfo.longVersionCode.toInt()
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pkgInfo.versionCode
+                    }
+                    if (rawCode > 0) detectedVerCode = rawCode
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to filename parsing below
+        } finally {
+            runCatching { tempFile?.delete() }
+        }
+
+        if (detectedVerName.isNullOrBlank()) {
+            detectedVerName = extractVersionNameFromApkFileName(displayName)
+        }
+
+        PickedApkMetadata(
+            displayName = displayName,
+            sizeBytes = sizeBytes.coerceAtLeast(0L),
+            detectedVersionName = detectedVerName,
+            detectedVersionCode = detectedVerCode
+        )
     }
-    if (displayName.isBlank()) {
-        displayName = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "update-aplikasi.apk" }
-            ?: "update-aplikasi.apk"
-    }
-    return displayName to sizeBytes.coerceAtLeast(0L)
-}
 
 /**
  * Menghitung versi rilis berikutnya (+1) secara otomatis dari versi aplikasi yang sedang terpasang
@@ -244,11 +326,13 @@ fun SuperAdminAppUpdateCard(
     onToggleActive: (AppUpdateRelease, Boolean) -> Unit,
     onToggleMandatory: (AppUpdateRelease, Boolean) -> Unit,
     onDeleteRelease: (AppUpdateRelease) -> Unit,
+    onRefreshReleases: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var showPublishDialog by remember { mutableStateOf(false) }
     var releasePendingDelete by remember { mutableStateOf<AppUpdateRelease?>(null) }
+    val downloadState by AppUpdateDownloader.state.collectAsStateWithLifecycle()
 
     val activeCount = remember(releases) { releases.count { it.active } }
     val latestRelease = remember(releases) { releases.firstOrNull { it.active } ?: releases.firstOrNull() }
@@ -313,13 +397,13 @@ fun SuperAdminAppUpdateCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Rilis Otomatis +1 Berikutnya: v${autoNextVersion.versionName} (Kode ${autoNextVersion.versionCode})",
+                        text = "Versi Aktif Terpasang: v${BuildConfig.VERSION_NAME} (Kode ${BuildConfig.VERSION_CODE})",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                     Text(
-                        text = "Nama file otomatis: ${autoNextVersion.apkFileName}",
+                        text = "Perangkat dengan versi yang sama persis otomatis menyembunyikan kartu update.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -327,7 +411,7 @@ fun SuperAdminAppUpdateCard(
             }
 
             Text(
-                text = "Khusus Super User Utama: pilih file APK dari HP, bagikan ke Google Drive/Web, lalu kirim tautan HTTPS agar semua Super User lain langsung menerima notifikasi & tombol Update & Install.",
+                text = "Khusus Super User Utama: pilih file APK dari HP (versi otomatis terbaca) atau tempel tautan HTTPS agar Super User versi lama langsung menerima notifikasi & tombol Update & Install.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -342,7 +426,7 @@ fun SuperAdminAppUpdateCard(
             ) {
                 Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Kirim Update APK v${autoNextVersion.versionName}", fontWeight = FontWeight.Bold)
+                Text("Kirim Update APK", fontWeight = FontWeight.Bold)
             }
 
             HorizontalDivider()
@@ -352,11 +436,29 @@ fun SuperAdminAppUpdateCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Riwayat Update APK (${releases.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Riwayat Update APK (${releases.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = onRefreshReleases,
+                        enabled = !isMutating,
+                        modifier = Modifier.testTag("sa_refresh_update_history_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Muat ulang riwayat update",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 if (latestRelease != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -478,6 +580,32 @@ fun SuperAdminAppUpdateCard(
                                     )
                                 }
 
+                                val isSameAsInstalled = rel.isSameInstalledVersion(
+                                    BuildConfig.VERSION_CODE,
+                                    BuildConfig.VERSION_NAME
+                                )
+                                if (isSameAsInstalled) {
+                                    Surface(
+                                        color = LedgerTokens.InflowGreen.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = "Versi terpasang di perangkat ini (otomatis disembunyikan di klien dengan versi sama)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LedgerTokens.InflowGreen,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                InAppApkDownloadSection(
+                                    release = rel,
+                                    downloadState = downloadState,
+                                    autoTriggerInstall = true,
+                                    onMessage = onMessage
+                                )
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -485,17 +613,45 @@ fun SuperAdminAppUpdateCard(
                                 ) {
                                     FilterChip(
                                         selected = rel.active,
+                                        enabled = !isMutating,
                                         onClick = { onToggleActive(rel, !rel.active) },
                                         label = { Text(if (rel.active) "Aktif" else "Arsip") },
                                         modifier = Modifier.testTag("sa_toggle_update_active_${rel.id}")
                                     )
                                     FilterChip(
                                         selected = rel.mandatory,
+                                        enabled = !isMutating,
                                         onClick = { onToggleMandatory(rel, !rel.mandatory) },
                                         label = { Text("Wajib") },
                                         modifier = Modifier.testTag("sa_toggle_update_mandatory_${rel.id}")
                                     )
                                     Spacer(Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { AppUpdateDownloader.startDownload(context, rel) },
+                                        modifier = Modifier.testTag("sa_download_update_${rel.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Download,
+                                            contentDescription = "Unduh & pasang APK v${rel.versionName}",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            copyUpdateLinkToClipboard(
+                                                context,
+                                                normalizeApkDownloadUrl(rel.downloadUrl),
+                                                onMessage
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("sa_copy_update_link_${rel.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ContentCopy,
+                                            contentDescription = "Salin tautan APK",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     IconButton(
                                         onClick = { openExternalUpdateLink(context, rel, onMessage) },
                                         modifier = Modifier.testTag("sa_open_update_link_${rel.id}")
@@ -507,6 +663,7 @@ fun SuperAdminAppUpdateCard(
                                         )
                                     }
                                     IconButton(
+                                        enabled = !isMutating,
                                         onClick = { releasePendingDelete = rel },
                                         modifier = Modifier.testTag("sa_delete_update_${rel.id}")
                                     ) {
@@ -588,17 +745,23 @@ private fun PublishAppUpdateDialog(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var versionName by remember { mutableStateOf(suggestedVersionName) }
-    var versionCodeText by remember { mutableStateOf(suggestedVersionCode.toString()) }
-    var apkFileName by remember { mutableStateOf(suggestedApkFileName) }
+    val coroutineScope = rememberCoroutineScope()
+    val installedVersionName = BuildConfig.VERSION_NAME
+    val installedVersionCode = BuildConfig.VERSION_CODE
+    val installedApkFileName = "BukuKredit-v$installedVersionName.apk"
+
+    var versionName by remember { mutableStateOf(installedVersionName) }
+    var versionCodeText by remember { mutableStateOf(installedVersionCode.toString()) }
+    var apkFileName by remember { mutableStateOf(installedApkFileName) }
     var isApkNameCustom by remember { mutableStateOf(false) }
     var pickedSourceFileName by remember { mutableStateOf<String?>(null) }
     var apkFileSizeBytes by remember { mutableLongStateOf(0L) }
     var pickedApkUri by remember { mutableStateOf<Uri?>(null) }
+    var isInspectingApk by remember { mutableStateOf(false) }
     var downloadUrl by remember { mutableStateOf("") }
     var releaseNotes by remember {
         mutableStateOf(
-            "Pembaruan v$suggestedVersionName: Build lebih ramping & startup jauh lebih cepat (R8 Full Shrinking, ML Kit Unbundled, ProfileInstaller AOT & Compose @Immutable), Arsitektur Database 7 Lapis Ultra-Cepat, serta AI Gemini 4 Neon."
+            "Pembaruan BukuKredit v$installedVersionName: peningkatan kestabilan, kelancaran tampilan, dan perbaikan sistem."
         )
     }
     var mandatory by remember { mutableStateOf(false) }
@@ -610,16 +773,37 @@ private fun PublishAppUpdateDialog(
     ) { uri ->
         if (uri != null) {
             pickedApkUri = uri
-            val (name, size) = readApkMetadataFromUri(context, uri)
-            pickedSourceFileName = name
-            apkFileSizeBytes = size
             errorText = null
-            onMessage("File APK dipilih: $name • Nama rilis otomatis tetap $apkFileName")
+            isInspectingApk = true
+            coroutineScope.launch {
+                val meta = readApkMetadataFromUri(context, uri)
+                isInspectingApk = false
+                pickedSourceFileName = meta.displayName
+                apkFileSizeBytes = meta.sizeBytes
+                if (meta.displayName.endsWith(".apk", ignoreCase = true)) {
+                    apkFileName = meta.displayName.take(160)
+                    isApkNameCustom = true
+                }
+                val detectedVer = meta.detectedVersionName
+                val detectedCode = meta.detectedVersionCode
+                if (!detectedVer.isNullOrBlank()) {
+                    versionName = detectedVer.take(40)
+                }
+                if (detectedCode != null && detectedCode > 0) {
+                    versionCodeText = detectedCode.toString()
+                }
+                val infoSuffix = if (!detectedVer.isNullOrBlank() || detectedCode != null) {
+                    " • Terdeteksi v${detectedVer ?: versionName} (Kode ${detectedCode ?: versionCodeText})"
+                } else {
+                    ""
+                }
+                onMessage("File APK dipilih: ${meta.displayName}$infoSuffix")
+            }
         }
     }
 
     val normalizedPreviewUrl = remember(downloadUrl) { normalizeApkDownloadUrl(downloadUrl) }
-    val isDriveOptimized = normalizedPreviewUrl != downloadUrl.trim() && downloadUrl.trim().startsWith("https://")
+    val isDriveOptimized = normalizedPreviewUrl != downloadUrl.trim() && normalizedPreviewUrl.startsWith("https://", ignoreCase = true)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -762,50 +946,63 @@ private fun PublishAppUpdateDialog(
                         }
                     }
 
-                    // Auto +1 indicator banner from installed app version
-                    val isAutoDefault = versionName == suggestedVersionName &&
-                        versionCodeText == suggestedVersionCode.toString() &&
-                        apkFileName == suggestedApkFileName
+                    // Preset selector: use exact installed version (when distributing current build) or Auto +1
+                    val isInstalledSelected = AppUpdateRelease.normalizeVersionName(versionName) ==
+                        AppUpdateRelease.normalizeVersionName(installedVersionName) &&
+                        versionCodeText == installedVersionCode.toString()
+                    val isNextSelected = AppUpdateRelease.normalizeVersionName(versionName) ==
+                        AppUpdateRelease.normalizeVersionName(suggestedVersionName) &&
+                        versionCodeText == suggestedVersionCode.toString()
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Otomatis Naik +1 dari Versi Terpasang",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                            Text(
+                                text = if (isInspectingApk) {
+                                    "Membaca versi & kode dari file APK..."
+                                } else {
+                                    "Pilih Target Versi Rilis (Harus Sesuai APK yang Diunggah)"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = isInstalledSelected,
+                                    onClick = {
+                                        versionName = installedVersionName
+                                        versionCodeText = installedVersionCode.toString()
+                                        if (!isApkNameCustom) apkFileName = installedApkFileName
+                                    },
+                                    label = { Text("Terpasang v$installedVersionName (#$installedVersionCode)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sa_preset_installed_version_chip")
                                 )
-                                Text(
-                                    text = "Terpasang: v${BuildConfig.VERSION_NAME} (Kode ${BuildConfig.VERSION_CODE}) → Rilis: v$suggestedVersionName (Kode $suggestedVersionCode)",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (!isAutoDefault) {
-                                TextButton(
+                                FilterChip(
+                                    selected = isNextSelected,
                                     onClick = {
                                         versionName = suggestedVersionName
                                         versionCodeText = suggestedVersionCode.toString()
-                                        apkFileName = suggestedApkFileName
-                                        isApkNameCustom = false
+                                        if (!isApkNameCustom) apkFileName = suggestedApkFileName
                                     },
-                                    modifier = Modifier.testTag("sa_reset_auto_version_button")
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Auto +1", style = MaterialTheme.typography.labelMedium)
-                                }
+                                    label = { Text("+1 v$suggestedVersionName (#$suggestedVersionCode)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sa_reset_auto_version_button")
+                                )
                             }
                         }
                     }
@@ -821,15 +1018,15 @@ private fun PublishAppUpdateDialog(
                                 val next = raw.take(40)
                                 versionName = next
                                 if (!isApkNameCustom) {
-                                    val clean = next.trim()
+                                    val clean = next.trim().trimStart('v', 'V')
                                     apkFileName = if (clean.isNotEmpty()) {
                                         "BukuKredit-v$clean.apk"
                                     } else {
-                                        suggestedApkFileName
+                                        installedApkFileName
                                     }
                                 }
                             },
-                            label = { Text("Versi (Otomatis +1)") },
+                            label = { Text("Versi APK") },
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1.2f)
@@ -957,15 +1154,19 @@ private fun PublishAppUpdateDialog(
                         Text("Batal")
                     }
                     Button(
-                        enabled = !isMutating,
+                        enabled = !isMutating && !isInspectingApk,
                         onClick = {
-                            val cleanVer = versionName.trim()
+                            var rawVer = versionName.trim()
+                            while (rawVer.startsWith("v", ignoreCase = true)) {
+                                rawVer = rawVer.substring(1).trimStart()
+                            }
+                            val cleanVer = rawVer.take(40)
                             val parsedCode = versionCodeText.toIntOrNull() ?: 0
                             val finalUrl = normalizeApkDownloadUrl(downloadUrl)
                             when {
                                 cleanVer.isEmpty() -> errorText = "Nama versi wajib diisi."
                                 parsedCode < 1 -> errorText = "Kode versi minimal 1."
-                                !finalUrl.startsWith("https://") || finalUrl.length < 10 ->
+                                !finalUrl.startsWith("https://", ignoreCase = true) || finalUrl.length < 10 ->
                                     errorText = "Link unduh wajib diawali https:// yang valid."
                                 else -> onPublish(
                                     cleanVer,
@@ -1437,11 +1638,13 @@ fun SuperUserAppUpdateCard(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val activeReleases = remember(releases) { releases.filter { it.active } }
-    val latest = activeReleases.firstOrNull() ?: return
+    val allActiveReleases = remember(releases) { releases.filter { it.active } }
+    val latest = allActiveReleases.firstOrNull() ?: return
     val isNewer = remember(latest) {
         latest.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
     }
+    // Sembunyikan kartu update apabila versi yang terpasang sama persis atau sudah lebih baru
+    if (!isNewer) return
     var historyExpanded by remember { mutableStateOf(false) }
     val downloadState by AppUpdateDownloader.state.collectAsStateWithLifecycle()
     val latestReleaseId = remember(latest.id, latest.versionName) {
@@ -1584,12 +1787,18 @@ fun SuperUserAppUpdateCard(
                 }
             }
 
-            if (showHistoryToggle && activeReleases.size > 1) {
+            if (showHistoryToggle && allActiveReleases.isNotEmpty()) {
                 TextButton(
                     onClick = { historyExpanded = !historyExpanded },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("su_toggle_update_history_button")
                 ) {
-                    Text(if (historyExpanded) "Sembunyikan Riwayat Versi" else "Lihat Riwayat Update (${activeReleases.size})")
+                    Text(
+                        if (historyExpanded) "Sembunyikan Riwayat Update"
+                        else "Lihat Riwayat Update (${allActiveReleases.size})"
+                    )
                     Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = if (historyExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -1598,17 +1807,31 @@ fun SuperUserAppUpdateCard(
                     )
                 }
                 if (historyExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        activeReleases.drop(1).forEach { older ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        allActiveReleases.forEachIndexed { idx, relItem ->
+                            val isSameInstalled = relItem.isSameInstalledVersion(
+                                BuildConfig.VERSION_CODE,
+                                BuildConfig.VERSION_NAME
+                            )
+                            val isItemNewer = relItem.isNewerThan(
+                                BuildConfig.VERSION_CODE,
+                                BuildConfig.VERSION_NAME
+                            )
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSameInstalled) LedgerTokens.InflowGreen.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.outlineVariant
+                                ),
                                 shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("su_history_item_${relItem.id.ifBlank { idx.toString() }}")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1616,32 +1839,69 @@ fun SuperUserAppUpdateCard(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "v${relItem.versionName} (Kode ${relItem.versionCode})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val badgePair = when {
+                                                    isSameInstalled -> "Terpasang" to LedgerTokens.InflowGreen
+                                                    isItemNewer -> "Baru" to MaterialTheme.colorScheme.primary
+                                                    else -> "Arsip" to MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                                Surface(
+                                                    color = badgePair.second.copy(alpha = 0.14f),
+                                                    shape = RoundedCornerShape(999.dp)
+                                                ) {
+                                                    Text(
+                                                        text = badgePair.first,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = badgePair.second,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
-                                                text = "v${older.versionName} • ${older.apkFileName}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
+                                                text = "${relItem.apkFileName} • ${relItem.formattedFileSize()} • ${FormatUtils.formatDate(relItem.effectivePublishedMillis())}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Text(
-                                                text = "${older.formattedFileSize()} • ${FormatUtils.formatDate(older.effectivePublishedMillis())}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
-                                        TextButton(
-                                            onClick = { AppUpdateDownloader.startDownload(context, older) },
-                                            modifier = Modifier.testTag("su_history_download_${older.id}")
-                                        ) {
-                                            Text("Unduh", fontWeight = FontWeight.Bold)
+                                        if (!isSameInstalled) {
+                                            TextButton(
+                                                onClick = { AppUpdateDownloader.startDownload(context, relItem) },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("su_history_download_${relItem.id}")
+                                            ) {
+                                                Text(if (isItemNewer) "Update" else "Unduh", fontWeight = FontWeight.Bold)
+                                            }
                                         }
                                     }
-                                    InAppApkDownloadSection(
-                                        release = older,
-                                        downloadState = downloadState,
-                                        autoTriggerInstall = true,
-                                        onMessage = onMessage
-                                    )
+                                    if (relItem.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = relItem.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!isSameInstalled) {
+                                        InAppApkDownloadSection(
+                                            release = relItem,
+                                            downloadState = downloadState,
+                                            autoTriggerInstall = true,
+                                            onMessage = onMessage
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1650,6 +1910,228 @@ fun SuperUserAppUpdateCard(
             }
         }
     }
+}
+
+/**
+ * Full Update History modal accessible from Settings -> App Version footer so any user can
+ * inspect all published APK versions, release notes, and download newer versions even when the
+ * automatic same-version update banner is hidden.
+ */
+@Composable
+fun AppUpdateHistoryDialog(
+    releases: List<AppUpdateRelease>,
+    includeArchived: Boolean,
+    onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val downloadState by AppUpdateDownloader.state.collectAsStateWithLifecycle()
+    val visibleReleases = remember(releases, includeArchived) {
+        if (includeArchived) releases else releases.filter { it.active }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = "Riwayat Update Aplikasi",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Riwayat Update (${visibleReleases.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("dialog_refresh_update_history_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Muat ulang riwayat update",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Terpasang: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Update dengan versi sama persis otomatis disembunyikan dari notifikasi & beranda.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (visibleReleases.isEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Belum ada riwayat update APK di cloud. Ketuk ikon muat ulang di atas untuk memeriksa kembali.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
+                    visibleReleases.forEachIndexed { idx, rel ->
+                        val isSameInstalled = rel.isSameInstalledVersion(
+                            BuildConfig.VERSION_CODE,
+                            BuildConfig.VERSION_NAME
+                        )
+                        val isNewer = rel.isNewerThan(
+                            BuildConfig.VERSION_CODE,
+                            BuildConfig.VERSION_NAME
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    isSameInstalled -> LedgerTokens.InflowGreen.copy(alpha = 0.55f)
+                                    isNewer -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("history_dialog_release_${rel.id.ifBlank { idx.toString() }}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "v${rel.versionName} (Build ${rel.versionCode})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val (badgeText, badgeColor) = when {
+                                        isSameInstalled -> "Terpasang" to LedgerTokens.InflowGreen
+                                        !rel.active -> "Arsip" to MaterialTheme.colorScheme.onSurfaceVariant
+                                        isNewer -> "Baru" to MaterialTheme.colorScheme.primary
+                                        else -> "Versi Lama" to MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Surface(
+                                        color = badgeColor.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeColor,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${rel.apkFileName} • ${rel.formattedFileSize()} • ${FormatUtils.formatDateTime(rel.effectivePublishedMillis())}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (rel.releaseNotes.isNotBlank()) {
+                                    Text(
+                                        text = rel.releaseNotes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                if (!isSameInstalled) {
+                                    InAppApkDownloadSection(
+                                        release = rel,
+                                        downloadState = downloadState,
+                                        autoTriggerInstall = true,
+                                        onMessage = onMessage
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { AppUpdateDownloader.startDownload(context, rel) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("history_dialog_download_${rel.id.ifBlank { idx.toString() }}")
+                                        ) {
+                                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (isNewer) "Update & Install" else "Unduh APK")
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                copyUpdateLinkToClipboard(
+                                                    context,
+                                                    normalizeApkDownloadUrl(rel.downloadUrl),
+                                                    onMessage
+                                                )
+                                            }
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.ContentCopy,
+                                                contentDescription = "Salin tautan APK"
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        }
+    )
 }
 
 /**
@@ -1662,6 +2144,15 @@ fun AppUpdatePromptDialog(
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val isNewer = remember(release) {
+        release.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+    }
+    if (!isNewer) {
+        LaunchedEffect(release.id, release.versionName, release.versionCode) {
+            onDismiss()
+        }
+        return
+    }
     val context = LocalContext.current
     val downloadState by AppUpdateDownloader.state.collectAsStateWithLifecycle()
     val releaseId = remember(release.id, release.versionName) {

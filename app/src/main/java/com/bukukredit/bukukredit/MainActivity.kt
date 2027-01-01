@@ -2089,13 +2089,14 @@ fun BukuKreditWorkspace(
                     superAdminInitialTab = SuperAdminTab.CONTROLS
                     viewModel.setSuperAdminMode(true)
                 } else {
-                    val latest = successData.latestActiveAppUpdate
+                    val latest = successData.latestNewerAppUpdate
                     if (latest != null) {
                         promptedAppUpdate = latest
                         if (autoStartUpdateDownload) {
                             AppUpdateDownloader.startDownload(context, latest)
                         }
                     } else {
+                        viewModel.postMessage("Aplikasi Anda sudah versi terbaru (v${BuildConfig.VERSION_NAME}).")
                         currentTab = AppTab.SETTINGS
                     }
                 }
@@ -2156,22 +2157,27 @@ fun BukuKreditWorkspace(
             InAppAlertQuickAction.DOWNLOAD_UPDATE -> {
                 val successData = (workspaceState as? UiState.Success)?.data
                 val matchedRelease = successData?.appUpdateReleases
-                    ?.firstOrNull { it.id == alert.entityId && it.active }
-                    ?: successData?.latestActiveAppUpdate
+                    ?.firstOrNull {
+                        it.id == alert.entityId &&
+                            it.active &&
+                            it.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                    }
+                    ?: successData?.latestNewerAppUpdate
                     ?: alert.actionUrl?.trim()?.takeIf { it.startsWith("https://") }?.let { safeUrl ->
                         com.bukukredit.bukukredit.data.model.AppUpdateRelease(
                             id = alert.entityId.ifBlank { "update_alert" },
                             versionName = alert.title.substringAfter("v", "terbaru").trim(),
+                            versionCode = BuildConfig.VERSION_CODE + 1,
                             downloadUrl = safeUrl,
                             apkFileName = "BukuKredit_update.apk",
                             active = true
-                        )
+                        ).takeIf { it.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) }
                     }
                 if (matchedRelease != null) {
                     promptedAppUpdate = matchedRelease
                     AppUpdateDownloader.startDownload(context, matchedRelease)
                 } else {
-                    navigateFromNotification(alert.destination, alert.chatSenderEmail, autoStartUpdateDownload = true)
+                    viewModel.postMessage("Aplikasi Anda sudah versi terbaru (v${BuildConfig.VERSION_NAME}).")
                 }
             }
         }
@@ -2491,7 +2497,9 @@ fun BukuKreditWorkspace(
                     onDismiss = { showSuperUserRenewalSheet = false }
                 )
             }
-            val loginPromptRelease = promptedAppUpdate
+            val loginPromptRelease = promptedAppUpdate?.takeIf {
+                it.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+            }
             if (loginPromptRelease != null && !successState.data.isMasterGoogleOwner) {
                 AppUpdatePromptDialog(
                     release = loginPromptRelease,
@@ -3452,6 +3460,7 @@ fun BukuKreditWorkspace(
                                             onToggleMemberActive = { uid, active -> viewModel.toggleMemberActive(uid, active) },
                                             onRemoveMember = { uid -> viewModel.removeMember(uid) },
                                              onLeaveWorkspace = { wsId -> viewModel.leaveWorkspace(wsId) },
+                                             onRefreshAppUpdates = { viewModel.refreshAppUpdateReleases(silent = false) },
                                              onMessage = { msg -> viewModel.postMessage(msg) }
                                          )
                                         }
@@ -4078,7 +4087,7 @@ fun BukuKreditWorkspace(
                         data = successData,
                         currentGoogleEmail = googleEmail,
                         initialRecipientEmail = chatInitialRecipientEmail,
-                        onSendMessage = { targetEmail, targetName, text, media, onSent ->
+                        onSendMessage = { targetEmail, targetName, text, media, onResult ->
                             viewModel.sendSuperUserChat(
                                 targetEmail = targetEmail,
                                 targetName = targetName,
@@ -4088,7 +4097,7 @@ fun BukuKreditWorkspace(
                                 videoThumbBase64 = media?.videoThumbBase64.orEmpty(),
                                 mediaFileName = media?.fileName.orEmpty(),
                                 mediaDurationMs = media?.durationMs ?: 0L,
-                                onSent = onSent
+                                onResult = onResult
                             )
                         },
                         onMarkMessagesRead = { ids ->
@@ -4096,6 +4105,9 @@ fun BukuKreditWorkspace(
                         },
                         onDeleteMessage = { msgId ->
                             viewModel.deleteSuperUserChat(msgId)
+                        },
+                        onRefreshChats = {
+                            viewModel.refreshSuperUserChats(silent = true)
                         },
                         onMessage = { msg -> viewModel.postMessage(msg) },
                         onDismiss = {
@@ -4220,7 +4232,9 @@ fun BukuKreditWorkspace(
                     } else {
                         null
                     }
-                    val releaseToShowDialog = promptedAppUpdate ?: autoMandatoryRelease
+                    val releaseToShowDialog = (promptedAppUpdate ?: autoMandatoryRelease)?.takeIf {
+                        it.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                    }
                     if (releaseToShowDialog != null) {
                         AppUpdatePromptDialog(
                             release = releaseToShowDialog,

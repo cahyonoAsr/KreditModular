@@ -282,6 +282,7 @@ fun SettingsScreen(
     onRemoveMember: (String) -> Unit,
     onLeaveWorkspace: (String) -> Unit,
     onSignOutGoogleAccount: () -> Unit = {},
+    onRefreshAppUpdates: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -332,6 +333,7 @@ fun SettingsScreen(
     var showEditOwnAccountDialog by remember { mutableStateOf(false) }
     var showReceiptCustomizeDialog by remember { mutableStateOf(false) }
     var showTransactionPinDialog by remember { mutableStateOf(false) }
+    var showUpdateHistoryDialog by remember { mutableStateOf(false) }
     var activeAccountSigTarget by remember { mutableStateOf<AccountSignatureTarget?>(null) }
 
     val ownFaceBase64 = if (data.currentRole == WorkspaceRole.SUPER_USER) {
@@ -432,10 +434,10 @@ fun SettingsScreen(
                     }
                 }
 
-        // Update Aplikasi Card (with expandable version history) for non-master Super Users
+        // Update Aplikasi Card (disembunyikan otomatis apabila versi terpasang sama persis / sudah terbaru)
         if (!data.isMasterGoogleOwner &&
             data.currentRole == WorkspaceRole.SUPER_USER &&
-            data.appUpdateReleases.any { it.active }
+            data.latestNewerAppUpdate != null
         ) {
             SuperUserAppUpdateCard(
                 releases = data.appUpdateReleases,
@@ -2591,8 +2593,12 @@ fun SettingsScreen(
         }
         }
 
-        // App Version Footer at the bottom of Akun screen
+        // App Version Footer at the bottom of Akun screen (tap to inspect full Update History)
         Surface(
+            onClick = {
+                showUpdateHistoryDialog = true
+                onRefreshAppUpdates()
+            },
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shape = RoundedCornerShape(14.dp),
             border = cardBorderForAppearance(settingsAppearance) ?: BorderStroke(
@@ -2604,7 +2610,12 @@ fun SettingsScreen(
                 .testTag("settings_app_version_footer")
         ) {
             val latestUpdate = data.latestActiveAppUpdate
-            val hasNewerUpdate = latestUpdate != null && latestUpdate.versionCode > BuildConfig.VERSION_CODE
+            val hasNewerUpdate = latestUpdate != null &&
+                latestUpdate.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+            val historyCount = remember(data.appUpdateReleases, data.isMasterGoogleOwner) {
+                if (data.isMasterGoogleOwner) data.appUpdateReleases.size
+                else data.appUpdateReleases.count { it.active }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2626,7 +2637,7 @@ fun SettingsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Info,
-                            contentDescription = "Informasi versi aplikasi",
+                            contentDescription = "Informasi versi dan riwayat update aplikasi",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -2643,26 +2654,46 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = if (historyCount > 0) {
+                                "Ketuk untuk Riwayat Update ($historyCount rilis)"
+                            } else {
+                                "Ketuk untuk cek Riwayat Update"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
-                Surface(
-                    color = if (hasNewerUpdate) {
-                        LedgerTokens.DueSoonAmber.copy(alpha = 0.15f)
-                    } else {
-                        LedgerTokens.InflowGreen.copy(alpha = 0.14f)
-                    },
-                    shape = RoundedCornerShape(999.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = if (hasNewerUpdate) {
-                            "Update v${latestUpdate.versionName}"
+                    Surface(
+                        color = if (hasNewerUpdate) {
+                            LedgerTokens.DueSoonAmber.copy(alpha = 0.15f)
                         } else {
-                            "v${BuildConfig.VERSION_NAME}"
+                            LedgerTokens.InflowGreen.copy(alpha = 0.14f)
                         },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (hasNewerUpdate) LedgerTokens.DueSoonAmber else LedgerTokens.InflowGreen,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (hasNewerUpdate) {
+                                "Update v${latestUpdate.versionName}"
+                            } else {
+                                "v${BuildConfig.VERSION_NAME}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (hasNewerUpdate) LedgerTokens.DueSoonAmber else LedgerTokens.InflowGreen,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Buka riwayat update",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -2975,6 +3006,16 @@ fun SettingsScreen(
             onConfigureTransactionPin = onConfigureTransactionPin,
             onMessage = onMessage,
             onDismiss = { showTransactionPinDialog = false }
+        )
+    }
+
+    if (showUpdateHistoryDialog) {
+        AppUpdateHistoryDialog(
+            releases = data.appUpdateReleases,
+            includeArchived = data.isMasterGoogleOwner,
+            onRefresh = onRefreshAppUpdates,
+            onDismiss = { showUpdateHistoryDialog = false },
+            onMessage = onMessage
         )
     }
 }

@@ -572,7 +572,17 @@ class MultiProjectByobTest {
             )
         )
 
-        // Subsequently serving cache-only while online -> CACHE_ONLY_DISCONNECTED banner
+        // Normal optimistic local write (e.g. Pay & Print) -> MUST NOT trigger CACHE_ONLY_DISCONNECTED
+        FirebaseRealtimeSyncMonitor.onSnapshotMetadata(isFromCache = true, hasPendingWrites = true)
+        assertNull(
+            FirebaseRealtimeSyncMonitor.resolveBannerModel(
+                syncInfo = onlineSynced,
+                isQuotaExhausted = false,
+                signal = FirebaseRealtimeSyncMonitor.signal.value
+            )
+        )
+
+        // Subsequently serving cache-only while online (no pending writes) -> CACHE_ONLY_DISCONNECTED banner
         FirebaseRealtimeSyncMonitor.onSnapshotMetadata(isFromCache = true, hasPendingWrites = false)
         val cacheBanner = FirebaseRealtimeSyncMonitor.resolveBannerModel(
             syncInfo = onlineSynced,

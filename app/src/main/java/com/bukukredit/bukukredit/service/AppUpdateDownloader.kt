@@ -135,13 +135,20 @@ object AppUpdateDownloader {
             ?: DRIVE_USERCONTENT_REGEX.find(clean)?.groupValues?.getOrNull(1)
     }
 
+    private val FIRST_HTTPS_URL_REGEX = Regex("https://[^\\s<>\"'\\)\\]]+", RegexOption.IGNORE_CASE)
+
     /**
      * Converts Google Drive / Dropbox share links into direct HTTPS download endpoints
      * so downloading works inside the app without opening Drive or an external browser.
      */
     fun normalizeDirectApkUrl(rawUrl: String): String {
-        val clean = rawUrl.trim()
-        if (!clean.startsWith("https://")) return clean
+        val trimmed = rawUrl.trim()
+        val clean = if (trimmed.startsWith("https://", ignoreCase = true) && !trimmed.any { it.isWhitespace() }) {
+            trimmed
+        } else {
+            FIRST_HTTPS_URL_REGEX.find(trimmed)?.value?.trimEnd('.', ',', ';') ?: trimmed
+        }
+        if (!clean.startsWith("https://", ignoreCase = true)) return clean
 
         extractGoogleDriveFileId(clean)?.let { fileId ->
             return "https://drive.usercontent.google.com/download?id=$fileId&export=download&authuser=0&confirm=t"

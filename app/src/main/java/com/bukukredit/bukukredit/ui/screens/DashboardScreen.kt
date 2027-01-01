@@ -641,8 +641,10 @@ fun DashboardScreen(
                 }
             }
 
-            // 1b. Real-Time Firebase Synchronization Disconnected / Pending Alert Banner (Top-priority visibility)
-            val firebaseSyncBannerModel = remember(
+            // 1b. Real-Time Firebase Synchronization Disconnected / Pending Alert Banner
+            // Debounce transient SYNCING states (< 4s) so normal Pay & Print Firestore writes
+            // never cause a flash or push DashboardPaymentWidget down and back up.
+            val rawSyncBannerModel = remember(
                 syncInfo,
                 liveQuotaExhausted,
                 liveFirebaseSyncSignal,
@@ -658,27 +660,59 @@ fun DashboardScreen(
                     networkPolicy = data.effectiveNetworkModePolicy()
                 )
             }
-            FirebaseSyncAlertBanner(
-                model = firebaseSyncBannerModel,
-                showDiagnosticsShortcut = data.isMasterGoogleOwner,
-                onToggleManualOfflineMode = onToggleManualOfflineMode,
-                onSyncNow = onSyncNow,
-                onOpenDiagnostics = { showSyncDiagnosticsDialog = true },
-                onMessage = onMessage
-            )
+            var stableSyncBannerModel by remember {
+                mutableStateOf<com.bukukredit.bukukredit.data.firebase.FirebaseSyncAlertBannerModel?>(null)
+            }
+            LaunchedEffect(rawSyncBannerModel) {
+                if (rawSyncBannerModel == null) {
+                    stableSyncBannerModel = null
+                } else if (rawSyncBannerModel.severity == com.bukukredit.bukukredit.data.firebase.FirebaseSyncBannerSeverity.SYNCING) {
+                    kotlinx.coroutines.delay(4_000L)
+                    stableSyncBannerModel = rawSyncBannerModel
+                } else {
+                    stableSyncBannerModel = rawSyncBannerModel
+                }
+            }
 
-            // 2. Modul Widget Pembayaran Kredit & Piutang — fills remaining screen height seamlessly
-            if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET)) {
-                DashboardPaymentWidget(
-                    data = data,
-                    lastPaidCreditId = lastPaidCreditId,
-                    onPayClick = { credit ->
-                        playSound(SoundEvent.NAVIGATION)
-                        payDialogCredit = credit
-                    },
+            // 2. Modul Widget Pembayaran Kredit & Piutang — stays vertically locked (never shifts on sync/pay)
+            val paymentWidgetEnabled = data.isFeatureEnabled(
+                com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.DASHBOARD_PAYMENT_WIDGET
+            )
+            if (paymentWidgetEnabled) {
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                ) {
+                    DashboardPaymentWidget(
+                        data = data,
+                        lastPaidCreditId = lastPaidCreditId,
+                        onPayClick = { credit ->
+                            playSound(SoundEvent.NAVIGATION)
+                            payDialogCredit = credit
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    FirebaseSyncAlertBanner(
+                        model = stableSyncBannerModel,
+                        showDiagnosticsShortcut = data.isMasterGoogleOwner,
+                        onToggleManualOfflineMode = onToggleManualOfflineMode,
+                        onSyncNow = onSyncNow,
+                        onOpenDiagnostics = { showSyncDiagnosticsDialog = true },
+                        onMessage = onMessage,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                }
+            } else if (stableSyncBannerModel != null) {
+                FirebaseSyncAlertBanner(
+                    model = stableSyncBannerModel,
+                    showDiagnosticsShortcut = data.isMasterGoogleOwner,
+                    onToggleManualOfflineMode = onToggleManualOfflineMode,
+                    onSyncNow = onSyncNow,
+                    onOpenDiagnostics = { showSyncDiagnosticsDialog = true },
+                    onMessage = onMessage
                 )
             }
 

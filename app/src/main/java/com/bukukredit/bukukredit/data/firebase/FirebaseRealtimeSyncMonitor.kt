@@ -76,9 +76,11 @@ object FirebaseRealtimeSyncMonitor {
                     disconnectedSinceMillis = 0L
                 )
             } else {
-                // Only flag cache-only disconnect after we've previously had a server ack
-                // OR when there are pending writes waiting for server confirmation.
-                val shouldMarkCacheOnly = cur.lastServerAckAtMillis > 0L || hasPendingWrites || cur.isServingFromCacheOnly
+                // Only flag cache-only disconnect when reading from cache WITHOUT an active local
+                // optimistic write (local writes always emit a brief cache snapshot with
+                // hasPendingWrites = true before the server ACK arrives ~200-800ms later).
+                val shouldMarkCacheOnly = !hasPendingWrites &&
+                    (cur.lastServerAckAtMillis > 0L || cur.isServingFromCacheOnly)
                 cur.copy(
                     isServingFromCacheOnly = shouldMarkCacheOnly,
                     disconnectedSinceMillis = if (shouldMarkCacheOnly && cur.disconnectedSinceMillis == 0L) {

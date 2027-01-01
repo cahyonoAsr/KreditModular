@@ -2613,6 +2613,59 @@ class WorkspaceAccessRepository(
         }
     }
 
+    suspend fun fetchSuperUserChatsFromServer(
+        isMasterOwner: Boolean,
+        currentEmail: String
+    ): Result<List<SuperUserChatMessage>> {
+        val cleanEmail = currentEmail.trim().lowercase()
+        if (!isMasterOwner && (cleanEmail.length < 3 || !cleanEmail.contains("@"))) {
+            return Result.success(emptyList())
+        }
+        val path = "superUserChats"
+        return try {
+            requireSignedInUid()
+            if (isMasterOwner) {
+                val snap = db.collection("superUserChats")
+                    .orderBy("sentAtMillis", Query.Direction.DESCENDING)
+                    .limit(MASTER_LIST_LIMIT)
+                    .get(Source.SERVER)
+                    .await()
+                val sorted = snap.toObjects(
+                    SuperUserChatMessage::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedBy { it.effectiveTimestampMillis() }
+                Result.success(sorted)
+            } else {
+                val broadcasts = db.collection("superUserChats")
+                    .whereArrayContains("visibleToEmails", StaffAuthConstants.SUPER_USER_CHAT_ALL)
+                    .get(Source.SERVER)
+                    .await()
+                    .toObjects(
+                        SuperUserChatMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                val directs = db.collection("superUserChats")
+                    .whereArrayContains("visibleToEmails", cleanEmail)
+                    .get(Source.SERVER)
+                    .await()
+                    .toObjects(
+                        SuperUserChatMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                val merged = (broadcasts + directs)
+                    .associateBy { it.id }
+                    .values
+                    .sortedBy { it.effectiveTimestampMillis() }
+                Result.success(merged)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun sendSuperUserChat(
         targetEmail: String,
         targetName: String,
@@ -3345,16 +3398,17 @@ class WorkspaceAccessRepository(
 
     // --- App Update Releases (Published & Managed Exclusively by Super User Utama) ---
 
+    private fun sortAppUpdateReleases(list: List<AppUpdateRelease>): List<AppUpdateRelease> {
+        return list.sortedWith(
+            compareByDescending<AppUpdateRelease> { it.effectivePublishedMillis() }
+                .thenByDescending { it.versionCode }
+        )
+    }
+
     fun observeAppUpdateReleases(forceRefresh: Boolean = false): Flow<List<AppUpdateRelease>> = flow {
         val uid = requireSignedInUid()
         val path = "appUpdateReleases"
         val colRef = db.collection("appUpdateReleases")
-        val sortReleases: (List<AppUpdateRelease>) -> List<AppUpdateRelease> = { list ->
-            list.sortedWith(
-                compareByDescending<AppUpdateRelease> { it.effectivePublishedMillis() }
-                    .thenByDescending { it.versionCode }
-            )
-        }
 
         val cached = withTimeoutOrNull(400L) {
             runCatching {
@@ -3362,41 +3416,54 @@ class WorkspaceAccessRepository(
                     .toObjects(
                         AppUpdateRelease::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).let(sortReleases)
+                    ).let(::sortAppUpdateReleases)
             }.getOrNull()
         }.orEmpty()
         emit(cached)
 
-        val now = System.currentTimeMillis()
-        val cacheExpired = forceRefresh ||
-            cached.isEmpty() ||
-            lastAppUpdateFetchMs <= 0L ||
-            (now - lastAppUpdateFetchMs) >= GLOBAL_APP_UPDATE_TTL_MS
-        if (!cacheExpired) return@flow
+        if (forceRefresh) {
+            lastAppUpdateFetchMs = 0L
+        }
 
-        runCatching {
-            val serverSnap = colRef.get(Source.SERVER).await()
+        emitAll(
+            colRef.snapshots()
+                .map { snap ->
+                    lastAppUpdateFetchMs = System.currentTimeMillis()
+                    snap.toObjects(
+                        AppUpdateRelease::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).let(::sortAppUpdateReleases)
+                }
+                .catchListWithLocalFallback(
+                    uid = uid,
+                    path = path,
+                    query = colRef,
+                    modelClass = AppUpdateRelease::class.java,
+                    postProcess = ::sortAppUpdateReleases,
+                    activeAuth = auth,
+                    activeDb = db
+                )
+        )
+    }
+
+    suspend fun fetchAppUpdateReleasesFromServer(): Result<List<AppUpdateRelease>> {
+        val path = "appUpdateReleases"
+        return try {
+            requireSignedInUid()
+            val colRef = db.collection("appUpdateReleases")
+            val snap = runCatching { colRef.get(Source.SERVER).await() }
+                .getOrElse { colRef.get(Source.DEFAULT).await() }
             lastAppUpdateFetchMs = System.currentTimeMillis()
-            serverSnap.toObjects(
+            val sorted = snap.toObjects(
                 AppUpdateRelease::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).let(sortReleases)
-        }.onSuccess { serverList ->
-            emit(serverList)
-        }.onFailure { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            if (com.bukukredit.bukukredit.service.OfflineAiConnectivity.isQuotaExhaustedError(error)) {
-                com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
-            }
-            if (firestoreError?.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                val exceptionToLog = firestoreError ?: (error as? Exception)
-                if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                    handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                }
-            }
+            ).let(::sortAppUpdateReleases)
+            Result.success(sorted)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
         }
     }
 
@@ -3417,8 +3484,12 @@ class WorkspaceAccessRepository(
             require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
                 "Hanya Super User Utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat mengirim update APK."
             }
-            val cleanVersion = versionName.trim().take(40)
-            require(cleanVersion.isNotEmpty()) { "Nama versi (mis. 1.1.0) wajib diisi." }
+            var rawVersion = versionName.trim()
+            while (rawVersion.startsWith("v", ignoreCase = true)) {
+                rawVersion = rawVersion.substring(1).trimStart()
+            }
+            val cleanVersion = rawVersion.take(40)
+            require(cleanVersion.isNotEmpty()) { "Nama versi (mis. 2.46.0-hybrid) wajib diisi." }
             val safeVersionCode = versionCode.coerceIn(1, 1_000_000)
             val cleanFileName = apkFileName.trim().ifEmpty { "BukuKredit-v$cleanVersion.apk" }.take(160)
             val safeSize = apkFileSizeBytes.coerceIn(0L, Int.MAX_VALUE.toLong())
@@ -3445,6 +3516,7 @@ class WorkspaceAccessRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            lastAppUpdateFetchMs = 0L
             Result.success(newDocRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -3474,6 +3546,7 @@ class WorkspaceAccessRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            lastAppUpdateFetchMs = 0L
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3493,6 +3566,7 @@ class WorkspaceAccessRepository(
             }
             require(releaseId.isNotBlank()) { "ID riwayat APK tidak valid." }
             db.collection("appUpdateReleases").document(releaseId).delete().await()
+            lastAppUpdateFetchMs = 0L
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

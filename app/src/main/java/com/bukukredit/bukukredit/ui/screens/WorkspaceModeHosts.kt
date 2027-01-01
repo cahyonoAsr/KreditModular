@@ -259,6 +259,9 @@ fun SuperAdminWorkspaceHost(
                         viewModel.deleteAppUpdateRelease(rel)
                     }
                 },
+                onRefreshAppUpdates = {
+                    viewModel.refreshAppUpdateReleases(silent = false)
+                },
                 onMessage = { msg -> viewModel.postMessage(msg) },
                 onChangeMasterPassword = { curPass, newPass, onResult ->
                     viewModel.changeMasterPassword(curPass, newPass, onResult)
@@ -372,7 +375,7 @@ fun SuperAdminWorkspaceHost(
                     data = adminData,
                     currentGoogleEmail = googleEmail,
                     initialRecipientEmail = chatInitialRecipientEmail,
-                    onSendMessage = { targetEmail, targetName, text, media, onSent ->
+                    onSendMessage = { targetEmail, targetName, text, media, onResult ->
                         viewModel.sendSuperUserChat(
                             targetEmail = targetEmail,
                             targetName = targetName,
@@ -382,11 +385,12 @@ fun SuperAdminWorkspaceHost(
                             videoThumbBase64 = media?.videoThumbBase64.orEmpty(),
                             mediaFileName = media?.fileName.orEmpty(),
                             mediaDurationMs = media?.durationMs ?: 0L,
-                            onSent = onSent
+                            onResult = onResult
                         )
                     },
                     onMarkMessagesRead = { ids -> viewModel.markSuperUserChatsRead(ids) },
                     onDeleteMessage = { msgId -> viewModel.deleteSuperUserChat(msgId) },
+                    onRefreshChats = { viewModel.refreshSuperUserChats(silent = true) },
                     onMessage = { msg -> viewModel.postMessage(msg) },
                     onDismiss = onDismissChat
                 )

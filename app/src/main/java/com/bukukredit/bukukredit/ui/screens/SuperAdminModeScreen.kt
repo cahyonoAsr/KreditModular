@@ -186,6 +186,7 @@ fun SuperAdminModeScreen(
     onToggleAppUpdateActive: (AppUpdateRelease, Boolean) -> Unit,
     onToggleAppUpdateMandatory: (AppUpdateRelease, Boolean) -> Unit,
     onDeleteAppUpdate: (AppUpdateRelease) -> Unit,
+    onRefreshAppUpdates: () -> Unit = {},
     onMessage: (String) -> Unit,
     onChangeMasterPassword: (String, String, (Boolean, String) -> Unit) -> Unit,
     onConfigureMasterPin: (Boolean, String?, (Boolean, String) -> Unit) -> Unit,
@@ -220,6 +221,7 @@ fun SuperAdminModeScreen(
     val tabs = SuperAdminTab.entries
     var currentTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
     var openAddUserOnSwitch by remember { mutableStateOf(false) }
+    var controlsInitialFilter by remember { mutableStateOf(SuperAdminControlsFilter.ALL) }
 
     val appearance = LocalAppAppearance.current
     val haptic = LocalHapticFeedback.current
@@ -423,7 +425,19 @@ fun SuperAdminModeScreen(
                                 openAddUserOnSwitch = true
                                 selectAdminTab(SuperAdminTab.USERS)
                             },
-                            onGoToTab = { selectAdminTab(it) },
+                            onGoToTab = { targetTab ->
+                                if (targetTab == SuperAdminTab.CONTROLS) {
+                                    controlsInitialFilter = SuperAdminControlsFilter.ALL
+                                }
+                                selectAdminTab(targetTab)
+                            },
+                            onGoToControlsFilter = { filter ->
+                                controlsInitialFilter = filter
+                                if (filter == SuperAdminControlsFilter.POLICY_APK) {
+                                    onRefreshAppUpdates()
+                                }
+                                selectAdminTab(SuperAdminTab.CONTROLS)
+                            },
                             onSwitchToAppMode = onSwitchToAppMode,
                             onExtendDays = { lic, days -> onExtendDays(lic, days) {} },
                             onSendExpiryReminders = onSendExpiryReminders,
@@ -505,6 +519,7 @@ fun SuperAdminModeScreen(
                             masterSecurityPrefs = masterSecurityPrefs,
                             appUpdateReleases = data.appUpdateReleases,
                             workspaceData = data,
+                            initialFilter = controlsInitialFilter,
                             customByobCount = data.superUserLicenses.count { it.hasCustomFirebaseBackend() },
                             unassignedByobLicenseCount = data.superUserLicenses.count { !it.hasCustomFirebaseBackend() },
                             unassignedByobLicenses = data.superUserLicenses.filter { !it.hasCustomFirebaseBackend() },
@@ -517,6 +532,7 @@ fun SuperAdminModeScreen(
                             onToggleAppUpdateActive = onToggleAppUpdateActive,
                             onToggleAppUpdateMandatory = onToggleAppUpdateMandatory,
                             onDeleteAppUpdate = onDeleteAppUpdate,
+                            onRefreshAppUpdates = onRefreshAppUpdates,
                             onMessage = onMessage,
                             onChangeMasterPassword = onChangeMasterPassword,
                             onConfigureMasterPin = onConfigureMasterPin,
@@ -546,6 +562,7 @@ private fun SuperAdminOverviewTab(
     warningDays: Int,
     onGoToUsersAdd: () -> Unit,
     onGoToTab: (SuperAdminTab) -> Unit,
+    onGoToControlsFilter: (SuperAdminControlsFilter) -> Unit = { onGoToTab(SuperAdminTab.CONTROLS) },
     onSwitchToAppMode: (AppOperatingMode) -> Unit,
     onExtendDays: (SuperUserLicense, Int) -> Unit,
     onSendExpiryReminders: (Int) -> Unit,
@@ -836,7 +853,7 @@ private fun SuperAdminOverviewTab(
                         title = "Update APK",
                         subtitle = "${data.appUpdateReleases.size} riwayat rilis",
                         tint = LedgerTokens.InflowGreen,
-                        onClick = { onGoToTab(SuperAdminTab.CONTROLS) },
+                        onClick = { onGoToControlsFilter(SuperAdminControlsFilter.POLICY_APK) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("sa_overview_app_update")
@@ -846,7 +863,7 @@ private fun SuperAdminOverviewTab(
                         title = "Server & Pool",
                         subtitle = "${data.byobServerPool.size} Pool • Kontrol",
                         tint = MaterialTheme.colorScheme.secondary,
-                        onClick = { onGoToTab(SuperAdminTab.CONTROLS) },
+                        onClick = { onGoToControlsFilter(SuperAdminControlsFilter.SERVER_DB) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("sa_overview_server_pool")

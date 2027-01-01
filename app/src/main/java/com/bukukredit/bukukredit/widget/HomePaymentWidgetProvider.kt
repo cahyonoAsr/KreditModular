@@ -595,32 +595,34 @@ class HomePaymentWidgetProvider : AppWidgetProvider() {
                     WidgetStage.RECEIPT -> "Kwitansi Digital"
                 }
             )
+            val inlineStatusSubtitle = state.statusMessage.takeIf {
+                it.isNotBlank() && (!state.statusIsError || state.isBusy)
+            }
             views.setTextViewText(
                 R.id.widget_header_subtitle,
-                when (effectiveStage) {
-                    WidgetStage.LIST -> appCtx.getString(
+                when {
+                    inlineStatusSubtitle != null -> inlineStatusSubtitle
+                    effectiveStage == WidgetStage.LIST -> appCtx.getString(
                         R.string.widget_subtitle_unpaid_count,
                         snapshot.items.size
                     )
-                    WidgetStage.PAY_FORM -> selectedPayRow?.customerName.orEmpty()
-                    WidgetStage.RECEIPT -> lastReceipt?.receiptNumber.orEmpty()
+                    effectiveStage == WidgetStage.PAY_FORM -> selectedPayRow?.customerName.orEmpty()
+                    else -> lastReceipt?.receiptNumber.orEmpty()
                 }
             )
 
-            // 3. Common Optional Dismissible Status Banner
-            if (state.statusMessage.isNotBlank()) {
+            // 3. Common Optional Dismissible Status Banner (only for error states so Pay & Print never shifts widget layout)
+            if (state.statusMessage.isNotBlank() && state.statusIsError && !state.isBusy) {
                 views.setViewVisibility(R.id.widget_status_banner, View.VISIBLE)
                 views.setTextViewText(R.id.widget_status_text, state.statusMessage)
                 views.setInt(
                     R.id.widget_status_banner,
                     "setBackgroundResource",
-                    if (state.statusIsError) R.drawable.widget_status_err_bg else R.drawable.widget_status_ok_bg
+                    R.drawable.widget_status_err_bg
                 )
                 views.setTextColor(
                     R.id.widget_status_text,
-                    appCtx.getColor(
-                        if (state.statusIsError) R.color.widget_status_err_text else R.color.widget_status_ok_text
-                    )
+                    appCtx.getColor(R.color.widget_status_err_text)
                 )
             } else {
                 views.setViewVisibility(R.id.widget_status_banner, View.GONE)

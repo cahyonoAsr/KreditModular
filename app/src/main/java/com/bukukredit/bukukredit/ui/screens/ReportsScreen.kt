@@ -201,7 +201,8 @@ fun ReportsScreen(
                     set(Calendar.MILLISECOND, 0)
                 }.timeInMillis
                 val end = Calendar.getInstance().apply {
-                    set(selectedYear, selectedMonth, getActualMaximum(Calendar.DAY_OF_MONTH), 23, 59, 59)
+                    set(selectedYear, selectedMonth, 1, 23, 59, 59)
+                    set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
                     set(Calendar.MILLISECOND, 999)
                 }.timeInMillis
                 data.payments.filter { it.paidAtMillis in start..end }
@@ -638,6 +639,25 @@ fun ReportsScreen(
                             }
                         }
                     }
+
+                    // Interactive Cashflow Chart (6-Month Trend & Period Composition)
+                    ReportsCashflowChartCard(
+                        payments = data.payments,
+                        fallbackMonthlyChart = data.monthlyChart,
+                        reportMode = reportMode,
+                        selectedYear = selectedYear,
+                        selectedMonth = selectedMonth,
+                        installmentSum = installmentSum,
+                        dpSum = dpSum,
+                        otherInSum = otherInSum,
+                        expenseSum = expenseSum,
+                        isHutangMode = isHutangMode,
+                        periodLabel = periodLabel,
+                        onSelectMonthFromChart = { year, monthZero ->
+                            selectedYear = year
+                            selectedMonth = monthZero
+                        }
+                    )
 
                     // Breakdown & Export Actions
                     Card(

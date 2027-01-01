@@ -219,6 +219,14 @@ data class LedgerWorkspaceData(
     val latestActiveAppUpdate: AppUpdateRelease?
         get() = appUpdateReleases.firstOrNull { it.active }
 
+    val latestNewerAppUpdate: AppUpdateRelease?
+        get() = latestActiveAppUpdate?.takeIf {
+            it.isNewerThan(
+                com.bukukredit.bukukredit.BuildConfig.VERSION_CODE,
+                com.bukukredit.bukukredit.BuildConfig.VERSION_NAME
+            )
+        }
+
     val totalBadDebtBadgeCount: Int
         get() = sharedBadDebtCustomers.size + unreportedAutoOverdueMacet.size
 
@@ -688,11 +696,39 @@ class MainViewModel(
     private val ownSuperUserLicenseFlow = accessRepository.observeOwnSuperUserLicense(currentUserEmail).onStart { emit(null) }
     private val allSuperUserRequestsFlow = accessRepository.observeAllSuperUserRequests(isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val ownSuperUserRequestsFlow = accessRepository.observeOwnSuperUserRequests(masterUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
-    private val superUserChatsFlow = accessRepository.observeSuperUserChats(isMasterGoogleOwner, currentUserEmail).onStart { emit(emptyList()) }
+    private val _superUserChatsRefreshTrigger = MutableStateFlow(0L)
+    private val _superUserChatsOverride = MutableStateFlow<List<SuperUserChatMessage>?>(null)
+    private val superUserChatsFlow = _superUserChatsRefreshTrigger
+        .flatMapLatest {
+            accessRepository.observeSuperUserChats(isMasterGoogleOwner, currentUserEmail)
+                .onEach { liveList ->
+                    if (liveList.isNotEmpty() || _superUserChatsOverride.value != null) {
+                        _superUserChatsOverride.value = null
+                    }
+                }
+        }
+        .combine(_superUserChatsOverride) { live, override ->
+            override ?: live
+        }
+        .onStart { emit(emptyList()) }
     private val superUserBillingConfigFlow = accessRepository.observeSuperUserBillingConfig().onStart { emit(null) }
     private val allSuperUserRenewalsFlow = accessRepository.observeAllSuperUserRenewals(isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val ownSuperUserRenewalsFlow = accessRepository.observeOwnSuperUserRenewals(masterUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
-    private val appUpdateReleasesFlow = accessRepository.observeAppUpdateReleases().onStart { emit(emptyList()) }
+    private val _appUpdateReleasesRefreshTrigger = MutableStateFlow(0L)
+    private val _appUpdateReleasesOverride = MutableStateFlow<List<AppUpdateRelease>?>(null)
+    private val appUpdateReleasesFlow = _appUpdateReleasesRefreshTrigger
+        .flatMapLatest { trigger ->
+            accessRepository.observeAppUpdateReleases(forceRefresh = trigger > 0L)
+                .onEach { liveList ->
+                    if (liveList.isNotEmpty() || _appUpdateReleasesOverride.value != null) {
+                        _appUpdateReleasesOverride.value = null
+                    }
+                }
+        }
+        .combine(_appUpdateReleasesOverride) { live, override ->
+            override ?: live
+        }
+        .onStart { emit(emptyList()) }
     private val sharedBadDebtCustomersFlow = accessRepository.observeSharedBadDebtCustomers().onStart { emit(emptyList()) }
     private val catalogModulesFlow = accessRepository.observeCatalogModules().onStart { emit(emptyList()) }
 
@@ -823,6 +859,9 @@ class MainViewModel(
                             )
                             if (res.isFailure) {
                                 lastSyncedOperatorProofKey = ""
+                            } else {
+                                // Re-subscribe Super User chat listeners now that authorizedOperators/{uid} is guaranteed ready
+                                _superUserChatsRefreshTrigger.value = _superUserChatsRefreshTrigger.value + 1L
                             }
                         }
                     }
@@ -1578,7 +1617,8 @@ class MainViewModel(
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
         val monthEnd = Calendar.getInstance().apply {
-            set(curYear, curMonth, getActualMaximum(Calendar.DAY_OF_MONTH), 23, 59, 59)
+            set(curYear, curMonth, 1, 23, 59, 59)
+            set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
             set(Calendar.MILLISECOND, 999)
         }.timeInMillis
 
@@ -1615,7 +1655,8 @@ class MainViewModel(
             val m = mCal.get(Calendar.MONTH)
             val start = mCal.timeInMillis
             val end = Calendar.getInstance().apply {
-                set(y, m, getActualMaximum(Calendar.DAY_OF_MONTH), 23, 59, 59)
+                set(y, m, 1, 23, 59, 59)
+                set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
                 set(Calendar.MILLISECOND, 999)
             }.timeInMillis
             val mEntries = scopedPayments.filter { it.paidAtMillis in start..end }
@@ -5504,6 +5545,27 @@ class MainViewModel(
 
     // --- Super User Chat (Master-Only Broadcast & Direct Chat with Media, Read Receipts & Auto-Reply) ---
 
+    fun refreshSuperUserChats(silent: Boolean = false) {
+        if (currentRole() != WorkspaceRole.SUPER_USER) return
+        _superUserChatsRefreshTrigger.value = _superUserChatsRefreshTrigger.value + 1L
+        viewModelScope.launch {
+            val res = accessRepository.fetchSuperUserChatsFromServer(
+                isMasterOwner = isMasterGoogleOwner,
+                currentEmail = currentUserEmail
+            )
+            res.onSuccess { list ->
+                _superUserChatsOverride.value = list
+                if (!silent) {
+                    _snackbarMessage.value = "Chat diperbarui (${list.size} pesan)"
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _snackbarMessage.value = err.localizedMessage ?: "Gagal memuat ulang chat"
+                }
+            }
+        }
+    }
+
     fun sendSuperUserChat(
         targetEmail: String,
         targetName: String,
@@ -5513,10 +5575,12 @@ class MainViewModel(
         videoThumbBase64: String = "",
         mediaFileName: String = "",
         mediaDurationMs: Long = 0L,
-        onSent: () -> Unit = {}
+        onSent: () -> Unit = {},
+        onResult: (Boolean) -> Unit = {}
     ) {
         if (currentRole() != WorkspaceRole.SUPER_USER) {
             _snackbarMessage.value = "Fitur chat Super User hanya untuk akun Super User."
+            onResult(false)
             return
         }
         val strictSanitize = AppIntelligenceGuardian.snapshot.value.settings.strictInputSanitizationEnabled
@@ -5531,7 +5595,10 @@ class MainViewModel(
             mediaFileName.trim()
         }
         val hasMedia = mediaType != ChatMediaType.NONE && mediaBase64.isNotBlank()
-        if (cleanText.isEmpty() && !hasMedia) return
+        if (cleanText.isEmpty() && !hasMedia) {
+            onResult(false)
+            return
+        }
 
         val resolvedTargetEmail: String
         val resolvedTargetName: String
@@ -5548,6 +5615,7 @@ class MainViewModel(
             // Non-master Super Users can ONLY reply privately to saputragadel@gmail.com
             if (targetEmail.equals(StaffAuthConstants.SUPER_USER_CHAT_ALL, ignoreCase = true)) {
                 _snackbarMessage.value = "Hanya Admin Utama yang dapat mengirim chat ke semua Super User."
+                onResult(false)
                 return
             }
             resolvedTargetEmail = StaffAuthConstants.SUPER_USER_ID
@@ -5579,7 +5647,10 @@ class MainViewModel(
             _isMutating.value = false
             res.onSuccess {
                 onSent()
+                onResult(true)
+                refreshSuperUserChats(silent = true)
             }.onFailure { err ->
+                onResult(false)
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal mengirim pesan chat"
             }
         }
@@ -5914,22 +5985,29 @@ class MainViewModel(
         active: Boolean,
         onDone: () -> Unit = {}
     ) {
-        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+        if (!isMasterGoogleOwner) {
             _snackbarMessage.value = "Hanya Super User Utama yang dapat mengirim update APK."
             return
         }
-        val safeUrl = if (downloadUrl.isBlank()) {
-            ""
-        } else {
-            InputSanitizer.sanitizeHttpsUrl(downloadUrl) ?: run {
-                emitSound(SoundEvent.WARNING_ERROR)
-                _snackbarMessage.value = "Tautan unduhan APK harus menggunakan alamat HTTPS yang valid."
-                return
-            }
+        val normalizedUrl = com.bukukredit.bukukredit.service.AppUpdateDownloader.normalizeDirectApkUrl(downloadUrl)
+        val safeUrl = InputSanitizer.sanitizeHttpsUrl(normalizedUrl) ?: run {
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = "Tautan unduhan APK harus menggunakan alamat HTTPS yang valid (https://...)."
+            return
         }
-        val safeVersionName = InputSanitizer.sanitizeText(versionName, maxLength = 40)
-        val safeApkName = InputSanitizer.sanitizeFileName(apkFileName, maxLength = 120)
-        val safeReleaseNotes = InputSanitizer.sanitizeText(releaseNotes, maxLength = 2_000, allowNewlines = true)
+        var rawVer = InputSanitizer.sanitizeText(versionName, maxLength = 40)
+        while (rawVer.startsWith("v", ignoreCase = true)) {
+            rawVer = rawVer.substring(1).trimStart()
+        }
+        val safeVersionName = rawVer.take(40)
+        if (safeVersionName.isEmpty()) {
+            emitSound(SoundEvent.WARNING_ERROR)
+            _snackbarMessage.value = "Nama versi aplikasi wajib diisi."
+            return
+        }
+        val safeApkName = InputSanitizer.sanitizeFileName(apkFileName, maxLength = 160)
+            .ifEmpty { "BukuKredit-v$safeVersionName.apk" }
+        val safeReleaseNotes = InputSanitizer.sanitizeText(releaseNotes, maxLength = 1_500, allowNewlines = true)
         viewModelScope.launch {
             _isMutating.value = true
             val res = accessRepository.publishAppUpdateRelease(
@@ -5947,8 +6025,9 @@ class MainViewModel(
                 emitSound(SoundEvent.RECORD_SAVED)
                 customizationStore.appendMasterAuditEvent(
                     action = "Kirim Update APK",
-                    detail = "v$safeVersionName (kode $versionCode) • ${safeApkName.ifEmpty { "APK" }}"
+                    detail = "v$safeVersionName (kode $versionCode) • $safeApkName"
                 )
+                refreshAppUpdateReleases(silent = true)
                 _snackbarMessage.value = "Update aplikasi v$safeVersionName berhasil dikirim ke seluruh Super User!"
                 onDone()
             }.onFailure { err ->
@@ -5958,12 +6037,30 @@ class MainViewModel(
         }
     }
 
+    fun refreshAppUpdateReleases(silent: Boolean = false) {
+        viewModelScope.launch {
+            val res = accessRepository.fetchAppUpdateReleasesFromServer()
+            res.onSuccess { latest ->
+                _appUpdateReleasesOverride.value = latest
+                _appUpdateReleasesRefreshTrigger.value = System.currentTimeMillis()
+                if (!silent) {
+                    _snackbarMessage.value = "Riwayat update diperbarui (${latest.size} rilis)"
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    emitSound(SoundEvent.WARNING_ERROR)
+                    _snackbarMessage.value = err.localizedMessage ?: "Gagal memuat ulang riwayat update"
+                }
+            }
+        }
+    }
+
     fun updateAppUpdateReleaseStatus(
         release: AppUpdateRelease,
         active: Boolean,
         mandatory: Boolean
     ) {
-        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+        if (!isMasterGoogleOwner) {
             _snackbarMessage.value = "Hanya Super User Utama yang dapat mengubah status update APK."
             return
         }
@@ -5981,6 +6078,7 @@ class MainViewModel(
                     action = "Ubah Status Update APK",
                     detail = "v${release.versionName} • Aktif=${if (active) "Ya" else "Tidak"}, Wajib=${if (mandatory) "Ya" else "Tidak"}"
                 )
+                refreshAppUpdateReleases(silent = true)
                 _snackbarMessage.value = "Status update v${release.versionName} diperbarui"
             }.onFailure { err ->
                 emitSound(SoundEvent.WARNING_ERROR)
@@ -5990,7 +6088,7 @@ class MainViewModel(
     }
 
     fun deleteAppUpdateRelease(release: AppUpdateRelease) {
-        if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) {
+        if (!isMasterGoogleOwner) {
             _snackbarMessage.value = "Hanya Super User Utama yang dapat menghapus riwayat APK."
             return
         }
@@ -6004,6 +6102,7 @@ class MainViewModel(
                     action = "Hapus Riwayat Update APK",
                     detail = "v${release.versionName} (${release.apkFileName})"
                 )
+                refreshAppUpdateReleases(silent = true)
                 _snackbarMessage.value = "Riwayat update v${release.versionName} berhasil dihapus"
             }.onFailure { err ->
                 emitSound(SoundEvent.WARNING_ERROR)

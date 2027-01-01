@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog as AlertDialog
 import com.bukukredit.bukukredit.ui.theme.MonetPopupExitEasing
@@ -127,16 +128,20 @@ fun SuperUserChatSheet(
         targetName: String,
         messageText: String,
         media: PendingChatMedia?,
-        onSent: () -> Unit
+        onResult: (Boolean) -> Unit
     ) -> Unit,
     onMarkMessagesRead: (List<String>) -> Unit,
     onDeleteMessage: (messageId: String) -> Unit,
+    onRefreshChats: () -> Unit = {},
     onMessage: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (data.currentRole != WorkspaceRole.SUPER_USER) {
-        onDismiss()
+        LaunchedEffect(Unit) { onDismiss() }
         return
+    }
+    LaunchedEffect(Unit) {
+        onRefreshChats()
     }
 
     val appearance = LocalAppAppearance.current
@@ -442,17 +447,27 @@ fun SuperUserChatSheet(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("close_super_user_chat_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup Chat",
-                            tint = scheme.onSurfaceVariant
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onRefreshChats,
+                            modifier = Modifier.testTag("super_user_chat_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Muat ulang chat",
+                                tint = scheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("close_super_user_chat_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup Chat",
+                                tint = scheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
@@ -742,11 +757,13 @@ fun SuperUserChatSheet(
                             sendInFlight = true
                             val targetEmail = if (isMaster) selectedRecipient.email else StaffAuthConstants.SUPER_USER_ID
                             val targetName = if (isMaster) selectedRecipient.label else "Admin Utama"
-                            draftText = ""
-                            pendingMedia = null
-                            showMediaTray = false
-                            onSendMessage(targetEmail, targetName, textToSend, mediaToSend) {
+                            onSendMessage(targetEmail, targetName, textToSend, mediaToSend) { ok ->
                                 sendInFlight = false
+                                if (ok) {
+                                    draftText = ""
+                                    pendingMedia = null
+                                    showMediaTray = false
+                                }
                             }
                         }
                     }
@@ -1028,14 +1045,13 @@ private fun SuperUserChatBubble(
                     }
                     if (canDelete && message.id.isNotBlank()) {
                         IconButton(
-                            onClick = onDeleteClick,
-                            modifier = Modifier.size(32.dp)
+                            onClick = onDeleteClick
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Hapus pesan",
                                 tint = bubbleTextColor.copy(alpha = 0.65f),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
