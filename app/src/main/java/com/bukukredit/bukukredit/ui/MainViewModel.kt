@@ -4299,10 +4299,15 @@ class MainViewModel(
                     "Tersimpan di HP & Database Cloud — otomatis aktif saat install ulang/update & untuk tim Anda."
                 )
             }.onFailure { err ->
-                onResult(
-                    false,
-                    err.localizedMessage ?: "Tersimpan di HP, namun gagal menyinkronkan ke database Cloud."
-                )
+                val rawMsg = err.localizedMessage.orEmpty()
+                val friendlyMsg = if (rawMsg.contains("PERMISSION_DENIED", ignoreCase = true) ||
+                    rawMsg.contains("insufficient permissions", ignoreCase = true)
+                ) {
+                    "Aktif di HP ini, namun sinkronisasi ke database Cloud ditolak karena Firestore Rules server/BYOB belum diperbarui ke versi hybrid terbaru."
+                } else {
+                    rawMsg.ifBlank { "Tersimpan di HP, namun gagal menyinkronkan ke database Cloud." }
+                }
+                onResult(false, friendlyMsg)
             }
         }
     }
