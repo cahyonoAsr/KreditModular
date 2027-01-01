@@ -199,7 +199,7 @@ jobs:
 
       - name: Upload Unit Test Report Artifact
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/
@@ -208,7 +208,7 @@ jobs:
 
       - name: Upload Lint Report Artifact
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: android-lint-report
           path: app/build/reports/lint-results-debug.html
@@ -238,7 +238,7 @@ jobs:
           printf "Title: %s\n\nStacktrace:\n%s\n" "${CRASH_TITLE:-N/A}" "${CRASH_STACK:-N/A}" > build/crash-triage/report.txt
 
       - name: Upload Crash Triage Package for AI Autofix PR Review
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: crash-autofix-triage
           path: build/crash-triage/report.txt

@@ -267,14 +267,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Direct Standalone arm64-v8a Release APK (No ZIP Wrapper)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           path: app/build/outputs/apk/release/BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release.apk
           archive: false
           retention-days: 30
 
       - name: Upload Standalone arm64-v8a Checksum & Mapping
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: BukuKredit-v${{ steps.meta.outputs.version_name }}-arm64-v8a-release-mapping
           path: |
