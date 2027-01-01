@@ -207,8 +207,15 @@ data class LedgerWorkspaceData(
     val archivedModules: List<com.bukukredit.bukukredit.data.model.ArchivedModuleRecord> = emptyList(),
     val featureChecklistStates: Map<String, Boolean> = emptyMap(),
     val actorGoogleEmail: String = "",
+    val workspaceOwnerEmail: String = "",
     val activeTenantBackend: TenantFirebaseBackendConfig? = null
 ) {
+    val isUnderMasterSuperUserHierarchy: Boolean
+        get() = isMasterGoogleOwner ||
+            StaffAuthConstants.isMasterGoogleAccount(workspaceOwnerEmail) ||
+            StaffAuthConstants.isMasterGoogleAccount(profile?.email) ||
+            StaffAuthConstants.isMasterGoogleAccount(activeTenantBackend?.ownerEmail)
+
     val latestActiveAppUpdate: AppUpdateRelease?
         get() = appUpdateReleases.firstOrNull { it.active }
 
@@ -723,6 +730,13 @@ class MainViewModel(
     private val autoAcceptedInviteIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val autoLatePenaltyInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val autoMaterializedRequestIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val resolvedWorkspaceOwnerLookupInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private val _resolvedWorkspaceOwnerEmails = MutableStateFlow<Map<String, String>>(emptyMap())
+    val resolvedWorkspaceOwnerEmails: StateFlow<Map<String, String>> = _resolvedWorkspaceOwnerEmails.asStateFlow()
+
+    @Volatile
+    private var lastEnsuredPublicConfigKey: String = ""
 
     @Volatile
     private var lastAppliedNetworkPolicy: com.bukukredit.bukukredit.data.model.NetworkModePolicy? = null
@@ -1141,6 +1155,51 @@ class MainViewModel(
                                 } else {
                                     "Denda otomatis (tarif kalkulator) ditambahkan ke ${applied.size} kontrak yang lewat tanggal jatuh tempo akhir."
                                 }
+                            }
+                        }
+                    }
+                }
+                // Ensure storeConfig/public carries workspaceOwnerEmail & cloud-saved Hybrid Media URL
+                // so USER & COLEKTOR accounts inherit Master defaults or their Super User's URL
+                if (wsId.isNotBlank()) {
+                    if (data.currentRole == WorkspaceRole.SUPER_USER) {
+                        val ownerEmailForPublic = data.workspaceOwnerEmail
+                            .ifBlank { data.profile?.email.orEmpty() }
+                            .ifBlank { data.actorGoogleEmail }
+                            .ifBlank { if (isMasterGoogleOwner) StaffAuthConstants.SUPER_USER_ID else "" }
+                            .trim()
+                            .lowercase()
+                        if (ownerEmailForPublic.isNotBlank()) {
+                            val ensureKey = "$wsId|$ownerEmailForPublic|${data.profile?.hybridMediaMode.orEmpty()}|${data.profile?.hybridDriveAppsScriptUrl.orEmpty()}"
+                            if (lastEnsuredPublicConfigKey != ensureKey) {
+                                lastEnsuredPublicConfigKey = ensureKey
+                                launch(Dispatchers.IO) {
+                                    val res = repository.ensureWorkspacePublicStoreConfig(
+                                        workspaceId = wsId,
+                                        ownerEmail = ownerEmailForPublic,
+                                        profileSnapshot = data.profile
+                                    )
+                                    if (res.isFailure) {
+                                        lastEnsuredPublicConfigKey = ""
+                                    }
+                                }
+                            }
+                        }
+                    } else if (wsId != currentUserId &&
+                        data.workspaceOwnerEmail.isBlank() &&
+                        !_resolvedWorkspaceOwnerEmails.value.containsKey(wsId) &&
+                        resolvedWorkspaceOwnerLookupInFlight.add(wsId)
+                    ) {
+                        launch(Dispatchers.IO) {
+                            val resolvedOwner = accessRepository.resolveWorkspaceOwnerEmailFromMembership(
+                                workspaceId = wsId,
+                                personalUid = currentUserId
+                            )
+                            if (resolvedOwner.isNotBlank()) {
+                                _resolvedWorkspaceOwnerEmails.value =
+                                    _resolvedWorkspaceOwnerEmails.value + (wsId to resolvedOwner)
+                            } else {
+                                resolvedWorkspaceOwnerLookupInFlight.remove(wsId)
                             }
                         }
                     }
@@ -1777,6 +1836,13 @@ class MainViewModel(
             archivedModules = team.archivedModules,
             featureChecklistStates = team.featureChecklistStates,
             actorGoogleEmail = activeGoogleEmailNorm,
+            workspaceOwnerEmail = when {
+                core.profile?.email?.isNotBlank() == true -> core.profile.email.trim().lowercase()
+                workspaceId == currentUserId && activeGoogleEmailNorm.isNotBlank() -> activeGoogleEmailNorm
+                workspaceId == currentUserId && isMasterGoogleOwner -> StaffAuthConstants.SUPER_USER_ID
+                else -> _resolvedWorkspaceOwnerEmails.value[workspaceId].orEmpty()
+                    .ifBlank { activeTenantBackend?.ownerEmail.orEmpty().trim().lowercase() }
+            },
             activeTenantBackend = activeTenantBackend
         )
     }
@@ -4189,6 +4255,54 @@ class MainViewModel(
                 _snackbarMessage.value = "Identitas usaha, tanda tangan & data saksi diperbarui"
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal memperbarui profil"
+            }
+        }
+    }
+
+    /**
+     * Persists Hybrid Media Vault settings (Google Drive Apps Script URL, mode, optional secret token,
+     * and vector signature toggle) to Firestore for the active workspace so reinstalling/updating the app
+     * restores it automatically and all USER/COLEKTOR members in this workspace inherit the same URL.
+     */
+    fun saveHybridMediaVaultConfig(
+        mode: com.bukukredit.bukukredit.data.local.HybridMediaStorageMode,
+        driveAppsScriptUrl: String,
+        driveSecretToken: String,
+        vectorSignatureEnabled: Boolean,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val data = currentSuccessData()
+        if (data == null || data.currentRole != WorkspaceRole.SUPER_USER) {
+            onResult(false, "Hanya Super User yang dapat menyimpan URL Google Drive ke database toko.")
+            return
+        }
+        val wsId = data.activeWorkspaceId.ifBlank { activeWorkspaceId() }
+        val ownerEmail = data.workspaceOwnerEmail
+            .ifBlank { data.profile?.email.orEmpty() }
+            .ifBlank { data.actorGoogleEmail }
+            .ifBlank { if (isMasterGoogleOwner) StaffAuthConstants.SUPER_USER_ID else "" }
+            .trim()
+            .lowercase()
+
+        viewModelScope.launch {
+            val res = repository.updateHybridMediaVaultConfig(
+                workspaceId = wsId,
+                ownerEmail = ownerEmail,
+                modeId = mode.id,
+                driveAppsScriptUrl = driveAppsScriptUrl,
+                driveSecretToken = driveSecretToken,
+                vectorSignatureEnabled = vectorSignatureEnabled
+            )
+            res.onSuccess {
+                onResult(
+                    true,
+                    "Tersimpan di HP & Database Cloud — otomatis aktif saat install ulang/update & untuk tim Anda."
+                )
+            }.onFailure { err ->
+                onResult(
+                    false,
+                    err.localizedMessage ?: "Tersimpan di HP, namun gagal menyinkronkan ke database Cloud."
+                )
             }
         }
     }

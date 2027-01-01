@@ -6,9 +6,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
 import com.bukukredit.bukukredit.data.local.HybridMediaStorageMode
 import com.bukukredit.bukukredit.data.local.HybridMediaVault
+import com.bukukredit.bukukredit.data.model.StaffAuthConstants
+import com.bukukredit.bukukredit.service.MasterEmailAlertForwarder
+import com.bukukredit.bukukredit.service.SuperUserNotificationStateStore
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import com.bukukredit.bukukredit.util.VectorSignatureCodec
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,6 +34,8 @@ class HybridMediaVaultAndVectorSignatureTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        SuperUserNotificationStateStore.setActiveSignedInEmail("")
+        HybridMediaVault.setActiveAccountEmail(context, "")
         HybridMediaVault.initialize(context)
         HybridMediaVault.saveConfig(
             context = context,
@@ -40,6 +46,12 @@ class HybridMediaVaultAndVectorSignatureTest {
         )
         // Clean vault directory for deterministic test runs
         File(context.filesDir, "media_vault").listFiles()?.forEach { it.delete() }
+    }
+
+    @After
+    fun tearDown() {
+        SuperUserNotificationStateStore.setActiveSignedInEmail("")
+        HybridMediaVault.setActiveAccountEmail(context, "")
     }
 
     @Test
@@ -159,5 +171,187 @@ class HybridMediaVaultAndVectorSignatureTest {
             assertArrayEquals(sampleB, HybridMediaVault.loadMediaBytes(context, refB))
             zipFile.delete()
         }
+    }
+
+    @Test
+    fun builtInDefaults_areActiveOnlyForMasterSuperUserAndEmptyForOtherAccounts() {
+        // Clear preferences to simulate a brand-new installation
+        context.getSharedPreferences("bukukredit_hybrid_media_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        context.getSharedPreferences("super_user_bg_notif_store", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        // 1. Signed-out / guest state MUST remain empty
+        SuperUserNotificationStateStore.setActiveSignedInEmail("")
+        HybridMediaVault.setActiveAccountEmail(context, "")
+        val guestCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.LOCAL_ONLY, guestCfg.mode)
+        assertEquals("", guestCfg.driveAppsScriptUrl)
+        assertFalse(guestCfg.isBuiltInMasterDefaultEligible)
+        assertFalse(guestCfg.isDriveSyncReady)
+        assertEquals("", SuperUserNotificationStateStore.getEmailWebhookUrl(context))
+
+        // 2. Master Super User (saputragadel@gmail.com) gets both built-in URLs automatically
+        SuperUserNotificationStateStore.setActiveSignedInEmail(StaffAuthConstants.SUPER_USER_ID)
+        HybridMediaVault.setActiveAccountEmail(context, StaffAuthConstants.SUPER_USER_ID)
+        val masterCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, masterCfg.mode)
+        assertEquals(HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL, masterCfg.driveAppsScriptUrl)
+        assertTrue(masterCfg.isBuiltInMasterDefaultEligible)
+        assertTrue(masterCfg.isDriveSyncReady)
+
+        val masterEmailUrl = SuperUserNotificationStateStore.getEmailWebhookUrl(context)
+        assertEquals(SuperUserNotificationStateStore.DEFAULT_EMAIL_WEBHOOK_URL, masterEmailUrl)
+        assertTrue(MasterEmailAlertForwarder.isValidAppsScriptUrl(masterEmailUrl))
+        assertTrue(SuperUserNotificationStateStore.getEmailForwardStats(context).enabled)
+
+        // 3. Switching to another account on the same device MUST stay completely empty (no leak from Master)
+        val otherEmail = "klien.lain@gmail.com"
+        SuperUserNotificationStateStore.setActiveSignedInEmail(otherEmail)
+        HybridMediaVault.setActiveAccountEmail(context, otherEmail)
+        val otherCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.LOCAL_ONLY, otherCfg.mode)
+        assertEquals("", otherCfg.driveAppsScriptUrl)
+        assertFalse(otherCfg.isBuiltInMasterDefaultEligible)
+        assertFalse(otherCfg.isDriveSyncReady)
+        assertEquals("", SuperUserNotificationStateStore.getEmailWebhookUrl(context))
+        val otherEmailStats = SuperUserNotificationStateStore.getEmailForwardStats(context)
+        assertFalse(otherEmailStats.enabled)
+        assertEquals("", otherEmailStats.webhookUrl)
+
+        // 4. Non-Master saving a custom Drive URL stays isolated to that account only
+        val customClientUrl = "https://script.google.com/macros/s/AKfycbxCustomClientOwnScript999/exec"
+        HybridMediaVault.saveConfig(
+            context = context,
+            mode = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE,
+            driveAppsScriptUrl = customClientUrl,
+            driveSecretToken = "client-token",
+            vectorSignatureEnabled = true
+        )
+        assertEquals(customClientUrl, HybridMediaVault.currentConfig().driveAppsScriptUrl)
+
+        // Another non-Master account still starts completely empty
+        HybridMediaVault.setActiveAccountEmail(context, "kolektor.baru@gmail.com")
+        assertEquals("", HybridMediaVault.currentConfig().driveAppsScriptUrl)
+        assertEquals(HybridMediaStorageMode.LOCAL_ONLY, HybridMediaVault.currentConfig().mode)
+
+        // 5. Switching back to Master restores Master's built-in URLs cleanly
+        SuperUserNotificationStateStore.setActiveSignedInEmail(StaffAuthConstants.SUPER_USER_ID)
+        HybridMediaVault.setActiveAccountEmail(context, StaffAuthConstants.SUPER_USER_ID)
+        assertEquals(HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL, HybridMediaVault.currentConfig().driveAppsScriptUrl)
+        assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, HybridMediaVault.currentConfig().mode)
+        assertEquals(
+            SuperUserNotificationStateStore.DEFAULT_EMAIL_WEBHOOK_URL,
+            SuperUserNotificationStateStore.getEmailWebhookUrl(context)
+        )
+    }
+
+    @Test
+    fun masterHierarchyStaffAndOtherSuperUserCloudRestore_workAutomatically() {
+        context.getSharedPreferences("bukukredit_hybrid_media_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        // 1. USER under Master Super User automatically inherits Master's built-in Drive URL
+        HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = "user.tim@gmail.com",
+            workspaceId = "ws_master_uid",
+            workspaceOwnerEmail = StaffAuthConstants.SUPER_USER_ID,
+            isUnderMasterHierarchy = true
+        )
+        val masterUserCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, masterUserCfg.mode)
+        assertEquals(HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL, masterUserCfg.driveAppsScriptUrl)
+        assertTrue(masterUserCfg.isBuiltInMasterDefaultEligible)
+        assertTrue(masterUserCfg.isDriveSyncReady)
+
+        // 2. COLEKTOR under Master Super User also automatically inherits Master's built-in Drive URL
+        HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = "kolektor.lapangan@gmail.com",
+            workspaceId = "ws_master_uid",
+            workspaceOwnerEmail = StaffAuthConstants.SUPER_USER_ID,
+            isUnderMasterHierarchy = true
+        )
+        val masterCollectorCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, masterCollectorCfg.mode)
+        assertEquals(HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL, masterCollectorCfg.driveAppsScriptUrl)
+        assertTrue(masterCollectorCfg.isBuiltInMasterDefaultEligible)
+        assertTrue(masterCollectorCfg.isDriveSyncReady)
+
+        // 3. Other Super User (never saved a URL yet) stays empty
+        HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = "toko.budi@gmail.com",
+            workspaceId = "ws_budi_uid",
+            workspaceOwnerEmail = "toko.budi@gmail.com",
+            isUnderMasterHierarchy = false,
+            cloudModeRaw = "",
+            cloudDriveUrl = "",
+            cloudDriveSecret = ""
+        )
+        val budiFreshCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.LOCAL_ONLY, budiFreshCfg.mode)
+        assertEquals("", budiFreshCfg.driveAppsScriptUrl)
+        assertFalse(budiFreshCfg.isBuiltInMasterDefaultEligible)
+        assertFalse(budiFreshCfg.isDriveSyncReady)
+
+        // 4. Tahap 1: Simulate reinstall (wipe local prefs) and restore Other Super User's URL from Firestore
+        context.getSharedPreferences("bukukredit_hybrid_media_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        val budiSavedUrl = "https://script.google.com/macros/s/AKfycbxBudiOwnDriveBridge123/exec"
+        HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = "toko.budi@gmail.com",
+            workspaceId = "ws_budi_uid",
+            workspaceOwnerEmail = "toko.budi@gmail.com",
+            isUnderMasterHierarchy = false,
+            cloudModeRaw = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE.id,
+            cloudDriveUrl = budiSavedUrl,
+            cloudDriveSecret = "rahasia-budi",
+            cloudVectorSignatureEnabled = true
+        )
+        val budiRestoredCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, budiRestoredCfg.mode)
+        assertEquals(budiSavedUrl, budiRestoredCfg.driveAppsScriptUrl)
+        assertEquals("rahasia-budi", budiRestoredCfg.driveSecretToken)
+        assertTrue(budiRestoredCfg.isSyncedFromCloud)
+        assertTrue(budiRestoredCfg.isDriveSyncReady)
+        assertFalse(budiRestoredCfg.isBuiltInMasterDefaultEligible)
+
+        // 5. Collector under Other Super User inherits Budi's cloud-saved URL on a brand-new phone
+        context.getSharedPreferences("bukukredit_hybrid_media_prefs", Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = "kolektor.budi@gmail.com",
+            workspaceId = "ws_budi_uid",
+            workspaceOwnerEmail = "toko.budi@gmail.com",
+            isUnderMasterHierarchy = false,
+            cloudModeRaw = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE.id,
+            cloudDriveUrl = budiSavedUrl,
+            cloudDriveSecret = "rahasia-budi",
+            cloudVectorSignatureEnabled = true
+        )
+        val budiCollectorCfg = HybridMediaVault.currentConfig()
+        assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, budiCollectorCfg.mode)
+        assertEquals(budiSavedUrl, budiCollectorCfg.driveAppsScriptUrl)
+        assertTrue(budiCollectorCfg.isSyncedFromCloud)
+        assertTrue(budiCollectorCfg.isDriveSyncReady)
+
+        // 6. Another independent Super User with empty cloud config stays completely empty (zero leak)
+        HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = "toko.baru@gmail.com",
+            workspaceId = "ws_baru_uid",
+            workspaceOwnerEmail = "toko.baru@gmail.com",
+            isUnderMasterHierarchy = false,
+            cloudModeRaw = "",
+            cloudDriveUrl = "",
+            cloudDriveSecret = ""
+        )
+        assertEquals("", HybridMediaVault.currentConfig().driveAppsScriptUrl)
+        assertEquals(HybridMediaStorageMode.LOCAL_ONLY, HybridMediaVault.currentConfig().mode)
+        assertFalse(HybridMediaVault.currentConfig().isDriveSyncReady)
     }
 }

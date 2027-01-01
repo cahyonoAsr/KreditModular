@@ -31,6 +31,10 @@
         "kolektorFollowsParentRegion": { "type": "boolean", "description": "When true, Kolektors automatically inherit and follow their parent User region." },
         "allowSharedUnassignedProducts": { "type": "boolean", "description": "When true, unassigned catalog products/packages are visible across all regions as a shared catalog." },
         "strictRegionIsolation": { "type": "boolean", "description": "When true, Users and Kolektors can only view records belonging to their assigned region." },
+        "hybridMediaMode": { "type": "string", "description": "Workspace Hybrid Media Vault mode (local_only, hybrid_google_drive, or legacy_base64)." },
+        "hybridDriveAppsScriptUrl": { "type": "string", "description": "Cloud-persisted Google Apps Script Web App URL for the workspace's 15 GB Google Drive Media Bridge." },
+        "hybridDriveSecretToken": { "type": "string", "description": "Optional shared secret token for the workspace's Google Drive Media Bridge." },
+        "hybridVectorSignatureEnabled": { "type": "boolean", "description": "Whether ultra-compact vector signatures are enabled for the workspace." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

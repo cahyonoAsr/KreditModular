@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
+import com.bukukredit.bukukredit.data.model.StaffAuthConstants
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,7 +64,10 @@ data class HybridMediaConfig(
     val vectorSignatureEnabled: Boolean = true,
     val webpQuality: Int = 75,
     val lastDriveSyncEpochMs: Long = 0L,
-    val lastZipBackupEpochMs: Long = 0L
+    val lastZipBackupEpochMs: Long = 0L,
+    val isBuiltInMasterDefaultEligible: Boolean = false,
+    val isSyncedFromCloud: Boolean = false,
+    val workspaceScopeId: String = ""
 ) {
     val isZeroCloudMedia: Boolean
         get() = mode != HybridMediaStorageMode.LEGACY_BASE64
@@ -105,8 +110,16 @@ object HybridMediaVault {
     const val LOCAL_REF_PREFIX = LocalMediaOffloadStore.LOCAL_REF_PREFIX // "local_media://"
     const val GDRIVE_REF_PREFIX = "gdrive_media://"
 
+    /**
+     * Built-in default Google Apps Script Media Bridge URL so every collector/admin/super-user
+     * installation automatically connects to the store's 15 GB Google Drive vault without manual setup.
+     */
+    const val DEFAULT_DRIVE_APPS_SCRIPT_URL =
+        "https://script.google.com/macros/s/AKfycbxQjKhxlw6OgGerwDYjke7fauU026GqfDxuwsxmnJwTVQoKuHhD3dixkzZtFqRcNsLkNg/exec"
+
     private const val PREFS_NAME = "bukukredit_hybrid_media_prefs"
     private const val KEY_MODE = "storage_mode"
+    private const val KEY_USER_OVERRIDDEN_MODE = "user_overridden_mode"
     private const val KEY_DRIVE_URL = "drive_apps_script_url"
     private const val KEY_DRIVE_SECRET = "drive_secret_token"
     private const val KEY_VECTOR_SIG = "vector_signature_enabled"
@@ -140,6 +153,18 @@ object HybridMediaVault {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var activeAccountEmail: String = ""
+
+    @Volatile
+    private var activeWorkspaceId: String = ""
+
+    @Volatile
+    private var activeWorkspaceOwnerEmail: String = ""
+
+    @Volatile
+    private var activeWorkspaceUnderMasterHierarchy: Boolean = false
+
     private val _configFlow = MutableStateFlow(HybridMediaConfig())
     val configFlow: StateFlow<HybridMediaConfig> = _configFlow.asStateFlow()
 
@@ -147,11 +172,188 @@ object HybridMediaVault {
     private val driveSyncMutex = Mutex()
     private val driveDownloadMutex = Mutex()
 
-    fun initialize(context: Context) {
+    private fun resolveActiveEmail(): String {
+        val explicit = activeAccountEmail.trim().lowercase(Locale.ROOT)
+        if (explicit.isNotEmpty()) return explicit
+        return runCatching { FirebaseAuth.getInstance().currentUser?.email }
+            .getOrNull()
+            .orEmpty()
+            .trim()
+            .lowercase(Locale.ROOT)
+    }
+
+    fun isMasterSuperUserAccount(emailOverride: String? = null): Boolean {
+        val candidate = emailOverride?.trim()?.lowercase(Locale.ROOT) ?: resolveActiveEmail()
+        return StaffAuthConstants.isMasterGoogleAccount(candidate)
+    }
+
+    private fun isEffectiveMasterHierarchy(
+        normalizedEmail: String = resolveActiveEmail(),
+        normalizedOwnerEmail: String = activeWorkspaceOwnerEmail,
+        explicitFlag: Boolean = activeWorkspaceUnderMasterHierarchy
+    ): Boolean {
+        return explicitFlag ||
+            StaffAuthConstants.isMasterGoogleAccount(normalizedEmail) ||
+            StaffAuthConstants.isMasterGoogleAccount(normalizedOwnerEmail)
+    }
+
+    private fun shortHash(raw: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.take(6).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun keyPrefixForScope(normalizedEmail: String, workspaceId: String = activeWorkspaceId): String {
+        val cleanWs = workspaceId.trim()
+        if (cleanWs.isNotEmpty()) {
+            return if (StaffAuthConstants.isMasterGoogleAccount(normalizedEmail) &&
+                !isExternalWorkspaceId(normalizedEmail, cleanWs)
+            ) {
+                "master_"
+            } else {
+                "ws_${shortHash(cleanWs)}_"
+            }
+        }
+        if (normalizedEmail.isBlank()) return "guest_"
+        if (StaffAuthConstants.isMasterGoogleAccount(normalizedEmail)) return "master_"
+        return "acct_${shortHash(normalizedEmail)}_"
+    }
+
+    private fun isExternalWorkspaceId(normalizedEmail: String, workspaceId: String): Boolean {
+        val owner = activeWorkspaceOwnerEmail.trim().lowercase(Locale.ROOT)
+        return owner.isNotEmpty() && owner != normalizedEmail && workspaceId.isNotBlank()
+    }
+
+    fun initialize(context: Context, accountEmail: String? = null) {
         val app = context.applicationContext
         appContext = app
         vaultDir(app)
-        _configFlow.value = loadConfig(app)
+        if (accountEmail != null) {
+            activeAccountEmail = accountEmail.trim().lowercase(Locale.ROOT)
+            activeWorkspaceId = ""
+            activeWorkspaceOwnerEmail = ""
+            activeWorkspaceUnderMasterHierarchy = StaffAuthConstants.isMasterGoogleAccount(activeAccountEmail)
+        }
+        _configFlow.value = loadConfig(
+            context = app,
+            normalizedEmail = resolveActiveEmail(),
+            workspaceId = activeWorkspaceId,
+            underMasterHierarchy = isEffectiveMasterHierarchy()
+        )
+    }
+
+    /**
+     * Switches the active signed-in account scope immediately on login, logout, or account switch.
+     * Built-in Drive URL is active ONLY for the Master Super User (`saputragadel@gmail.com`) and
+     * all USER/COLEKTOR accounts inside the Master Super User's workspace hierarchy.
+     * Every other account starts cleanly with an empty Drive URL (`""`) and `LOCAL_ONLY` mode
+     * until its own Super User saves a URL (which is restored automatically from Firestore).
+     */
+    fun setActiveAccountEmail(context: Context, email: String?) {
+        val app = context.applicationContext
+        appContext = app
+        vaultDir(app)
+        val normalized = email.orEmpty().trim().lowercase(Locale.ROOT)
+        val accountChanged = normalized != activeAccountEmail
+        activeAccountEmail = normalized
+        if (accountChanged || normalized.isBlank()) {
+            activeWorkspaceId = ""
+            activeWorkspaceOwnerEmail = ""
+            activeWorkspaceUnderMasterHierarchy = StaffAuthConstants.isMasterGoogleAccount(normalized)
+        }
+        _configFlow.value = loadConfig(
+            context = app,
+            normalizedEmail = normalized,
+            workspaceId = activeWorkspaceId,
+            underMasterHierarchy = isEffectiveMasterHierarchy(normalizedEmail = normalized)
+        )
+    }
+
+    /**
+     * Applies full workspace context (Master hierarchy eligibility + cloud-persisted Firestore
+     * Hybrid Media configuration). Restores saved URLs automatically after reinstall/update and
+     * propagates a Super User's saved URL to all USER & COLEKTOR accounts under that Super User.
+     */
+    fun setActiveWorkspaceContext(
+        context: Context,
+        accountEmail: String?,
+        workspaceId: String?,
+        workspaceOwnerEmail: String?,
+        isUnderMasterHierarchy: Boolean,
+        cloudModeRaw: String? = null,
+        cloudDriveUrl: String? = null,
+        cloudDriveSecret: String? = null,
+        cloudVectorSignatureEnabled: Boolean? = null
+    ) {
+        val app = context.applicationContext
+        appContext = app
+        vaultDir(app)
+
+        val normalizedEmail = accountEmail.orEmpty().trim().lowercase(Locale.ROOT)
+        val cleanWsId = workspaceId.orEmpty().trim()
+        val normalizedOwner = workspaceOwnerEmail.orEmpty().trim().lowercase(Locale.ROOT)
+        val effectiveMasterHierarchy = isUnderMasterHierarchy ||
+            StaffAuthConstants.isMasterGoogleAccount(normalizedEmail) ||
+            StaffAuthConstants.isMasterGoogleAccount(normalizedOwner)
+
+        activeAccountEmail = normalizedEmail
+        activeWorkspaceId = cleanWsId
+        activeWorkspaceOwnerEmail = normalizedOwner
+        activeWorkspaceUnderMasterHierarchy = effectiveMasterHierarchy
+
+        val cleanCloudMode = cloudModeRaw.orEmpty().trim()
+        val cleanCloudUrl = cloudDriveUrl.orEmpty().trim().take(512)
+        val cleanCloudSecret = cloudDriveSecret.orEmpty().trim().take(128)
+        val hasValidCloudUrl = cleanCloudUrl.isNotEmpty() && isValidAppsScriptUrl(cleanCloudUrl)
+        val hasExplicitCloudMode = cleanCloudMode.isNotEmpty()
+
+        val prefix = keyPrefixForScope(normalizedEmail, cleanWsId)
+        val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        if (hasValidCloudUrl || hasExplicitCloudMode) {
+            val resolvedMode = when {
+                hasExplicitCloudMode -> HybridMediaStorageMode.fromId(cleanCloudMode)
+                hasValidCloudUrl -> HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE
+                effectiveMasterHierarchy -> HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE
+                else -> HybridMediaStorageMode.LOCAL_ONLY
+            }
+            val resolvedUrl = when {
+                hasValidCloudUrl -> cleanCloudUrl
+                effectiveMasterHierarchy && resolvedMode == HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE ->
+                    DEFAULT_DRIVE_APPS_SCRIPT_URL
+                else -> ""
+            }
+            val resolvedVectorSig = cloudVectorSignatureEnabled ?: prefs.getBoolean(prefix + KEY_VECTOR_SIG, true)
+
+            prefs.edit()
+                .putString(prefix + KEY_MODE, resolvedMode.id)
+                .putBoolean(prefix + KEY_USER_OVERRIDDEN_MODE, true)
+                .putString(prefix + KEY_DRIVE_URL, resolvedUrl)
+                .putString(prefix + KEY_DRIVE_SECRET, cleanCloudSecret)
+                .putBoolean(prefix + KEY_VECTOR_SIG, resolvedVectorSig)
+                .apply()
+
+            _configFlow.value = HybridMediaConfig(
+                mode = resolvedMode,
+                driveAppsScriptUrl = resolvedUrl,
+                driveSecretToken = cleanCloudSecret,
+                vectorSignatureEnabled = resolvedVectorSig,
+                webpQuality = prefs.getInt(prefix + KEY_WEBP_QUALITY, 75).coerceIn(45, 92),
+                lastDriveSyncEpochMs = prefs.getLong(prefix + KEY_LAST_DRIVE_SYNC, 0L),
+                lastZipBackupEpochMs = prefs.getLong(prefix + KEY_LAST_ZIP_BACKUP, 0L),
+                isBuiltInMasterDefaultEligible = effectiveMasterHierarchy,
+                isSyncedFromCloud = true,
+                workspaceScopeId = cleanWsId.ifBlank { normalizedEmail }
+            )
+            return
+        }
+
+        _configFlow.value = loadConfig(
+            context = app,
+            normalizedEmail = normalizedEmail,
+            workspaceId = cleanWsId,
+            underMasterHierarchy = effectiveMasterHierarchy
+        )
     }
 
     fun currentConfig(): HybridMediaConfig = _configFlow.value
@@ -187,23 +389,49 @@ object HybridMediaVault {
         return File(context.filesDir, LEGACY_OFFLOAD_DIR_NAME)
     }
 
-    private fun loadConfig(context: Context): HybridMediaConfig {
+    private fun loadConfig(
+        context: Context,
+        normalizedEmail: String,
+        workspaceId: String = activeWorkspaceId,
+        underMasterHierarchy: Boolean = isEffectiveMasterHierarchy(normalizedEmail = normalizedEmail)
+    ): HybridMediaConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val savedMode = HybridMediaStorageMode.fromId(prefs.getString(KEY_MODE, null))
-        val savedUrl = prefs.getString(KEY_DRIVE_URL, "").orEmpty().trim()
-        val savedSecret = prefs.getString(KEY_DRIVE_SECRET, "").orEmpty().trim()
-        val vectorSig = prefs.getBoolean(KEY_VECTOR_SIG, true)
-        val webpQ = prefs.getInt(KEY_WEBP_QUALITY, 75).coerceIn(45, 92)
-        val lastDriveSync = prefs.getLong(KEY_LAST_DRIVE_SYNC, 0L)
-        val lastZipBackup = prefs.getLong(KEY_LAST_ZIP_BACKUP, 0L)
+        val prefix = keyPrefixForScope(normalizedEmail, workspaceId)
+
+        val hasUserModeOverride = prefs.getBoolean(prefix + KEY_USER_OVERRIDDEN_MODE, false)
+        val savedMode = if (hasUserModeOverride) {
+            HybridMediaStorageMode.fromId(prefs.getString(prefix + KEY_MODE, null))
+        } else if (underMasterHierarchy) {
+            HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE
+        } else {
+            HybridMediaStorageMode.LOCAL_ONLY
+        }
+
+        val storedUrl = prefs.getString(prefix + KEY_DRIVE_URL, "").orEmpty().trim()
+        val resolvedUrl = if (storedUrl.isNotEmpty()) {
+            storedUrl
+        } else if (underMasterHierarchy) {
+            DEFAULT_DRIVE_APPS_SCRIPT_URL
+        } else {
+            ""
+        }
+
+        val savedSecret = prefs.getString(prefix + KEY_DRIVE_SECRET, "").orEmpty().trim()
+        val vectorSig = prefs.getBoolean(prefix + KEY_VECTOR_SIG, true)
+        val webpQ = prefs.getInt(prefix + KEY_WEBP_QUALITY, 75).coerceIn(45, 92)
+        val lastDriveSync = prefs.getLong(prefix + KEY_LAST_DRIVE_SYNC, 0L)
+        val lastZipBackup = prefs.getLong(prefix + KEY_LAST_ZIP_BACKUP, 0L)
         return HybridMediaConfig(
             mode = savedMode,
-            driveAppsScriptUrl = savedUrl,
+            driveAppsScriptUrl = resolvedUrl,
             driveSecretToken = savedSecret,
             vectorSignatureEnabled = vectorSig,
             webpQuality = webpQ,
             lastDriveSyncEpochMs = lastDriveSync,
-            lastZipBackupEpochMs = lastZipBackup
+            lastZipBackupEpochMs = lastZipBackup,
+            isBuiltInMasterDefaultEligible = underMasterHierarchy,
+            isSyncedFromCloud = false,
+            workspaceScopeId = workspaceId.ifBlank { normalizedEmail }
         )
     }
 
@@ -213,11 +441,21 @@ object HybridMediaVault {
         driveAppsScriptUrl: String,
         driveSecretToken: String,
         vectorSignatureEnabled: Boolean,
-        webpQuality: Int = 75
+        webpQuality: Int = 75,
+        syncedFromCloud: Boolean = _configFlow.value.isSyncedFromCloud
     ): Result<HybridMediaConfig> {
         val app = context.applicationContext
         appContext = app
-        val cleanUrl = driveAppsScriptUrl.trim().take(512)
+        val normalizedEmail = resolveActiveEmail()
+        val underMasterHierarchy = isEffectiveMasterHierarchy(normalizedEmail = normalizedEmail)
+        val prefix = keyPrefixForScope(normalizedEmail, activeWorkspaceId)
+
+        val rawUrl = driveAppsScriptUrl.trim().take(512)
+        val cleanUrl = if (rawUrl.isEmpty() && underMasterHierarchy && mode == HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE) {
+            DEFAULT_DRIVE_APPS_SCRIPT_URL
+        } else {
+            rawUrl
+        }
         val cleanSecret = driveSecretToken.trim().take(128)
         if (cleanUrl.isNotEmpty() && !isValidAppsScriptUrl(cleanUrl)) {
             return Result.failure(
@@ -227,11 +465,12 @@ object HybridMediaVault {
         val clampedQuality = webpQuality.coerceIn(45, 92)
         val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
-            .putString(KEY_MODE, mode.id)
-            .putString(KEY_DRIVE_URL, cleanUrl)
-            .putString(KEY_DRIVE_SECRET, cleanSecret)
-            .putBoolean(KEY_VECTOR_SIG, vectorSignatureEnabled)
-            .putInt(KEY_WEBP_QUALITY, clampedQuality)
+            .putString(prefix + KEY_MODE, mode.id)
+            .putBoolean(prefix + KEY_USER_OVERRIDDEN_MODE, true)
+            .putString(prefix + KEY_DRIVE_URL, cleanUrl)
+            .putString(prefix + KEY_DRIVE_SECRET, cleanSecret)
+            .putBoolean(prefix + KEY_VECTOR_SIG, vectorSignatureEnabled)
+            .putInt(prefix + KEY_WEBP_QUALITY, clampedQuality)
             .apply()
 
         val updated = _configFlow.value.copy(
@@ -239,7 +478,10 @@ object HybridMediaVault {
             driveAppsScriptUrl = cleanUrl,
             driveSecretToken = cleanSecret,
             vectorSignatureEnabled = vectorSignatureEnabled,
-            webpQuality = clampedQuality
+            webpQuality = clampedQuality,
+            isBuiltInMasterDefaultEligible = underMasterHierarchy,
+            isSyncedFromCloud = syncedFromCloud,
+            workspaceScopeId = activeWorkspaceId.ifBlank { normalizedEmail }
         )
         _configFlow.value = updated
         return Result.success(updated)
@@ -893,18 +1135,20 @@ object HybridMediaVault {
 
     private fun markDriveSyncedNow(context: Context) {
         val now = System.currentTimeMillis()
+        val prefix = keyPrefixForScope(resolveActiveEmail(), activeWorkspaceId)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putLong(KEY_LAST_DRIVE_SYNC, now)
+            .putLong(prefix + KEY_LAST_DRIVE_SYNC, now)
             .apply()
         _configFlow.value = _configFlow.value.copy(lastDriveSyncEpochMs = now)
     }
 
     private fun markZipBackedUpNow(context: Context) {
         val now = System.currentTimeMillis()
+        val prefix = keyPrefixForScope(resolveActiveEmail(), activeWorkspaceId)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putLong(KEY_LAST_ZIP_BACKUP, now)
+            .putLong(prefix + KEY_LAST_ZIP_BACKUP, now)
             .apply()
         _configFlow.value = _configFlow.value.copy(lastZipBackupEpochMs = now)
     }

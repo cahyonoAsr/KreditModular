@@ -4435,6 +4435,110 @@ test("byobServerPool: capacity fields, plan tier, and zero-trust +1 counter incr
   );
 });
 
+test("HybridMediaVault cloud persistence: Super User saves Apps Script URL to UserProfile & storeConfig/public, workspace COLEKTOR reads it, invalid URLs & cross-tenant users are denied", async () => {
+  const now = new Date(Date.now() - 5000);
+  const suUid = "tenant_su_media_1";
+  const collectorUid = "tenant_col_media_1";
+  const outsiderUid = "outsider_media_9";
+
+  const suDb = testEnv
+    .authenticatedContext(suUid, { email: "toko.hybrid@gmail.com", email_verified: true })
+    .firestore();
+  const collectorDb = testEnv
+    .authenticatedContext(collectorUid, { email: "kolektor.hybrid@gmail.com", email_verified: true })
+    .firestore();
+  const outsiderDb = testEnv
+    .authenticatedContext(outsiderUid, { email: "stranger@gmail.com", email_verified: true })
+    .firestore();
+
+  await assertSucceeds(
+    suDb.collection("users").doc(suUid).set({
+      userId: suUid,
+      displayName: "Toko Hybrid",
+      email: "toko.hybrid@gmail.com",
+      storeName: "Toko Hybrid Jaya",
+      storePhone: "08123456789",
+      storeAddress: "Jl. Merdeka 10",
+      autoBackupEnabled: false,
+      reminderEnabled: true,
+      lastBackupAtMillis: 0,
+      lastBackupFileName: "",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    suDb.collection("users").doc(suUid).collection("members").doc(collectorUid).set({
+      workspaceId: suUid,
+      memberUid: collectorUid,
+      email: "kolektor.hybrid@gmail.com",
+      displayName: "Kolektor Hybrid",
+      role: "COLEKTOR",
+      inviteId: "inv_hybrid_1",
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  const validUrl = "https://script.google.com/macros/s/AKfycbxTenantHybridDriveBridge001/exec";
+
+  await assertFails(
+    suDb.collection("users").doc(suUid).update({
+      hybridMediaMode: "hybrid_google_drive",
+      hybridDriveAppsScriptUrl: "https://evil.example.com/macros/s/fake/exec",
+      hybridDriveSecretToken: "sec123",
+      hybridVectorSignatureEnabled: true,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+
+  await assertSucceeds(
+    suDb.collection("users").doc(suUid).update({
+      hybridMediaMode: "hybrid_google_drive",
+      hybridDriveAppsScriptUrl: validUrl,
+      hybridDriveSecretToken: "sec123",
+      hybridVectorSignatureEnabled: true,
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+  await assertSucceeds(
+    suDb.collection("users").doc(suUid).collection("storeConfig").doc("public").set({
+      userId: suUid,
+      storeName: "Toko Hybrid Jaya",
+      storePhone: "08123456789",
+      storeAddress: "Jl. Merdeka 10",
+      storeLogoBase64: "",
+      receiptFooterNote: "Simpan kwitansi ini sebagai bukti sah",
+      agreementTemplate: "",
+      defaultRegionCodeForNewData: "",
+      kolektorFollowsParentRegion: true,
+      allowSharedUnassignedProducts: false,
+      strictRegionIsolation: true,
+      workspaceOwnerEmail: "toko.hybrid@gmail.com",
+      hybridMediaMode: "hybrid_google_drive",
+      hybridDriveAppsScriptUrl: validUrl,
+      hybridDriveSecretToken: "sec123",
+      hybridVectorSignatureEnabled: true,
+      createdAt: now,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  await assertSucceeds(
+    collectorDb.collection("users").doc(suUid).collection("storeConfig").doc("public").get()
+  );
+  await assertFails(
+    collectorDb.collection("users").doc(suUid).collection("storeConfig").doc("public").update({
+      hybridDriveAppsScriptUrl: "https://script.google.com/macros/s/AKfycbxHijack999/exec",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    outsiderDb.collection("users").doc(suUid).collection("storeConfig").doc("public").get()
+  );
+});
+
 
 
 

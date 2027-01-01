@@ -244,6 +244,60 @@ class WorkspaceAccessRepository(
         )
     }
 
+    /**
+     * Resolves the inviter / workspace owner email for a joined USER or COLEKTOR member via their
+     * membership record's `inviteId` -> `workspaceInvites/{inviteId}`. Used as a fallback so USER
+     * and COLEKTOR accounts under Master Super User (`saputragadel@gmail.com`) are recognized
+     * immediately even before `storeConfig/public` has been refreshed by the Super User.
+     */
+    suspend fun resolveWorkspaceOwnerEmailFromMembership(
+        workspaceId: String,
+        personalUid: String
+    ): String {
+        if (workspaceId.isBlank() || personalUid.isBlank() || workspaceId == personalUid) return ""
+        return try {
+            val memberRef = workspaceDb.collection("users").document(workspaceId)
+                .collection("members").document(personalUid)
+            val memberSnap = withTimeoutOrNull(1_800L) {
+                runCatching { memberRef.get(Source.CACHE).await() }.getOrNull()
+                    ?.takeIf { it.exists() }
+                    ?: runCatching { memberRef.get().await() }.getOrNull()
+            }
+            val inviteId = memberSnap?.getString("inviteId").orEmpty().trim()
+            if (inviteId.isNotBlank()) {
+                val inviteRef = workspaceDb.collection("workspaceInvites").document(inviteId)
+                val inviteSnap = withTimeoutOrNull(2_000L) {
+                    runCatching { inviteRef.get(Source.CACHE).await() }.getOrNull()
+                        ?.takeIf { it.exists() }
+                        ?: runCatching { inviteRef.get().await() }.getOrNull()
+                }
+                val invitedBy = inviteSnap?.getString("invitedByEmail").orEmpty().trim().lowercase()
+                if (invitedBy.isNotBlank()) return invitedBy
+            }
+            // Secondary fallback: scan accepted invites targeting this user's email for this workspaceId
+            val selfEmail = currentWorkspaceEmailNormalized()
+            if (selfEmail.isNotBlank()) {
+                val query = workspaceDb.collection("workspaceInvites")
+                    .whereEqualTo("targetEmail", selfEmail)
+                val listSnap = withTimeoutOrNull(2_000L) {
+                    runCatching { query.get(Source.CACHE).await() }.getOrNull()
+                        ?.takeIf { !it.isEmpty }
+                        ?: runCatching { query.get().await() }.getOrNull()
+                }
+                val match = listSnap?.documents?.firstOrNull { doc ->
+                    doc.getString("workspaceId").orEmpty().trim() == workspaceId
+                }
+                val invitedBy = match?.getString("invitedByEmail").orEmpty().trim().lowercase()
+                if (invitedBy.isNotBlank()) return invitedBy
+            }
+            ""
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
     fun observeWorkspaceMembers(workspaceId: String, canViewMembers: Boolean): Flow<List<WorkspaceMember>> {
         if (!canViewMembers) return flowOf(emptyList())
         return flow {

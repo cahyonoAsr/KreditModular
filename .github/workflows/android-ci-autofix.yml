@@ -3,8 +3,15 @@ name: Android CI, Static Analysis & Automated Crash Triage
 on:
   push:
     branches: [ main, master, develop ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     branches: [ main, master, develop ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
   repository_dispatch:
     types: [ crashlytics-alert, sentry-alert ]
 
@@ -18,7 +25,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   static-analysis-and-security:
@@ -117,11 +124,15 @@ jobs:
             echo "ERROR: android.enableResourceOptimizations=true must remain enabled in gradle.properties!"
             exit 1
           fi
+          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
+            echo "ERROR: HybridMediaVault / VectorSignatureCodec R8 keep rules missing from app/proguard-rules.pro!"
+            exit 1
+          fi
           bash -n scripts/build-r8-advanced.sh scripts/build-standalone-arm64-release.sh
-          echo "Security, Play Policy, R8 Full Mode & BYOB parity static guard passed."
+          echo "Security, Play Policy, R8 Full Mode, Hybrid Media Vault & BYOB parity static guard passed."
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain --stacktrace
 
       - name: Summarize Failed Unit Tests
         if: failure()
@@ -157,13 +168,14 @@ jobs:
               print("No failed testcase entries found in testDebugUnitTest XML results.")
           PY
 
-      - name: Verify Advanced R8 Shrinking & Packaging
+      - name: Verify Advanced R8 Shrinking & Packaging (PR & Manual Runs)
+        if: github.event_name != 'push'
         run: |
           chmod +x scripts/build-r8-advanced.sh
           ./scripts/build-r8-advanced.sh
 
       - name: Run Android Lint Static Analysis
-        run: ./gradlew :app:lintDebug --no-daemon --console=plain --stacktrace
+        run: ./gradlew :app:lintDebug --no-daemon --max-workers=2 --console=plain --stacktrace
 
       - name: Upload Unit Test Report Artifact
         if: always()

@@ -26,6 +26,11 @@ on:
         required: false
         default: false
         type: boolean
+      run_unit_tests:
+        description: 'Jalankan unit test sebelum build R8/Release'
+        required: false
+        default: true
+        type: boolean
       run_lint:
         description: 'Jalankan Android Lint sebelum packaging'
         required: false
@@ -51,7 +56,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-advanced-r8:
@@ -289,14 +294,19 @@ jobs:
             echo "::error::android.enableResourceOptimizations=true wajib aktif di gradle.properties!"
             exit 1
           fi
+          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
+            echo "::error::Keep rules R8 untuk HybridMediaVault / VectorSignatureCodec wajib ada di app/proguard-rules.pro!"
+            exit 1
+          fi
           bash -n scripts/build-r8-advanced.sh scripts/build-standalone-arm64-release.sh
-          echo "Static security, R8 Full Mode & BYOB parity guard passed."
+          echo "Static security, R8 Full Mode, Hybrid Media Vault & BYOB parity guard passed."
 
       - name: Run Unit Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
+        if: github.event_name != 'workflow_dispatch' || inputs.run_unit_tests == true
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain --stacktrace
 
       - name: Upload Unit Test Report Artifact
-        if: always()
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.run_unit_tests == true)
         uses: actions/upload-artifact@v6
         with:
           name: unit-test-reports-v${{ steps.meta.outputs.version_name }}
@@ -306,7 +316,7 @@ jobs:
 
       - name: Run Optional Android Lint
         if: github.event_name == 'workflow_dispatch' && inputs.run_lint == true
-        run: ./gradlew :app:lintDebug --no-daemon --console=plain --stacktrace
+        run: ./gradlew :app:lintDebug --no-daemon --max-workers=2 --console=plain --stacktrace
 
       - name: Upload Optional Lint Report
         if: always() && github.event_name == 'workflow_dispatch' && inputs.run_lint == true
@@ -338,7 +348,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'upload' }}
         run: |
-          ./gradlew :app:bundleRelease :app:assembleRelease --no-daemon --console=plain --stacktrace
+          ./gradlew :app:bundleRelease :app:assembleRelease --no-daemon --max-workers=2 --console=plain --stacktrace
           VER="${{ steps.meta.outputs.version_name }}"
           AAB_OUT="app/build/outputs/bundle/release/BukuKredit-v${VER}-release.aab"
           APK_OUT="app/build/outputs/apk/release/BukuKredit-v${VER}-release.apk"
@@ -516,7 +526,7 @@ jobs:
             echo "::error::Tidak ada artefak build yang ditemukan untuk diunggah ke GitHub Release."
             exit 1
           fi
-          NOTES_BODY="${CUSTOM_NOTES:-Rilis otomatis Advanced R8 Full Mode BukuKredit ${TAG} (Build ${CODE}) — Pool Auto-BYOB Overflow, Monitor Memori Database Utama, Mode Super Admin Baru, Keamanan & Optimasi Baterai/Kehalusan.}"
+          NOTES_BODY="${CUSTOM_NOTES:-Rilis otomatis Advanced R8 Full Mode BukuKredit ${TAG} (Build ${CODE}) — Brankas Media Hybrid (0% Media Firestore + Google Drive 15 GB Bridge + Vector Signature), Pool Auto-BYOB Overflow, Keamanan & Optimasi Baterai/Kehalusan.}"
           if [ -n "${{ steps.dbgkey.outputs.sha1 }}" ]; then
             NOTES_BODY="${NOTES_BODY}"$'\n\n'"### Sertifikat APK R8 (Untuk Aturan 1 BYOB)"$'\n'"- **SHA-1**: \`${{ steps.dbgkey.outputs.sha1 }}\`"$'\n'"- **SHA-256**: \`${{ steps.dbgkey.outputs.sha256 }}\`"
           fi

@@ -1129,6 +1129,19 @@ fun AppNavigation(
     }
 
     val user = currentUser
+    val rootContext = LocalContext.current
+    val resolvedActiveEmail = when {
+        user != null -> user.email.orEmpty()
+        useLocalMasterAccount -> StaffAuthConstants.SUPER_USER_ID
+        else -> ""
+    }
+    LaunchedEffect(resolvedActiveEmail) {
+        com.bukukredit.bukukredit.data.local.HybridMediaVault.setActiveAccountEmail(
+            rootContext,
+            resolvedActiveEmail
+        )
+        SuperUserNotificationStateStore.setActiveSignedInEmail(resolvedActiveEmail)
+    }
     val showAuthScreen = user == null && !useLocalMasterAccount
     AnimatedContent(
         targetState = showAuthScreen,
@@ -1976,6 +1989,41 @@ fun BukuKreditWorkspace(
                 message = latestBillingConfigForSync.autoReplyMessage
             )
         }
+    }
+
+    // Keep HybridMediaVault synced with active workspace hierarchy (Master Super User + all USER/COLEKTOR
+    // under Master get built-in Drive URL automatically; other Super Users restore their cloud-saved URL
+    // from Firestore across reinstalls/updates and propagate it to their USER/COLEKTOR team members)
+    val resolvedWorkspaceOwners by viewModel.resolvedWorkspaceOwnerEmails.collectAsStateWithLifecycle()
+    val hybridSyncData = (workspaceState as? UiState.Success)?.data
+    val effectiveWsOwnerEmail = hybridSyncData?.let { d ->
+        d.workspaceOwnerEmail.ifBlank { resolvedWorkspaceOwners[d.activeWorkspaceId].orEmpty() }
+    }.orEmpty()
+    val effectiveUnderMasterHierarchy = hybridSyncData?.let { d ->
+        d.isUnderMasterSuperUserHierarchy || StaffAuthConstants.isMasterGoogleAccount(effectiveWsOwnerEmail)
+    } ?: StaffAuthConstants.isMasterGoogleAccount(googleEmail)
+    LaunchedEffect(
+        googleEmail,
+        hybridSyncData?.activeWorkspaceId,
+        effectiveWsOwnerEmail,
+        effectiveUnderMasterHierarchy,
+        hybridSyncData?.profile?.hybridMediaMode,
+        hybridSyncData?.profile?.hybridDriveAppsScriptUrl,
+        hybridSyncData?.profile?.hybridDriveSecretToken,
+        hybridSyncData?.profile?.hybridVectorSignatureEnabled
+    ) {
+        val d = hybridSyncData ?: return@LaunchedEffect
+        com.bukukredit.bukukredit.data.local.HybridMediaVault.setActiveWorkspaceContext(
+            context = context,
+            accountEmail = d.actorGoogleEmail.ifBlank { googleEmail },
+            workspaceId = d.activeWorkspaceId,
+            workspaceOwnerEmail = effectiveWsOwnerEmail,
+            isUnderMasterHierarchy = effectiveUnderMasterHierarchy,
+            cloudModeRaw = d.profile?.hybridMediaMode,
+            cloudDriveUrl = d.profile?.hybridDriveAppsScriptUrl,
+            cloudDriveSecret = d.profile?.hybridDriveSecretToken,
+            cloudVectorSignatureEnabled = d.profile?.hybridVectorSignatureEnabled
+        )
     }
 
     fun navigateFromNotification(
@@ -3127,6 +3175,15 @@ fun BukuKreditWorkspace(
                                                 calculatorRates = calculatorRates,
                                                 masterSecurityPrefs = masterSecurityPrefs,
                                                 screenCoverPrefs = screenCoverPrefs,
+                                                onSaveHybridMediaConfig = { mode, driveUrl, secret, vectorSig, onResult ->
+                                                    viewModel.saveHybridMediaVaultConfig(
+                                                        mode = mode,
+                                                        driveAppsScriptUrl = driveUrl,
+                                                        driveSecretToken = secret,
+                                                        vectorSignatureEnabled = vectorSig,
+                                                        onResult = onResult
+                                                    )
+                                                },
                                                 onSaveCalculatorRates = { updated, onDone ->
                                                     runWithSensitiveTransactionPinGuard("Ubah Bunga Kalkulator (Harian/Mingguan/Bulanan)") {
                                                         coroutineScope.launch {

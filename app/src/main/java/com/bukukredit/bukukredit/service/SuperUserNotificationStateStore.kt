@@ -2,6 +2,8 @@ package com.bukukredit.bukukredit.service
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.bukukredit.bukukredit.data.model.StaffAuthConstants
+import com.google.firebase.auth.FirebaseAuth
 
 /**
  * Persistent, thread-safe tracking of Super User notification state so foreground real-time
@@ -161,6 +163,36 @@ object SuperUserNotificationStateStore {
     }
 
     // --- Exclusive Master Owner Email Forwarding (Google Apps Script -> saputragadel@gmail.com) ---
+    const val DEFAULT_EMAIL_WEBHOOK_URL =
+        "https://script.google.com/macros/s/AKfycbwGVadnX08_U4qoxtHNyvYYzfJgQsXla5qCWWNPBkbJhAogHTY784OUpRBA8fkxAxftJg/exec"
+
+    @Volatile
+    private var activeSignedInEmail: String = ""
+
+    fun setActiveSignedInEmail(email: String?) {
+        activeSignedInEmail = email.orEmpty().trim().lowercase()
+    }
+
+    private fun resolveSignedInEmail(emailOverride: String? = null): String {
+        if (emailOverride != null) return emailOverride.trim().lowercase()
+        val explicit = activeSignedInEmail.trim().lowercase()
+        if (explicit.isNotEmpty()) return explicit
+        return runCatching { FirebaseAuth.getInstance().currentUser?.email }
+            .getOrNull()
+            .orEmpty()
+            .trim()
+            .lowercase()
+    }
+
+    private fun isMasterEmailEligible(emailOverride: String? = null): Boolean {
+        return StaffAuthConstants.isMasterGoogleAccount(resolveSignedInEmail(emailOverride))
+    }
+
+    private fun isExplicitlyNonMasterSignedIn(emailOverride: String? = null): Boolean {
+        val email = resolveSignedInEmail(emailOverride)
+        return email.isNotEmpty() && !StaffAuthConstants.isMasterGoogleAccount(email)
+    }
+
     private const val KEY_EMAIL_FORWARD_ENABLED = "master_email_forward_enabled"
     private const val KEY_EMAIL_WEBHOOK_URL = "master_email_webhook_url"
     private const val KEY_EMAIL_WEBHOOK_SECRET = "master_email_webhook_secret"
@@ -182,8 +214,10 @@ object SuperUserNotificationStateStore {
     )
 
     @Synchronized
-    fun isEmailForwardingEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_EMAIL_FORWARD_ENABLED, true)
+    fun isEmailForwardingEnabled(context: Context): Boolean {
+        if (isExplicitlyNonMasterSignedIn()) return false
+        return prefs(context).getBoolean(KEY_EMAIL_FORWARD_ENABLED, true)
+    }
 
     @Synchronized
     fun setEmailForwardingEnabled(context: Context, enabled: Boolean) {
@@ -191,8 +225,12 @@ object SuperUserNotificationStateStore {
     }
 
     @Synchronized
-    fun getEmailWebhookUrl(context: Context): String =
-        prefs(context).getString(KEY_EMAIL_WEBHOOK_URL, "").orEmpty().trim()
+    fun getEmailWebhookUrl(context: Context, emailOverride: String? = null): String {
+        if (isExplicitlyNonMasterSignedIn(emailOverride)) return ""
+        val stored = prefs(context).getString(KEY_EMAIL_WEBHOOK_URL, "").orEmpty().trim()
+        if (stored.isNotEmpty()) return stored
+        return if (isMasterEmailEligible(emailOverride)) DEFAULT_EMAIL_WEBHOOK_URL else ""
+    }
 
     @Synchronized
     fun setEmailWebhookUrl(context: Context, url: String) {
@@ -200,8 +238,10 @@ object SuperUserNotificationStateStore {
     }
 
     @Synchronized
-    fun getEmailWebhookSecret(context: Context): String =
-        prefs(context).getString(KEY_EMAIL_WEBHOOK_SECRET, "").orEmpty().trim()
+    fun getEmailWebhookSecret(context: Context): String {
+        if (isExplicitlyNonMasterSignedIn()) return ""
+        return prefs(context).getString(KEY_EMAIL_WEBHOOK_SECRET, "").orEmpty().trim()
+    }
 
     @Synchronized
     fun setEmailWebhookSecret(context: Context, secret: String) {
@@ -222,12 +262,31 @@ object SuperUserNotificationStateStore {
     }
 
     @Synchronized
-    fun getEmailForwardStats(context: Context): EmailForwardStats {
+    fun getEmailForwardStats(context: Context, emailOverride: String? = null): EmailForwardStats {
+        if (isExplicitlyNonMasterSignedIn(emailOverride)) {
+            return EmailForwardStats(
+                enabled = false,
+                webhookUrl = "",
+                webhookSecret = "",
+                totalSentCount = 0,
+                lastStatusOk = null,
+                lastStatusDetail = "",
+                lastStatusAtMillis = 0L
+            )
+        }
         val p = prefs(context)
         val hasStatus = p.contains(KEY_EMAIL_LAST_STATUS_OK)
+        val storedUrl = p.getString(KEY_EMAIL_WEBHOOK_URL, "").orEmpty().trim()
+        val resolvedUrl = if (storedUrl.isNotEmpty()) {
+            storedUrl
+        } else if (isMasterEmailEligible(emailOverride)) {
+            DEFAULT_EMAIL_WEBHOOK_URL
+        } else {
+            ""
+        }
         return EmailForwardStats(
             enabled = p.getBoolean(KEY_EMAIL_FORWARD_ENABLED, true),
-            webhookUrl = p.getString(KEY_EMAIL_WEBHOOK_URL, "").orEmpty().trim(),
+            webhookUrl = resolvedUrl,
             webhookSecret = p.getString(KEY_EMAIL_WEBHOOK_SECRET, "").orEmpty().trim(),
             totalSentCount = p.getInt(KEY_EMAIL_SENT_COUNT, 0),
             lastStatusOk = if (hasStatus) p.getBoolean(KEY_EMAIL_LAST_STATUS_OK, false) else null,

@@ -47,11 +47,15 @@ if ! grep -q '^android\.enableResourceOptimizations=true' gradle.properties; the
   echo "ERROR: android.enableResourceOptimizations=true tidak aktif di gradle.properties!" >&2
   exit 1
 fi
-echo "==> Verifikasi R8 Full Mode & Resource Optimizations (gradle.properties): AKTIF"
+if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
+  echo "ERROR: Keep rules R8 Full Mode untuk HybridMediaVault / VectorSignatureCodec tidak ditemukan di app/proguard-rules.pro!" >&2
+  exit 1
+fi
+echo "==> Verifikasi R8 Full Mode, Resource Optimizations & Hybrid Media Keep Rules: AKTIF"
 
 GRADLE_ARGS=(-PenableArm64ApkSplit=true --console=plain --stacktrace)
 if [[ "${CI:-}" == "true" ]]; then
-  GRADLE_ARGS+=(--no-daemon)
+  GRADLE_ARGS+=(--no-daemon --max-workers=2)
 fi
 
 ./gradlew :app:assembleRelease "${GRADLE_ARGS[@]}"

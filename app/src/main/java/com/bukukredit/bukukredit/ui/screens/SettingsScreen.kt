@@ -181,6 +181,13 @@ fun SettingsScreen(
     calculatorRates: CalculatorRatePreferences = CalculatorRatePreferences(),
     masterSecurityPrefs: MasterSecurityPreferences = MasterSecurityPreferences(),
     screenCoverPrefs: ScreenCoverPreferences = ScreenCoverPreferences(),
+    onSaveHybridMediaConfig: (
+        mode: com.bukukredit.bukukredit.data.local.HybridMediaStorageMode,
+        driveUrl: String,
+        secret: String,
+        vectorSig: Boolean,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit = { _, _, _, _, cb -> cb(true, "Konfigurasi tersimpan di HP.") },
     onSaveCalculatorRates: (CalculatorRatePreferences, () -> Unit) -> Unit = { _, done -> done() },
     onConfigureTransactionPin: (
         enable: Boolean,
@@ -2118,7 +2125,11 @@ fun SettingsScreen(
             }
 
             // Brankas Media Hybrid (Opsi 4: 0% Media di Firestore + Lokal WebP + Google Drive 15 GB + Vektor TTD)
-            HybridMediaVaultSettingsCard(onMessage = onMessage)
+            HybridMediaVaultSettingsCard(
+                onMessage = onMessage,
+                canPersistToCloud = true,
+                onSaveToCloud = onSaveHybridMediaConfig
+            )
 
             // SD Card / External Storage Backup (Folder: Buku Kredit + Foto Buku Kredit terpisah)
             if (data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)) {
@@ -2131,7 +2142,10 @@ fun SettingsScreen(
                 )
             }
         } else {
-            HybridMediaVaultSettingsCard(onMessage = onMessage)
+            HybridMediaVaultSettingsCard(
+                onMessage = onMessage,
+                canPersistToCloud = false
+            )
             if (data.permissions.canExportBackup &&
                 data.isFeatureEnabled(com.bukukredit.bukukredit.data.model.BuiltInFeatureModule.BACKUP_EXCEL)
             ) {

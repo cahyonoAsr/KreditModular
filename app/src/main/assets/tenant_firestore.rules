@@ -309,6 +309,20 @@ service cloud.firestore {
              );
     }
 
+    function isValidHybridMediaMode(mode) {
+      return mode is string && (mode == '' || mode in ['local_only', 'hybrid_google_drive', 'legacy_base64']);
+    }
+
+    function isValidHybridAppsScriptUrl(url) {
+      return url is string &&
+             url.size() <= 512 &&
+             (
+               url == '' ||
+               url.matches('^https://script\\.google\\.com/macros/[^\\s]*/exec[^\\s]*$') ||
+               url.matches('^https://script\\.googleusercontent\\.com/[^\\s]*$')
+             );
+    }
+
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
@@ -337,6 +351,10 @@ service cloud.firestore {
              (!('kolektorFollowsParentRegion' in data) || data.kolektorFollowsParentRegion is bool) &&
              (!('allowSharedUnassignedProducts' in data) || data.allowSharedUnassignedProducts is bool) &&
              (!('strictRegionIsolation' in data) || data.strictRegionIsolation is bool) &&
+             (!('hybridMediaMode' in data) || isValidHybridMediaMode(data.hybridMediaMode)) &&
+             (!('hybridDriveAppsScriptUrl' in data) || isValidHybridAppsScriptUrl(data.hybridDriveAppsScriptUrl)) &&
+             (!('hybridDriveSecretToken' in data) || (data.hybridDriveSecretToken is string && data.hybridDriveSecretToken.size() <= 128)) &&
+             (!('hybridVectorSignatureEnabled' in data) || data.hybridVectorSignatureEnabled is bool) &&
              data.autoBackupEnabled is bool &&
              data.reminderEnabled is bool &&
              data.lastBackupAtMillis is int && data.lastBackupAtMillis >= 0 &&
@@ -1078,7 +1096,12 @@ service cloud.firestore {
              isValidRegionCode(data.defaultRegionCodeForNewData) &&
              data.kolektorFollowsParentRegion is bool &&
              data.allowSharedUnassignedProducts is bool &&
-             data.strictRegionIsolation is bool;
+             data.strictRegionIsolation is bool &&
+             (!('workspaceOwnerEmail' in data) || (data.workspaceOwnerEmail is string && data.workspaceOwnerEmail.size() <= 120)) &&
+             (!('hybridMediaMode' in data) || isValidHybridMediaMode(data.hybridMediaMode)) &&
+             (!('hybridDriveAppsScriptUrl' in data) || isValidHybridAppsScriptUrl(data.hybridDriveAppsScriptUrl)) &&
+             (!('hybridDriveSecretToken' in data) || (data.hybridDriveSecretToken is string && data.hybridDriveSecretToken.size() <= 128)) &&
+             (!('hybridVectorSignatureEnabled' in data) || data.hybridVectorSignatureEnabled is bool);
     }
 
     function isValidMidtransTransaction(data) {
@@ -2244,6 +2267,8 @@ service cloud.firestore {
                          'activeWorkspaceId', 'activePortalStoreCode', 'customRegionsInitialized',
                          'defaultRegionCodeForNewData', 'kolektorFollowsParentRegion',
                          'allowSharedUnassignedProducts', 'strictRegionIsolation',
+                         'hybridMediaMode', 'hybridDriveAppsScriptUrl',
+                         'hybridDriveSecretToken', 'hybridVectorSignatureEnabled',
                          'autoBackupEnabled', 'reminderEnabled',
                          'lastBackupAtMillis', 'lastBackupFileName', 'createdAt', 'updatedAt'
                        ]) &&
@@ -2273,6 +2298,8 @@ service cloud.firestore {
                              'activeWorkspaceId', 'activePortalStoreCode', 'customRegionsInitialized',
                              'defaultRegionCodeForNewData', 'kolektorFollowsParentRegion',
                              'allowSharedUnassignedProducts', 'strictRegionIsolation',
+                             'hybridMediaMode', 'hybridDriveAppsScriptUrl',
+                             'hybridDriveSecretToken', 'hybridVectorSignatureEnabled',
                              'autoBackupEnabled', 'reminderEnabled',
                              'lastBackupAtMillis', 'lastBackupFileName', 'updatedAt'
                            ])
@@ -2288,7 +2315,10 @@ service cloud.firestore {
                              'superUserAddress', 'superUserFacePhotoBase64', 'superUserKtpPhotoBase64',
                              'activePortalStoreCode', 'customRegionsInitialized', 'defaultRegionCodeForNewData',
                              'kolektorFollowsParentRegion', 'allowSharedUnassignedProducts',
-                             'strictRegionIsolation', 'updatedAt'
+                             'strictRegionIsolation',
+                             'hybridMediaMode', 'hybridDriveAppsScriptUrl',
+                             'hybridDriveSecretToken', 'hybridVectorSignatureEnabled',
+                             'updatedAt'
                            ])
                          )
                        );
@@ -2312,7 +2342,10 @@ service cloud.firestore {
                            'userId', 'storeName', 'storePhone', 'storeAddress', 'storeLogoBase64',
                            'receiptFooterNote', 'agreementTemplate', 'defaultRegionCodeForNewData',
                            'kolektorFollowsParentRegion', 'allowSharedUnassignedProducts',
-                           'strictRegionIsolation', 'createdAt', 'updatedAt'
+                           'strictRegionIsolation', 'workspaceOwnerEmail',
+                           'hybridMediaMode', 'hybridDriveAppsScriptUrl',
+                           'hybridDriveSecretToken', 'hybridVectorSignatureEnabled',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidStoreConfig(incoming(), userId) &&
                          incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -2330,7 +2363,10 @@ service cloud.firestore {
                            'userId', 'storeName', 'storePhone', 'storeAddress', 'storeLogoBase64',
                            'receiptFooterNote', 'agreementTemplate', 'defaultRegionCodeForNewData',
                            'kolektorFollowsParentRegion', 'allowSharedUnassignedProducts',
-                           'strictRegionIsolation', 'createdAt', 'updatedAt'
+                           'strictRegionIsolation', 'workspaceOwnerEmail',
+                           'hybridMediaMode', 'hybridDriveAppsScriptUrl',
+                           'hybridDriveSecretToken', 'hybridVectorSignatureEnabled',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidStoreConfig(incoming(), userId) &&
                          incoming().userId == existing().userId &&
@@ -2340,7 +2376,10 @@ service cloud.firestore {
                            'storeName', 'storePhone', 'storeAddress', 'storeLogoBase64',
                            'receiptFooterNote', 'agreementTemplate', 'defaultRegionCodeForNewData',
                            'kolektorFollowsParentRegion', 'allowSharedUnassignedProducts',
-                           'strictRegionIsolation', 'updatedAt'
+                           'strictRegionIsolation', 'workspaceOwnerEmail',
+                           'hybridMediaMode', 'hybridDriveAppsScriptUrl',
+                           'hybridDriveSecretToken', 'hybridVectorSignatureEnabled',
+                           'updatedAt'
                          ]);
 
         allow delete: if isWorkspaceSuperUser(userId) && isValidId(configId);

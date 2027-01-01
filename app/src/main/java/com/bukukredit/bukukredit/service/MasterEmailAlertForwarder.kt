@@ -173,16 +173,19 @@ object MasterEmailAlertForwarder {
                     val localEnabled = SuperUserNotificationStateStore.isEmailForwardingEnabled(appCtx)
 
                     if (snap.exists()) {
-                        val cloudUrl = snap.getString("webhookUrl")?.trim().orEmpty()
+                        val rawCloudUrl = snap.getString("webhookUrl")?.trim().orEmpty()
+                        val cloudUrl = rawCloudUrl.ifBlank {
+                            SuperUserNotificationStateStore.DEFAULT_EMAIL_WEBHOOK_URL
+                        }
                         val cloudSecret = snap.getString("webhookSecret")?.trim().orEmpty()
-                        val cloudEnabled = snap.getBoolean("enabled") ?: false
+                        val cloudEnabled = snap.getBoolean("enabled") ?: true
 
                         val validOrEmpty = cloudUrl.isEmpty() || isValidAppsScriptUrl(cloudUrl)
                         if (!validOrEmpty) {
                             return@withLock Result.success(null)
                         }
 
-                        val wasRestored = cloudUrl.isNotBlank() && localUrl != cloudUrl
+                        val wasRestored = rawCloudUrl.isNotBlank() && localUrl != rawCloudUrl
                         SuperUserNotificationStateStore.setEmailWebhookUrl(appCtx, cloudUrl)
                         SuperUserNotificationStateStore.setEmailWebhookSecret(appCtx, cloudSecret)
                         SuperUserNotificationStateStore.setEmailForwardingEnabled(appCtx, cloudEnabled)

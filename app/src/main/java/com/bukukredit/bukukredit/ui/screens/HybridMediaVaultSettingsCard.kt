@@ -78,19 +78,48 @@ import java.util.Locale
 @Composable
 fun HybridMediaVaultSettingsCard(
     onMessage: (String) -> Unit,
+    canPersistToCloud: Boolean = false,
+    onSaveToCloud: ((
+        mode: HybridMediaStorageMode,
+        driveUrl: String,
+        secret: String,
+        vectorSig: Boolean,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val config by HybridMediaVault.configFlow.collectAsStateWithLifecycle()
 
-    var selectedMode by remember(config.mode) { mutableStateOf(config.mode) }
-    var driveUrlInput by remember(config.driveAppsScriptUrl) { mutableStateOf(config.driveAppsScriptUrl) }
-    var driveSecretInput by remember(config.driveSecretToken) { mutableStateOf(config.driveSecretToken) }
-    var vectorSigEnabled by remember(config.vectorSignatureEnabled) { mutableStateOf(config.vectorSignatureEnabled) }
+    var selectedMode by remember(
+        config.mode,
+        config.workspaceScopeId,
+        config.isBuiltInMasterDefaultEligible,
+        config.isSyncedFromCloud
+    ) { mutableStateOf(config.mode) }
+    var driveUrlInput by remember(
+        config.driveAppsScriptUrl,
+        config.workspaceScopeId,
+        config.isBuiltInMasterDefaultEligible,
+        config.isSyncedFromCloud
+    ) { mutableStateOf(config.driveAppsScriptUrl) }
+    var driveSecretInput by remember(
+        config.driveSecretToken,
+        config.workspaceScopeId,
+        config.isBuiltInMasterDefaultEligible,
+        config.isSyncedFromCloud
+    ) { mutableStateOf(config.driveSecretToken) }
+    var vectorSigEnabled by remember(
+        config.vectorSignatureEnabled,
+        config.workspaceScopeId,
+        config.isSyncedFromCloud
+    ) { mutableStateOf(config.vectorSignatureEnabled) }
     var stats by remember { mutableStateOf(HybridVaultStats()) }
     var statsRefreshTick by remember { mutableIntStateOf(0) }
 
+    var isExpanded by remember { mutableStateOf(false) }
+    var isSavingToCloud by remember { mutableStateOf(false) }
     var isTestingDrive by remember { mutableStateOf(false) }
     var isFlushingDrive by remember { mutableStateOf(false) }
     var isExportingZip by remember { mutableStateOf(false) }
@@ -98,10 +127,44 @@ fun HybridMediaVaultSettingsCard(
     var showGuide by remember { mutableStateOf(false) }
     var driveStatusBanner by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            HybridMediaVault.initialize(context)
+    fun persistConfig(
+        mode: HybridMediaStorageMode,
+        url: String,
+        secret: String,
+        vectorSig: Boolean,
+        localSuccessMessage: String
+    ) {
+        val localRes = HybridMediaVault.saveConfig(
+            context = context,
+            mode = mode,
+            driveAppsScriptUrl = url,
+            driveSecretToken = secret,
+            vectorSignatureEnabled = vectorSig,
+            syncedFromCloud = canPersistToCloud && onSaveToCloud != null
+        )
+        localRes.onSuccess { saved ->
+            if (canPersistToCloud && onSaveToCloud != null) {
+                isSavingToCloud = true
+                onSaveToCloud(
+                    saved.mode,
+                    saved.driveAppsScriptUrl,
+                    saved.driveSecretToken,
+                    saved.vectorSignatureEnabled
+                ) { ok, cloudMsg ->
+                    isSavingToCloud = false
+                    driveStatusBanner = cloudMsg
+                    onMessage(if (ok) cloudMsg else "$localSuccessMessage ($cloudMsg)")
+                }
+            } else {
+                driveStatusBanner = localSuccessMessage
+                onMessage(localSuccessMessage)
+            }
+        }.onFailure { err ->
+            onMessage(err.localizedMessage ?: "URL tidak valid.")
         }
+    }
+
+    LaunchedEffect(config.workspaceScopeId) {
         statsRefreshTick++
     }
 
@@ -154,13 +217,15 @@ fun HybridMediaVaultSettingsCard(
             .fillMaxWidth()
             .testTag("hybrid_media_vault_settings_card")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Header + Status Badge
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Dropdown Header (collapsed by default so Settings stays clean & scannable)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .clickable { isExpanded = !isExpanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .testTag("hybrid_media_vault_dropdown_header"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -187,64 +252,91 @@ fun HybridMediaVaultSettingsCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "0% File Media di Firestore • Hemat Kuota 99,9%",
+                            text = if (config.isDriveSyncReady) {
+                                "Aktif Otomatis • Google Drive 15 GB (${stats.totalFileCount} file)"
+                            } else {
+                                "0% File Media di Firestore • ${stats.totalFileCount} file lokal"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Surface(
-                    color = if (config.isZeroCloudMedia) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    shape = RoundedCornerShape(999.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = when {
-                            config.isDriveSyncReady -> "Hybrid Drive"
-                            config.isZeroCloudMedia -> "Lokal WebP"
-                            else -> "Klasik"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                    Surface(
                         color = if (config.isZeroCloudMedia) {
-                            MaterialTheme.colorScheme.onTertiaryContainer
+                            MaterialTheme.colorScheme.tertiaryContainer
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.surfaceContainerHighest
                         },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                config.isDriveSyncReady -> "Drive Aktif"
+                                config.isZeroCloudMedia -> "Lokal WebP"
+                                else -> "Klasik"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (config.isZeroCloudMedia) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (isExpanded) "Tutup Brankas Media Hybrid" else "Buka Brankas Media Hybrid",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
 
-            // Live Vault Telemetry Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VaultStatChip(
-                    label = "Media di HP",
-                    value = "${stats.totalFileCount} file",
-                    subValue = formatBytesCompact(stats.totalLocalBytes),
-                    modifier = Modifier.weight(1f)
-                )
-                VaultStatChip(
-                    label = "Hemat Cloud",
-                    value = formatBytesCompact(stats.estimatedFirestoreSavedBytes),
-                    subValue = "0% Base64 baru",
-                    modifier = Modifier.weight(1f)
-                )
-                VaultStatChip(
-                    label = "TTD Vektor",
-                    value = if (vectorSigEnabled) "Aktif" else "PNG",
-                    subValue = if (vectorSigEnabled) "~1–2 KB" else "~45 KB",
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    // Live Vault Telemetry Strip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VaultStatChip(
+                            label = "Media di HP",
+                            value = "${stats.totalFileCount} file",
+                            subValue = formatBytesCompact(stats.totalLocalBytes),
+                            modifier = Modifier.weight(1f)
+                        )
+                        VaultStatChip(
+                            label = "Hemat Cloud",
+                            value = formatBytesCompact(stats.estimatedFirestoreSavedBytes),
+                            subValue = "0% Base64 baru",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VaultStatChip(
+                            label = "TTD Vektor",
+                            value = if (vectorSigEnabled) "Aktif" else "PNG",
+                            subValue = if (vectorSigEnabled) "~1–2 KB" else "~45 KB",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             // Mode Selection Cards (Lokal HP vs Hybrid Google Drive 15 GB)
             Text(
@@ -261,15 +353,13 @@ fun HybridMediaVaultSettingsCard(
                 testTag = "hybrid_mode_local_only_card",
                 onClick = {
                     selectedMode = HybridMediaStorageMode.LOCAL_ONLY
-                    HybridMediaVault.saveConfig(
-                        context = context,
+                    persistConfig(
                         mode = HybridMediaStorageMode.LOCAL_ONLY,
-                        driveAppsScriptUrl = driveUrlInput,
-                        driveSecretToken = driveSecretInput,
-                        vectorSignatureEnabled = vectorSigEnabled
-                    ).onSuccess {
-                        onMessage("Mode Lokal HP (0% Cloud Media) diaktifkan.")
-                    }
+                        url = driveUrlInput,
+                        secret = driveSecretInput,
+                        vectorSig = vectorSigEnabled,
+                        localSuccessMessage = "Mode Lokal HP (0% Cloud Media) diaktifkan."
+                    )
                 }
             )
 
@@ -282,12 +372,12 @@ fun HybridMediaVaultSettingsCard(
                 onClick = {
                     selectedMode = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE
                     if (HybridMediaVault.isValidAppsScriptUrl(driveUrlInput)) {
-                        HybridMediaVault.saveConfig(
-                            context = context,
+                        persistConfig(
                             mode = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE,
-                            driveAppsScriptUrl = driveUrlInput,
-                            driveSecretToken = driveSecretInput,
-                            vectorSignatureEnabled = vectorSigEnabled
+                            url = driveUrlInput,
+                            secret = driveSecretInput,
+                            vectorSig = vectorSigEnabled,
+                            localSuccessMessage = "Mode Hybrid Google Drive diaktifkan."
                         )
                     }
                 }
@@ -329,16 +419,16 @@ fun HybridMediaVaultSettingsCard(
                         checked = vectorSigEnabled,
                         onCheckedChange = { checked ->
                             vectorSigEnabled = checked
-                            HybridMediaVault.saveConfig(
-                                context = context,
+                            persistConfig(
                                 mode = selectedMode,
-                                driveAppsScriptUrl = driveUrlInput,
-                                driveSecretToken = driveSecretInput,
-                                vectorSignatureEnabled = checked
-                            )
-                            onMessage(
-                                if (checked) "Tanda Tangan Vektor aktif (~96% lebih hemat)."
-                                else "Tanda Tangan Vektor dinonaktifkan."
+                                url = driveUrlInput,
+                                secret = driveSecretInput,
+                                vectorSig = checked,
+                                localSuccessMessage = if (checked) {
+                                    "Tanda Tangan Vektor aktif (~96% lebih hemat)."
+                                } else {
+                                    "Tanda Tangan Vektor dinonaktifkan."
+                                }
                             )
                         },
                         modifier = Modifier.testTag("vector_signature_switch")
@@ -359,12 +449,28 @@ fun HybridMediaVaultSettingsCard(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Jembatan Google Drive (Apps Script Gratis 15 GB)",
+                            text = when {
+                                config.isBuiltInMasterDefaultEligible ->
+                                    "Jembatan Google Drive (Terpasang Otomatis • Super User Utama & Tim)"
+                                config.isSyncedFromCloud && config.isDriveSyncReady ->
+                                    "Jembatan Google Drive (Tersimpan di Database Cloud)"
+                                else ->
+                                    "Jembatan Google Drive (Apps Script Gratis 15 GB)"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tempel URL Web App Google Apps Script Anda agar foto/video otomatis tersimpan di folder BukuKredit_Media_Vault di Google Drive.",
+                            text = when {
+                                config.isBuiltInMasterDefaultEligible ->
+                                    "URL Google Drive tertanam otomatis untuk Super User Utama beserta seluruh akun User dan Kolektor di bawahnya."
+                                config.isSyncedFromCloud && config.isDriveSyncReady && !canPersistToCloud ->
+                                    "URL Google Drive ini disinkronkan otomatis dari database Super User Anda sehingga langsung aktif tanpa pengaturan ulang."
+                                canPersistToCloud ->
+                                    "Tempel URL Web App Google Apps Script Anda lalu klik Simpan. URL otomatis disimpan ke database Cloud agar langsung bekerja saat install ulang, update, atau login User/Kolektor Anda."
+                                else ->
+                                    "Tempel URL Web App Google Apps Script milik Anda sendiri agar foto/video tersimpan di folder BukuKredit_Media_Vault di Google Drive pribadi Anda."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -434,28 +540,31 @@ fun HybridMediaVaultSettingsCard(
                                         onMessage("Isi URL Web App Google Apps Script terlebih dahulu.")
                                         return@Button
                                     }
-                                    HybridMediaVault.saveConfig(
-                                        context = context,
+                                    persistConfig(
                                         mode = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE,
-                                        driveAppsScriptUrl = driveUrlInput,
-                                        driveSecretToken = driveSecretInput,
-                                        vectorSignatureEnabled = vectorSigEnabled
-                                    ).onSuccess {
-                                        driveStatusBanner = "Konfigurasi Google Drive tersimpan & aktif."
-                                        onMessage("Mode Hybrid Google Drive berhasil disimpan.")
-                                    }.onFailure { err ->
-                                        onMessage(err.localizedMessage ?: "URL tidak valid.")
-                                    }
+                                        url = driveUrlInput,
+                                        secret = driveSecretInput,
+                                        vectorSig = vectorSigEnabled,
+                                        localSuccessMessage = "Konfigurasi Google Drive tersimpan & aktif."
+                                    )
                                 },
-                                enabled = isDriveUrlValid && driveUrlInput.isNotBlank(),
+                                enabled = !isSavingToCloud && isDriveUrlValid && driveUrlInput.isNotBlank(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("hybrid_drive_save_button")
                             ) {
-                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                if (isSavingToCloud) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Simpan", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (canPersistToCloud) "Simpan Cloud" else "Simpan",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             FilledTonalButton(
@@ -545,6 +654,29 @@ fun HybridMediaVaultSettingsCard(
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Salin Kode Apps Script Google Drive (Gratis)")
+                        }
+
+                        if (config.isBuiltInMasterDefaultEligible &&
+                            driveUrlInput.trim() != HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    driveUrlInput = HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL
+                                    persistConfig(
+                                        mode = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE,
+                                        url = HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL,
+                                        secret = driveSecretInput,
+                                        vectorSig = vectorSigEnabled,
+                                        localSuccessMessage = "URL Google Drive dikembalikan ke bawaan Super User Utama."
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("hybrid_drive_reset_default_button")
+                            ) {
+                                Text("Kembalikan ke URL Google Drive Bawaan Super User Utama")
+                            }
                         }
 
                         TextButton(
@@ -675,6 +807,8 @@ fun HybridMediaVaultSettingsCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+                }
             }
         }
     }

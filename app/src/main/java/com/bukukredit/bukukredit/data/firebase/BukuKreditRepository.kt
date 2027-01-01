@@ -537,6 +537,7 @@ class BukuKreditRepository(
                         UserProfile(
                             id = workspaceId,
                             userId = workspaceId,
+                            email = cfgSnap.getString("workspaceOwnerEmail").orEmpty().trim().lowercase(),
                             storeName = cfgSnap.getString("storeName").orEmpty().ifBlank { "Usaha Kredit Saya" },
                             storePhone = cfgSnap.getString("storePhone").orEmpty(),
                             storeAddress = cfgSnap.getString("storeAddress").orEmpty(),
@@ -547,7 +548,11 @@ class BukuKreditRepository(
                             defaultRegionCodeForNewData = cfgSnap.getString("defaultRegionCodeForNewData").orEmpty(),
                             kolektorFollowsParentRegion = cfgSnap.getBoolean("kolektorFollowsParentRegion") ?: true,
                             allowSharedUnassignedProducts = cfgSnap.getBoolean("allowSharedUnassignedProducts") ?: false,
-                            strictRegionIsolation = cfgSnap.getBoolean("strictRegionIsolation") ?: true
+                            strictRegionIsolation = cfgSnap.getBoolean("strictRegionIsolation") ?: true,
+                            hybridMediaMode = cfgSnap.getString("hybridMediaMode").orEmpty(),
+                            hybridDriveAppsScriptUrl = cfgSnap.getString("hybridDriveAppsScriptUrl").orEmpty(),
+                            hybridDriveSecretToken = cfgSnap.getString("hybridDriveSecretToken").orEmpty(),
+                            hybridVectorSignatureEnabled = cfgSnap.getBoolean("hybridVectorSignatureEnabled") ?: true
                         )
                     } else null
                     safetyFallbackJob?.cancel()
@@ -859,6 +864,10 @@ class BukuKreditRepository(
             runCatching {
                 val publicRef = db.collection("users").document(workspaceId)
                     .collection("storeConfig").document("public")
+                val ownerEmailClean = (
+                    LocalFirstDeltaSyncEngine.getCachedProfile(workspaceId)?.email?.ifBlank { null }
+                        ?: currentActorEmail()
+                    ).trim().lowercase().take(120)
                 val existingPublic = publicRef.get().await()
                 if (existingPublic.exists()) {
                     val pubUpdates = mutableMapOf<String, Any>(
@@ -867,27 +876,28 @@ class BukuKreditRepository(
                         "storeAddress" to storeAddress.trim().take(200),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (ownerEmailClean.isNotBlank()) pubUpdates["workspaceOwnerEmail"] = ownerEmailClean
                     if (storeLogoBase64 != null) pubUpdates["storeLogoBase64"] = storeLogoBase64.take(220_000)
                     if (receiptFooterNote != null) pubUpdates["receiptFooterNote"] = receiptFooterNote.trim().take(200)
                     publicRef.update(pubUpdates).awaitOfflineSafe()
                 } else {
-                    publicRef.set(
-                        mapOf(
-                            "userId" to workspaceId,
-                            "storeName" to cleanName,
-                            "storePhone" to storePhone.trim().take(30),
-                            "storeAddress" to storeAddress.trim().take(200),
-                            "storeLogoBase64" to storeLogoBase64.orEmpty().take(220_000),
-                            "receiptFooterNote" to (receiptFooterNote?.trim()?.take(200) ?: "Simpan kwitansi ini sebagai bukti sah"),
-                            "agreementTemplate" to "",
-                            "defaultRegionCodeForNewData" to "",
-                            "kolektorFollowsParentRegion" to true,
-                            "allowSharedUnassignedProducts" to false,
-                            "strictRegionIsolation" to true,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).awaitOfflineSafe()
+                    val payload = mutableMapOf<String, Any>(
+                        "userId" to workspaceId,
+                        "storeName" to cleanName,
+                        "storePhone" to storePhone.trim().take(30),
+                        "storeAddress" to storeAddress.trim().take(200),
+                        "storeLogoBase64" to storeLogoBase64.orEmpty().take(220_000),
+                        "receiptFooterNote" to (receiptFooterNote?.trim()?.take(200) ?: "Simpan kwitansi ini sebagai bukti sah"),
+                        "agreementTemplate" to "",
+                        "defaultRegionCodeForNewData" to "",
+                        "kolektorFollowsParentRegion" to true,
+                        "allowSharedUnassignedProducts" to false,
+                        "strictRegionIsolation" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (ownerEmailClean.isNotBlank()) payload["workspaceOwnerEmail"] = ownerEmailClean
+                    publicRef.set(payload).awaitOfflineSafe()
                 }
             }
             Result.success(Unit)
@@ -895,6 +905,204 @@ class BukuKreditRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Persists a workspace Super User's Hybrid Media Vault settings (Google Drive Apps Script URL,
+     * mode, optional secret token, and vector signature toggle) to Firestore both on
+     * `users/{workspaceId}` (so reinstall/update restores automatically) and on
+     * `users/{workspaceId}/storeConfig/public` (so all USER & COLEKTOR members in this workspace
+     * automatically inherit their Super User's Google Drive Apps Script URL).
+     */
+    suspend fun updateHybridMediaVaultConfig(
+        workspaceId: String,
+        ownerEmail: String,
+        modeId: String,
+        driveAppsScriptUrl: String,
+        driveSecretToken: String,
+        vectorSignatureEnabled: Boolean
+    ): Result<Unit> {
+        val path = "users/$workspaceId"
+        return try {
+            requireSignedInUid()
+            require(workspaceId.isNotBlank())
+            val cleanMode = modeId.trim().lowercase()
+            require(cleanMode in setOf("", "local_only", "hybrid_google_drive", "legacy_base64")) {
+                "Mode penyimpanan media tidak valid."
+            }
+            val cleanUrl = driveAppsScriptUrl.trim().take(512)
+            if (cleanUrl.isNotEmpty() && !com.bukukredit.bukukredit.data.local.HybridMediaVault.isValidAppsScriptUrl(cleanUrl)) {
+                return Result.failure(
+                    IllegalArgumentException("URL Google Apps Script tidak valid (harus HTTPS /macros/.../exec)")
+                )
+            }
+            val cleanSecret = driveSecretToken.trim().take(128)
+            val cleanOwnerEmail = ownerEmail.trim().lowercase().take(120)
+
+            val profileDocRef = db.collection("users").document(workspaceId)
+            val profileUpdates = mapOf<String, Any>(
+                "hybridMediaMode" to cleanMode,
+                "hybridDriveAppsScriptUrl" to cleanUrl,
+                "hybridDriveSecretToken" to cleanSecret,
+                "hybridVectorSignatureEnabled" to vectorSignatureEnabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            profileDocRef.update(profileUpdates).awaitOfflineSafe()
+
+            // Mirror to storeConfig/public so all USER & COLEKTOR members inherit it automatically
+            runCatching {
+                val cached = LocalFirstDeltaSyncEngine.getCachedProfile(workspaceId)
+                val publicRef = profileDocRef.collection("storeConfig").document("public")
+                val existingPublic = withTimeoutOrNull(2500L) {
+                    runCatching { publicRef.get().await() }.getOrNull()
+                }
+                if (existingPublic != null && existingPublic.exists()) {
+                    val pubUpdates = mutableMapOf<String, Any>(
+                        "hybridMediaMode" to cleanMode,
+                        "hybridDriveAppsScriptUrl" to cleanUrl,
+                        "hybridDriveSecretToken" to cleanSecret,
+                        "hybridVectorSignatureEnabled" to vectorSignatureEnabled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanOwnerEmail.isNotBlank()) {
+                        pubUpdates["workspaceOwnerEmail"] = cleanOwnerEmail
+                    }
+                    publicRef.update(pubUpdates).awaitOfflineSafe()
+                } else {
+                    val payload = mutableMapOf<String, Any>(
+                        "userId" to workspaceId,
+                        "storeName" to (cached?.storeName?.ifBlank { null } ?: "Usaha Kredit Saya").take(80),
+                        "storePhone" to cached?.storePhone.orEmpty().take(30),
+                        "storeAddress" to cached?.storeAddress.orEmpty().take(200),
+                        "storeLogoBase64" to cached?.storeLogoBase64.orEmpty().take(220_000),
+                        "receiptFooterNote" to (cached?.receiptFooterNote?.ifBlank { null }
+                            ?: "Simpan kwitansi ini sebagai bukti sah").take(200),
+                        "agreementTemplate" to cached?.agreementTemplate.orEmpty().take(5000),
+                        "defaultRegionCodeForNewData" to cached?.defaultRegionCodeForNewData.orEmpty().take(64),
+                        "kolektorFollowsParentRegion" to (cached?.kolektorFollowsParentRegion ?: true),
+                        "allowSharedUnassignedProducts" to (cached?.allowSharedUnassignedProducts ?: false),
+                        "strictRegionIsolation" to (cached?.strictRegionIsolation ?: true),
+                        "hybridMediaMode" to cleanMode,
+                        "hybridDriveAppsScriptUrl" to cleanUrl,
+                        "hybridDriveSecretToken" to cleanSecret,
+                        "hybridVectorSignatureEnabled" to vectorSignatureEnabled,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanOwnerEmail.isNotBlank()) {
+                        payload["workspaceOwnerEmail"] = cleanOwnerEmail
+                    }
+                    publicRef.set(payload).awaitOfflineSafe()
+                }
+            }
+
+            LocalFirstDeltaSyncEngine.getCachedProfile(workspaceId)?.let { cached ->
+                LocalFirstDeltaSyncEngine.putCachedProfile(
+                    workspaceId,
+                    cached.copy(
+                        hybridMediaMode = cleanMode,
+                        hybridDriveAppsScriptUrl = cleanUrl,
+                        hybridDriveSecretToken = cleanSecret,
+                        hybridVectorSignatureEnabled = vectorSignatureEnabled
+                    )
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Ensures `users/{workspaceId}/storeConfig/public` exists and records [ownerEmail] so active
+     * USER & COLEKTOR workspace members always know the workspace owner (e.g., Master Super User
+     * hierarchy inheritance) and receive any cloud-persisted Hybrid Media Apps Script URL.
+     */
+    suspend fun ensureWorkspacePublicStoreConfig(
+        workspaceId: String,
+        ownerEmail: String,
+        profileSnapshot: UserProfile? = null
+    ): Result<Unit> {
+        val path = "users/$workspaceId/storeConfig/public"
+        return try {
+            requireSignedInUid()
+            if (workspaceId.isBlank()) return Result.success(Unit)
+            if (isLocalOfflineOnlySession() || !isEffectivelyOnline()) return Result.success(Unit)
+            val cleanOwner = ownerEmail.trim().lowercase().take(120)
+            if (cleanOwner.isBlank()) return Result.success(Unit)
+
+            val publicRef = db.collection("users").document(workspaceId)
+                .collection("storeConfig").document("public")
+            val snap = withTimeoutOrNull(2500L) {
+                runCatching { publicRef.get().await() }.getOrNull()
+            } ?: return Result.success(Unit)
+
+            val cached = profileSnapshot ?: LocalFirstDeltaSyncEngine.getCachedProfile(workspaceId)
+            val desiredMode = cached?.hybridMediaMode.orEmpty().trim()
+            val desiredUrl = cached?.hybridDriveAppsScriptUrl.orEmpty().trim().take(512)
+            val desiredSecret = cached?.hybridDriveSecretToken.orEmpty().trim().take(128)
+            val desiredVectorSig = cached?.hybridVectorSignatureEnabled ?: true
+
+            if (snap.exists()) {
+                val existingOwner = snap.getString("workspaceOwnerEmail").orEmpty().trim().lowercase()
+                val existingUrl = snap.getString("hybridDriveAppsScriptUrl").orEmpty().trim()
+                val existingMode = snap.getString("hybridMediaMode").orEmpty().trim()
+                val updates = mutableMapOf<String, Any>()
+                if (existingOwner != cleanOwner) {
+                    updates["workspaceOwnerEmail"] = cleanOwner
+                }
+                if (desiredUrl.isNotEmpty() && existingUrl != desiredUrl) {
+                    updates["hybridDriveAppsScriptUrl"] = desiredUrl
+                }
+                if (desiredMode.isNotEmpty() && existingMode != desiredMode) {
+                    updates["hybridMediaMode"] = desiredMode
+                    updates["hybridDriveSecretToken"] = desiredSecret
+                    updates["hybridVectorSignatureEnabled"] = desiredVectorSig
+                }
+                if (updates.isNotEmpty()) {
+                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                    publicRef.update(updates).awaitOfflineSafe()
+                }
+            } else {
+                val payload = mutableMapOf<String, Any>(
+                    "userId" to workspaceId,
+                    "storeName" to (cached?.storeName?.ifBlank { null } ?: "Usaha Kredit Saya").take(80),
+                    "storePhone" to cached?.storePhone.orEmpty().take(30),
+                    "storeAddress" to cached?.storeAddress.orEmpty().take(200),
+                    "storeLogoBase64" to cached?.storeLogoBase64.orEmpty().take(220_000),
+                    "receiptFooterNote" to (cached?.receiptFooterNote?.ifBlank { null }
+                        ?: "Simpan kwitansi ini sebagai bukti sah").take(200),
+                    "agreementTemplate" to cached?.agreementTemplate.orEmpty().take(5000),
+                    "defaultRegionCodeForNewData" to cached?.defaultRegionCodeForNewData.orEmpty().take(64),
+                    "kolektorFollowsParentRegion" to (cached?.kolektorFollowsParentRegion ?: true),
+                    "allowSharedUnassignedProducts" to (cached?.allowSharedUnassignedProducts ?: false),
+                    "strictRegionIsolation" to (cached?.strictRegionIsolation ?: true),
+                    "workspaceOwnerEmail" to cleanOwner,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (desiredMode.isNotEmpty()) {
+                    payload["hybridMediaMode"] = desiredMode
+                }
+                if (desiredUrl.isNotEmpty()) {
+                    payload["hybridDriveAppsScriptUrl"] = desiredUrl
+                }
+                if (desiredSecret.isNotEmpty()) {
+                    payload["hybridDriveSecretToken"] = desiredSecret
+                }
+                payload["hybridVectorSignatureEnabled"] = desiredVectorSig
+                publicRef.set(payload).awaitOfflineSafe()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Non-fatal background sync for member convenience
             Result.failure(e)
         }
     }

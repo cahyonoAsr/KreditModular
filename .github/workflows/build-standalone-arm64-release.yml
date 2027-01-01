@@ -36,7 +36,7 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Xmx5g -XX:MaxMetaspaceSize=1g -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
 jobs:
   build-standalone-arm64-release:
@@ -212,12 +212,16 @@ jobs:
             echo "::error::android.enableResourceOptimizations=true wajib aktif di gradle.properties!"
             exit 1
           fi
+          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
+            echo "::error::Keep rules R8 untuk HybridMediaVault / VectorSignatureCodec wajib ada di app/proguard-rules.pro!"
+            exit 1
+          fi
           bash -n scripts/build-standalone-arm64-release.sh
-          echo "Static security, R8 Full Mode & BYOB parity guard passed."
+          echo "Static security, R8 Full Mode, Hybrid Media Vault & BYOB parity guard passed."
 
       - name: Run Unit Tests
         if: github.event_name != 'workflow_dispatch' || inputs.run_unit_tests == true
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --console=plain --stacktrace
 
       - name: Build & Verify Standalone Release APK (arm64-v8a + R8)
         env:

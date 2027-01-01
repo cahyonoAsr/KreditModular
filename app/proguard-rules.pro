@@ -125,14 +125,21 @@
 -keep class com.bukukredit.bukukredit.data.firebase.FirebaseRealtimeSyncMonitor { *; }
 -keep class com.bukukredit.bukukredit.data.firebase.SyncConnectionState { *; }
 -keep class com.bukukredit.bukukredit.service.MasterEmailAlertForwarder { *; }
+-keep class com.bukukredit.bukukredit.service.MasterEmailAlertForwarder$** { *; }
+-keep class com.bukukredit.bukukredit.service.SuperUserNotificationStateStore { *; }
+-keep class com.bukukredit.bukukredit.service.SuperUserNotificationStateStore$** { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridMediaStorageMode { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridMediaConfig { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridVaultStats { *; }
 -keep class com.bukukredit.bukukredit.data.local.VaultZipTransferResult { *; }
 -keep class com.bukukredit.bukukredit.data.local.DriveFlushReport { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridMediaVault { *; }
+-keep class com.bukukredit.bukukredit.data.local.HybridMediaVault$** { *; }
+-keep class com.bukukredit.bukukredit.data.local.LocalMediaOffloadStore { *; }
+-keep class com.bukukredit.bukukredit.data.local.PaidOffContractArchiver { *; }
+-keep class com.bukukredit.bukukredit.data.local.PaidOffContractArchiver$** { *; }
 -keep class com.bukukredit.bukukredit.util.VectorSignatureCodec { *; }
--keep class com.bukukredit.bukukredit.util.VectorSignatureCodec$ParsedVectorSignature { *; }
+-keep class com.bukukredit.bukukredit.util.VectorSignatureCodec$** { *; }
 
 # Strip verbose Kotlin runtime parameter null-check strings in Release/R8 builds to reduce DEX size & leak surface
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {
