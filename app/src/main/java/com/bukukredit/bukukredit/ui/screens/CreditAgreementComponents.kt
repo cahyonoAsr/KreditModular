@@ -1067,6 +1067,19 @@ fun CreditAgreementTabContent(
                             )
                         }
                         isGeneratingPdf = false
+                        if (com.bukukredit.bukukredit.data.local.HybridMediaVault.currentConfig().isDriveSyncReady) {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    com.bukukredit.bukukredit.data.local.HybridMediaVault.storeAgreementPdf(
+                                        context = context,
+                                        pdfBytes = pdfBytes,
+                                        suggestedFileName = fileName,
+                                        customerName = effectiveCredit.customerName,
+                                        contractId = effectiveCredit.id
+                                    )
+                                }
+                            }
+                        }
                         CreditAgreementPdfGenerator.sharePdf(context, fileName, pdfBytes)
                             .onFailure { onMessage("Gagal membagikan PDF: ${it.localizedMessage}") }
                     }

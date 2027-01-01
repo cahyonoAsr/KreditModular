@@ -999,6 +999,8 @@ fun CreateCreditDialog(
                     testTagPrefix = "credit_handover_photo",
                     maxDimensionPx = 800,
                     maxBase64Chars = 240_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.CREDIT_HANDOVER,
+                    driveLabelHint = liveSelectedCustomer?.name.orEmpty(),
                     requiredHint = if (isHutang) {
                         "Ambil foto serah terima dana pinjaman bersama debitur"
                     } else {

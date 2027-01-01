@@ -2282,6 +2282,13 @@ fun BukuKreditWorkspace(
                 )
                 val fileName = CreditAgreementPdfGenerator.buildSuggestedFileName(effectiveContract)
                 sdCardManager.saveAgreementPdf(fileName, pdfBytes)
+                com.bukukredit.bukukredit.data.local.HybridMediaVault.storeAgreementPdf(
+                    context = context,
+                    pdfBytes = pdfBytes,
+                    suggestedFileName = fileName,
+                    customerName = effectiveContract.customerName,
+                    contractId = effectiveContract.id
+                )
             }
         }
         viewModel.clearLastCreatedCreditForPdf()
@@ -3051,12 +3058,39 @@ fun BukuKreditWorkspace(
                                             },
                                             onSaveAgreementPdf = { fileName, pdfBytes ->
                                                 coroutineScope.launch {
-                                                    sdCardManager.saveAgreementPdf(fileName, pdfBytes)
+                                                    val localResult = sdCardManager.saveAgreementPdf(fileName, pdfBytes)
+                                                    val driveResult = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            com.bukukredit.bukukredit.data.local.HybridMediaVault.storeAgreementPdf(
+                                                                context = context,
+                                                                pdfBytes = pdfBytes,
+                                                                suggestedFileName = fileName
+                                                            )
+                                                        }.getOrNull()
+                                                    }
+                                                    val driveSuffix = when {
+                                                        driveResult?.uploadedToDrive == true ->
+                                                            " • Diunggah ke Drive (${driveResult.driveFolderPath})"
+                                                        driveResult?.queuedOffline == true ->
+                                                            " • Masuk antrean Google Drive (offline)"
+                                                        else -> ""
+                                                    }
+                                                    localResult
                                                         .onSuccess { saved ->
-                                                            viewModel.postMessage("PDF Perjanjian disimpan: ${saved.name} (${saved.locationLabel})")
+                                                            viewModel.postMessage(
+                                                                "PDF Perjanjian disimpan: ${saved.name} (${saved.locationLabel})$driveSuffix"
+                                                            )
                                                         }
                                                         .onFailure { err ->
-                                                            viewModel.postMessage(err.localizedMessage ?: "Gagal menyimpan PDF ke folder backup")
+                                                            if (driveResult?.uploadedToDrive == true) {
+                                                                viewModel.postMessage(
+                                                                    "PDF diunggah ke Google Drive (${driveResult.driveFolderPath}/${driveResult.driveFileName})"
+                                                                )
+                                                            } else {
+                                                                viewModel.postMessage(
+                                                                    err.localizedMessage ?: "Gagal menyimpan PDF ke folder backup"
+                                                                )
+                                                            }
                                                         }
                                                 }
                                             },

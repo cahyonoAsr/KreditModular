@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory
 import com.bukukredit.bukukredit.data.local.HybridMediaVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -320,7 +321,9 @@ object CustomerMediaUtils {
         uri: Uri,
         maxDimensionPx: Int,
         initialQuality: Int,
-        maxBase64Chars: Int
+        maxBase64Chars: Int,
+        driveFolderCategory: HybridDriveFolderCategory = HybridDriveFolderCategory.GENERAL,
+        driveLabelHint: String = ""
     ): String? {
         return try {
             val resolver = context.contentResolver
@@ -391,7 +394,9 @@ object CustomerMediaUtils {
                     context = context,
                     bytes = webpBytes,
                     extension = "webp",
-                    mimeType = "image/webp"
+                    mimeType = "image/webp",
+                    folderCategory = driveFolderCategory,
+                    labelHint = driveLabelHint
                 )
                 imageBitmapCache.put(cacheKeyFor(pointerRef), scaledBitmap.asImageBitmap())
                 return pointerRef
@@ -757,7 +762,9 @@ object CustomerMediaUtils {
                             context = context,
                             bytes = thumbBytes,
                             extension = "webp",
-                            mimeType = "image/webp"
+                            mimeType = "image/webp",
+                            folderCategory = HybridDriveFolderCategory.CHAT_PHOTO,
+                            labelHint = "thumb"
                         )
                         imageBitmapCache.put(cacheKeyFor(thumbRefOrBase64), scaled.asImageBitmap())
                     } else {
@@ -780,7 +787,9 @@ object CustomerMediaUtils {
                     context = context,
                     bytes = bytes,
                     extension = "mp4",
-                    mimeType = "video/mp4"
+                    mimeType = "video/mp4",
+                    folderCategory = HybridDriveFolderCategory.CHAT_VIDEO,
+                    labelHint = displayName.substringBeforeLast('.')
                 )
                 return Result.success(
                     EncodedChatVideo(

@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -121,9 +123,11 @@ fun HybridMediaVaultSettingsCard(
     var isExpanded by remember { mutableStateOf(false) }
     var isSavingToCloud by remember { mutableStateOf(false) }
     var isTestingDrive by remember { mutableStateOf(false) }
+    var isInitializingFolders by remember { mutableStateOf(false) }
     var isFlushingDrive by remember { mutableStateOf(false) }
     var isExportingZip by remember { mutableStateOf(false) }
     var isImportingZip by remember { mutableStateOf(false) }
+    var showFolderTree by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
     var driveStatusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -317,9 +321,13 @@ fun HybridMediaVaultSettingsCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         VaultStatChip(
-                            label = "Media di HP",
+                            label = "Media & PDF",
                             value = "${stats.totalFileCount} file",
-                            subValue = formatBytesCompact(stats.totalLocalBytes),
+                            subValue = if (stats.pdfFileCount > 0) {
+                                "${stats.pdfFileCount} PDF • ${formatBytesCompact(stats.totalLocalBytes)}"
+                            } else {
+                                formatBytesCompact(stats.totalLocalBytes)
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         VaultStatChip(
@@ -463,13 +471,13 @@ fun HybridMediaVaultSettingsCard(
                         Text(
                             text = when {
                                 config.isBuiltInMasterDefaultEligible ->
-                                    "URL Google Drive tertanam otomatis untuk Super User Utama beserta seluruh akun User dan Kolektor di bawahnya."
+                                    "URL Google Drive tertanam otomatis untuk Super User Utama beserta seluruh akun User & Kolektor di bawahnya. Foto dan PDF perjanjian kredit otomatis tertata rapi ke dalam folder kategori."
                                 config.isSyncedFromCloud && config.isDriveSyncReady && !canPersistToCloud ->
-                                    "URL Google Drive ini disinkronkan otomatis dari database Super User Anda sehingga langsung aktif tanpa pengaturan ulang."
+                                    "URL Google Drive ini disinkronkan otomatis dari database Super User Anda sehingga foto & PDF kredit langsung masuk folder rapi tanpa pengaturan ulang."
                                 canPersistToCloud ->
-                                    "Tempel URL Web App Google Apps Script Anda lalu klik Simpan. URL otomatis disimpan ke database Cloud agar langsung bekerja saat install ulang, update, atau login User/Kolektor Anda."
+                                    "Tempel URL Web App Google Apps Script Anda lalu klik Simpan. URL disimpan ke Cloud dan foto serta PDF perjanjian kredit otomatis masuk ke struktur folder rapi di Google Drive."
                                 else ->
-                                    "Tempel URL Web App Google Apps Script milik Anda sendiri agar foto/video tersimpan di folder BukuKredit_Media_Vault di Google Drive pribadi Anda."
+                                    "Tempel URL Web App Google Apps Script milik Anda sendiri agar foto, video, dan PDF kredit tersimpan rapi di folder BukuKredit_Media_Vault di Google Drive pribadi Anda."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -603,6 +611,94 @@ fun HybridMediaVaultSettingsCard(
                             }
                         }
 
+                        // Buat / Verifikasi Struktur Folder Otomatis di Google Drive
+                        FilledTonalButton(
+                            onClick = {
+                                scope.launch {
+                                    isInitializingFolders = true
+                                    driveStatusBanner = null
+                                    val res = HybridMediaVault.ensureDriveFolderStructure(
+                                        scriptUrl = driveUrlInput,
+                                        secret = driveSecretInput
+                                    )
+                                    isInitializingFolders = false
+                                    res.onSuccess { okMsg ->
+                                        driveStatusBanner = okMsg
+                                        onMessage(okMsg)
+                                    }.onFailure { err ->
+                                        val errMsg = err.localizedMessage ?: "Gagal membuat struktur folder Google Drive."
+                                        driveStatusBanner = errMsg
+                                        onMessage(errMsg)
+                                    }
+                                }
+                            },
+                            enabled = !isInitializingFolders && isDriveUrlValid && driveUrlInput.isNotBlank(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("hybrid_drive_init_folders_button")
+                        ) {
+                            if (isInitializingFolders) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Buat / Cek Struktur Folder Drive (Foto & PDF)")
+                        }
+
+                        // Dropdown Preview Struktur Folder Google Drive
+                        TextButton(
+                            onClick = { showFolderTree = !showFolderTree },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("hybrid_drive_folder_tree_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (showFolderTree) "Sembunyikan Struktur Folder Drive" else "Lihat Struktur Folder Otomatis di Drive"
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showFolderTree) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Struktur di Google Drive / ${HybridMediaVault.ROOT_DRIVE_FOLDER_NAME}/",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text("• 01_PDF_Perjanjian_Kredit/YYYY-MM/ (PDF akad kredit)", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 02_Foto_Pelanggan/Wajah & KTP/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 03_Foto_Kredit_Serah_Terima/YYYY-MM/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 04_Foto_Setoran_dan_Bukti_Bayar/YYYY-MM/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 05_Foto_Produk_dan_Usaha/Produk & Logo_Usaha/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 06_Foto_Staf_dan_Kolektor/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 07_Foto_Pelanggan_Macet/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 08_Media_Chat/Foto & Video/", style = MaterialTheme.typography.bodySmall)
+                                    Text("• 09_Tanda_Tangan/", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = "Folder yang belum ada otomatis dibuatkan saat unggah foto/PDF atau saat menekan tombol Buat / Cek Struktur Folder di atas.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+
                         if (stats.pendingDriveUploads > 0) {
                             FilledTonalButton(
                                 onClick = {
@@ -612,9 +708,9 @@ fun HybridMediaVaultSettingsCard(
                                         isFlushingDrive = false
                                         statsRefreshTick++
                                         val msg = if (report.uploadedCount > 0) {
-                                            "Berhasil menyinkronkan ${report.uploadedCount} media ke Google Drive (sisa ${report.remainingCount})."
+                                            "Berhasil menyinkronkan ${report.uploadedCount} file media/PDF ke Google Drive (sisa ${report.remainingCount})."
                                         } else {
-                                            report.lastError ?: "Belum ada media antrean yang berhasil diunggah."
+                                            report.lastError ?: "Belum ada file antrean yang berhasil diunggah."
                                         }
                                         onMessage(msg)
                                     }
@@ -640,11 +736,11 @@ fun HybridMediaVaultSettingsCard(
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 cm?.setPrimaryClip(
                                     ClipData.newPlainText(
-                                        "BukuKredit_Drive_Media_Script",
+                                        "BukuKredit_Drive_Media_Script_v2",
                                         HybridMediaVault.GOOGLE_DRIVE_MEDIA_APPS_SCRIPT_TEMPLATE
                                     )
                                 )
-                                onMessage("Kode Google Apps Script Drive (15 GB Gratis) berhasil disalin.")
+                                onMessage("Kode Google Apps Script Drive v2 (Foto + PDF + Folder Otomatis) berhasil disalin.")
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -653,7 +749,7 @@ fun HybridMediaVaultSettingsCard(
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Salin Kode Apps Script Google Drive (Gratis)")
+                            Text("Salin Kode Apps Script Drive v2 (Foto & PDF)")
                         }
 
                         if (config.isBuiltInMasterDefaultEligible &&
@@ -692,7 +788,7 @@ fun HybridMediaVaultSettingsCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (showGuide) "Sembunyikan Panduan Pasang" else "Lihat Panduan Pasang Google Drive (4 Langkah)")
+                            Text(if (showGuide) "Sembunyikan Panduan Pasang" else "Lihat Panduan Pasang / Update Script Drive")
                         }
 
                         AnimatedVisibility(visible = showGuide) {
@@ -706,14 +802,14 @@ fun HybridMediaVaultSettingsCard(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "Cara Aktifkan Google Drive 15 GB Gratis:",
+                                        text = "Cara Aktifkan / Update Script Google Drive v2:",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text("1. Klik \"Salin Kode Apps Script Google Drive\" di atas.", style = MaterialTheme.typography.bodySmall)
-                                    Text("2. Buka script.google.com → Project Baru → tempel kode & simpan.", style = MaterialTheme.typography.bodySmall)
-                                    Text("3. Klik Deploy → New deployment → Web app → Execute as: Me → Who has access: Anyone.", style = MaterialTheme.typography.bodySmall)
-                                    Text("4. Salin URL /exec, tempel di kolom atas, klik Simpan lalu Tes Drive.", style = MaterialTheme.typography.bodySmall)
+                                    Text("1. Klik \"Salin Kode Apps Script Drive v2\" di atas.", style = MaterialTheme.typography.bodySmall)
+                                    Text("2. Buka script.google.com → buka project lama (atau Project Baru) → ganti semua kode & Simpan.", style = MaterialTheme.typography.bodySmall)
+                                    Text("3. Untuk update tanpa ubah URL: klik Deploy → Manage deployments → ikon Pensil (Edit) → Version: New version → Deploy.", style = MaterialTheme.typography.bodySmall)
+                                    Text("4. Untuk pasang baru: Deploy → New deployment → Web app → Execute as: Me → Who has access: Anyone → tempel URL /exec lalu klik Simpan & Buat Folder Drive.", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }

@@ -1057,7 +1057,9 @@ private fun ReportBadDebtCustomerDialog(
                         uri = uri,
                         maxDimensionPx = 320,
                         initialQuality = 56,
-                        maxBase64Chars = 28_000
+                        maxBase64Chars = 28_000,
+                        driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.BAD_DEBT,
+                        driveLabelHint = "wajah"
                     )
                 }
                 if (!encoded.isNullOrBlank()) facePhotoBase64 = encoded
@@ -1074,7 +1076,9 @@ private fun ReportBadDebtCustomerDialog(
                         uri = uri,
                         maxDimensionPx = 640,
                         initialQuality = 80,
-                        maxBase64Chars = 190_000
+                        maxBase64Chars = 190_000,
+                        driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.BAD_DEBT,
+                        driveLabelHint = "ktp"
                     )
                 }
                 if (!encoded.isNullOrBlank()) ktpPhotoBase64 = encoded

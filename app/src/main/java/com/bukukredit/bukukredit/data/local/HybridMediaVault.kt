@@ -23,7 +23,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -77,14 +80,71 @@ data class HybridMediaConfig(
             HybridMediaVault.isValidAppsScriptUrl(driveAppsScriptUrl)
 }
 
+/**
+ * Struktur folder otomatis di dalam `BukuKredit_Media_Vault` di Google Drive
+ * agar PDF Perjanjian Kredit, Foto Pelanggan, KTP, Serah Terima, Bukti Bayar,
+ * dan Media lainnya sangat mudah dicari dan selalu rapi.
+ */
+enum class HybridDriveFolderCategory(
+    val baseFolderPath: String,
+    val filePrefix: String,
+    val includeYearMonthSubfolder: Boolean,
+    val displayLabelId: String
+) {
+    PDF_AGREEMENT("01_PDF_Perjanjian_Kredit", "Perjanjian_Kredit", true, "PDF Perjanjian Kredit"),
+    CUSTOMER_FACE("02_Foto_Pelanggan/Wajah", "foto_wajah", false, "Foto Wajah Pelanggan"),
+    CUSTOMER_KTP("02_Foto_Pelanggan/KTP", "foto_ktp", false, "Foto KTP Pelanggan"),
+    CREDIT_HANDOVER("03_Foto_Kredit_Serah_Terima", "serah_terima", true, "Foto Serah Terima Kredit"),
+    PAYMENT_AND_REMITTANCE("04_Foto_Setoran_dan_Bukti_Bayar", "bukti_bayar", true, "Foto Setoran & Bukti Bayar"),
+    PRODUCT_CATALOG("05_Foto_Produk_dan_Usaha/Produk", "foto_produk", false, "Foto Produk Katalog"),
+    STORE_LOGO("05_Foto_Produk_dan_Usaha/Logo_Usaha", "logo_usaha", false, "Logo Usaha"),
+    STAFF_PROFILE("06_Foto_Staf_dan_Kolektor", "foto_staf", false, "Foto Staf & Kolektor"),
+    BAD_DEBT("07_Foto_Pelanggan_Macet", "pelanggan_macet", false, "Foto Pelanggan Macet"),
+    CHAT_PHOTO("08_Media_Chat/Foto", "chat_foto", false, "Foto Chat"),
+    CHAT_VIDEO("08_Media_Chat/Video", "chat_video", false, "Video Chat"),
+    SIGNATURE("09_Tanda_Tangan", "ttd", false, "Foto Tanda Tangan"),
+    GENERAL("99_Lainnya", "media", false, "Media Lainnya");
+
+    companion object {
+        fun inferFromTagPrefix(tagPrefix: String): HybridDriveFolderCategory {
+            val lower = tagPrefix.lowercase(Locale.ROOT)
+            return when {
+                lower.contains("handover") -> CREDIT_HANDOVER
+                lower.contains("product") -> PRODUCT_CATALOG
+                lower.contains("store_logo") || lower.contains("logo") -> STORE_LOGO
+                lower.contains("remittance") || lower.contains("qris") ||
+                    lower.contains("renewal") || lower.contains("proof") -> PAYMENT_AND_REMITTANCE
+                lower.contains("staff") || lower.contains("own_") -> STAFF_PROFILE
+                lower.contains("bad_debt") -> BAD_DEBT
+                lower.contains("ktp") -> CUSTOMER_KTP
+                lower.contains("face") -> CUSTOMER_FACE
+                lower.contains("sig") -> SIGNATURE
+                else -> GENERAL
+            }
+        }
+    }
+}
+
+data class PdfDriveStoreResult(
+    val localFileName: String,
+    val driveFileName: String,
+    val driveFolderPath: String,
+    val driveFileId: String? = null,
+    val pointerRef: String,
+    val uploadedToDrive: Boolean = false,
+    val queuedOffline: Boolean = false,
+    val errorMessage: String? = null
+)
+
 data class HybridVaultStats(
     val imageFileCount: Int = 0,
     val videoFileCount: Int = 0,
+    val pdfFileCount: Int = 0,
     val totalLocalBytes: Long = 0L,
     val estimatedFirestoreSavedBytes: Long = 0L,
     val pendingDriveUploads: Int = 0
 ) {
-    val totalFileCount: Int get() = imageFileCount + videoFileCount
+    val totalFileCount: Int get() = imageFileCount + videoFileCount + pdfFileCount
 }
 
 data class VaultZipTransferResult(
@@ -131,11 +191,34 @@ object HybridMediaVault {
     private const val LEGACY_OFFLOAD_DIR_NAME = "media_offload"
     private const val PENDING_QUEUE_FILE = "pending_drive_uploads.json"
 
+    const val ROOT_DRIVE_FOLDER_NAME = "BukuKredit_Media_Vault"
+
+    /**
+     * Daftar struktur folder baku yang dibuat otomatis di Google Drive
+     * agar PDF perjanjian kredit dan seluruh foto sangat mudah dicari.
+     */
+    val DEFAULT_DRIVE_FOLDER_TREE: List<String> = listOf(
+        "01_PDF_Perjanjian_Kredit",
+        "02_Foto_Pelanggan/Wajah",
+        "02_Foto_Pelanggan/KTP",
+        "03_Foto_Kredit_Serah_Terima",
+        "04_Foto_Setoran_dan_Bukti_Bayar",
+        "05_Foto_Produk_dan_Usaha/Produk",
+        "05_Foto_Produk_dan_Usaha/Logo_Usaha",
+        "06_Foto_Staf_dan_Kolektor",
+        "07_Foto_Pelanggan_Macet",
+        "08_Media_Chat/Foto",
+        "08_Media_Chat/Video",
+        "09_Tanda_Tangan"
+    )
+
     private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 20_000
+    private const val READ_TIMEOUT_MS = 25_000
     private const val MAX_REDIRECT_HOPS = 5
     private const val MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024 // 12 MB safety cap
     private const val MAX_ZIP_ENTRY_BYTES = 15 * 1024 * 1024
+    private const val MAX_ZIP_TOTAL_BYTES = 120L * 1024L * 1024L
+    private const val MAX_ZIP_ENTRIES = 600
 
     private val ALLOWED_SCRIPT_HOSTS = setOf(
         "script.google.com",
@@ -537,8 +620,101 @@ object HybridMediaVault {
         return name
             .substringAfterLast('/')
             .substringAfterLast('\\')
-            .replace(Regex("[^a-zA-Z0-9._-]"), "")
-            .take(80)
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .take(100)
+    }
+
+    /**
+     * Sanitizes a nested Google Drive folder path (e.g. `01_PDF_Perjanjian_Kredit/2026-12`),
+     * rejecting traversal segments (`..`, `.`) and unsafe characters.
+     */
+    fun sanitizeFolderPath(rawPath: String?): String {
+        if (rawPath.isNullOrBlank()) return ""
+        val segments = rawPath
+            .replace('\\', '/')
+            .split('/')
+            .mapNotNull { seg ->
+                val trimmed = seg.trim()
+                if (trimmed.isEmpty() || trimmed == "." || trimmed == ".." || trimmed.contains("..")) {
+                    null
+                } else {
+                    trimmed
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        .replace(Regex("_+"), "_")
+                        .trim('_')
+                        .take(48)
+                        .takeIf { it.isNotBlank() }
+                }
+            }
+            .take(4)
+        return segments.joinToString("/").take(140)
+    }
+
+    private fun formatYearMonth(nowMillis: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
+        return sdf.format(Date(nowMillis))
+    }
+
+    private fun formatDateStamp(nowMillis: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getDefault()
+        }
+        return sdf.format(Date(nowMillis))
+    }
+
+    /**
+     * Resolves the structured Google Drive subfolder path for a given media or PDF category.
+     * High-volume folders automatically include a `YYYY-MM` subfolder for effortless searching.
+     */
+    fun buildDriveFolderPath(
+        category: HybridDriveFolderCategory,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val base = sanitizeFolderPath(category.baseFolderPath)
+        if (!category.includeYearMonthSubfolder) return base
+        val ym = formatYearMonth(nowMillis)
+        return if (base.isBlank()) ym else "$base/$ym"
+    }
+
+    /**
+     * Builds a human-friendly, searchable filename for Google Drive (with date prefix,
+     * category or customer label, and short hash/ID) while preserving extension safety.
+     */
+    fun buildSearchableDriveFileName(
+        category: HybridDriveFolderCategory,
+        labelHint: String = "",
+        localFileName: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val safeLocal = sanitizeFileName(localFileName).ifBlank { "media.webp" }
+        val ext = safeLocal.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]"), "")
+            .ifBlank { if (category == HybridDriveFolderCategory.PDF_AGREEMENT) "pdf" else "webp" }
+        val dateStamp = formatDateStamp(nowMillis)
+        val slugLabel = labelHint.trim()
+            .replace(Regex("[^a-zA-Z0-9]+"), "_")
+            .trim('_')
+            .take(28)
+
+        if (category == HybridDriveFolderCategory.PDF_AGREEMENT) {
+            val basePdf = safeLocal.removeSuffix(".$ext").removeSuffix(".PDF")
+            val alreadyDated = basePdf.matches(Regex("^\\d{4}-\\d{2}-\\d{2}_.*"))
+            val combined = if (alreadyDated) basePdf else "${dateStamp}_${basePdf}"
+            return sanitizeFileName("${combined.take(92)}.$ext")
+        }
+
+        val shortHash = safeLocal.substringBeforeLast('.').take(10).ifBlank { "file" }
+        val parts = buildList {
+            add(dateStamp)
+            add(category.filePrefix)
+            if (slugLabel.isNotBlank()) add(slugLabel)
+            add(shortHash)
+        }
+        return sanitizeFileName("${parts.joinToString("_").take(92)}.$ext")
     }
 
     private fun computeContentFileName(bytes: ByteArray, extension: String): String {
@@ -548,44 +724,171 @@ object HybridMediaVault {
         return "$hex.$cleanExt"
     }
 
+    private fun writeBytesAtomically(targetFile: File, bytes: ByteArray) {
+        val parent = targetFile.parentFile ?: return
+        runCatching { parent.mkdirs() }
+        val tmpFile = File(parent, "${targetFile.name}.tmp_${System.nanoTime()}")
+        try {
+            tmpFile.writeBytes(bytes)
+            if (!tmpFile.renameTo(targetFile)) {
+                targetFile.writeBytes(bytes)
+                tmpFile.delete()
+            }
+        } catch (_: Exception) {
+            runCatching { tmpFile.delete() }
+            runCatching { targetFile.writeBytes(bytes) }
+        }
+    }
+
     /**
      * Stores compressed media bytes in the local vault and, when [HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE]
-     * is active and configured, uploads immediately to Google Drive (falling back to offline queue if offline).
+     * is active and configured, uploads immediately to Google Drive into the structured folder
+     * (falling back to offline queue if offline).
      *
-     * Always returns a compact pointer string (~33–75 chars) — NEVER returns large Base64 blobs!
+     * Always returns a compact pointer string (~33–95 chars) — NEVER returns large Base64 blobs!
      */
     fun storeMediaBytes(
         context: Context,
         bytes: ByteArray,
         extension: String = "webp",
-        mimeType: String = "image/webp"
+        mimeType: String = "image/webp",
+        folderCategory: HybridDriveFolderCategory = HybridDriveFolderCategory.GENERAL,
+        labelHint: String = "",
+        preferredDriveFileName: String? = null
     ): String {
         val app = context.applicationContext
         if (appContext == null) initialize(app)
         val fileName = computeContentFileName(bytes, extension)
         val targetFile = File(vaultDir(app), fileName)
         if (!targetFile.exists() || targetFile.length() != bytes.size.toLong()) {
-            runCatching { targetFile.writeBytes(bytes) }
+            writeBytesAtomically(targetFile, bytes)
         }
 
         val cfg = _configFlow.value
         if (cfg.isDriveSyncReady) {
+            val folderPath = buildDriveFolderPath(folderCategory)
+            val driveFileName = preferredDriveFileName
+                ?.takeIf { it.isNotBlank() }
+                ?.let { sanitizeFileName(it) }
+                ?.takeIf { it.isNotBlank() }
+                ?: buildSearchableDriveFileName(
+                    category = folderCategory,
+                    labelHint = labelHint,
+                    localFileName = fileName
+                )
             val uploadRes = uploadBytesToGoogleDriveSync(
                 scriptUrl = cfg.driveAppsScriptUrl,
                 secret = cfg.driveSecretToken,
-                fileName = fileName,
+                fileName = driveFileName,
                 mimeType = mimeType,
-                bytes = bytes
+                bytes = bytes,
+                folderPath = folderPath
             )
             val fileId = uploadRes.getOrNull()
             if (!fileId.isNullOrBlank()) {
                 markDriveSyncedNow(app)
                 return "$GDRIVE_REF_PREFIX$fileId?local=$fileName"
             } else {
-                enqueuePendingDriveUpload(app, fileName, mimeType)
+                enqueuePendingDriveUpload(
+                    context = app,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    folderPath = folderPath,
+                    driveFileName = driveFileName
+                )
             }
         }
         return "$LOCAL_REF_PREFIX$fileName"
+    }
+
+    /**
+     * Stores a Credit Agreement PDF in the local Hybrid Vault and uploads it to the structured
+     * Google Drive folder `01_PDF_Perjanjian_Kredit/YYYY-MM/` via the configured Apps Script URL
+     * (automatically queuing offline when no internet connection is available).
+     */
+    fun storeAgreementPdf(
+        context: Context,
+        pdfBytes: ByteArray,
+        suggestedFileName: String,
+        customerName: String = "",
+        contractId: String = ""
+    ): PdfDriveStoreResult {
+        val app = context.applicationContext
+        if (appContext == null) initialize(app)
+
+        val safeBase = sanitizeFileName(suggestedFileName).let { clean ->
+            when {
+                clean.isBlank() -> "Perjanjian_Kredit_${contractId.take(6).ifBlank { System.currentTimeMillis().toString().takeLast(6) }}.pdf"
+                clean.endsWith(".pdf", ignoreCase = true) -> clean
+                else -> "$clean.pdf"
+            }
+        }
+        val localFile = File(vaultDir(app), safeBase)
+        if (!localFile.exists() || localFile.length() != pdfBytes.size.toLong()) {
+            writeBytesAtomically(localFile, pdfBytes)
+        }
+
+        val folderPath = buildDriveFolderPath(HybridDriveFolderCategory.PDF_AGREEMENT)
+        val driveFileName = buildSearchableDriveFileName(
+            category = HybridDriveFolderCategory.PDF_AGREEMENT,
+            labelHint = customerName,
+            localFileName = safeBase
+        )
+
+        val cfg = _configFlow.value
+        if (!cfg.isDriveSyncReady) {
+            return PdfDriveStoreResult(
+                localFileName = safeBase,
+                driveFileName = driveFileName,
+                driveFolderPath = folderPath,
+                driveFileId = null,
+                pointerRef = "$LOCAL_REF_PREFIX$safeBase",
+                uploadedToDrive = false,
+                queuedOffline = false,
+                errorMessage = null
+            )
+        }
+
+        val uploadRes = uploadBytesToGoogleDriveSync(
+            scriptUrl = cfg.driveAppsScriptUrl,
+            secret = cfg.driveSecretToken,
+            fileName = driveFileName,
+            mimeType = "application/pdf",
+            bytes = pdfBytes,
+            folderPath = folderPath
+        )
+        val fileId = uploadRes.getOrNull()
+        return if (!fileId.isNullOrBlank()) {
+            markDriveSyncedNow(app)
+            PdfDriveStoreResult(
+                localFileName = safeBase,
+                driveFileName = driveFileName,
+                driveFolderPath = folderPath,
+                driveFileId = fileId,
+                pointerRef = "$GDRIVE_REF_PREFIX$fileId?local=$safeBase",
+                uploadedToDrive = true,
+                queuedOffline = false,
+                errorMessage = null
+            )
+        } else {
+            enqueuePendingDriveUpload(
+                context = app,
+                fileName = safeBase,
+                mimeType = "application/pdf",
+                folderPath = folderPath,
+                driveFileName = driveFileName
+            )
+            PdfDriveStoreResult(
+                localFileName = safeBase,
+                driveFileName = driveFileName,
+                driveFolderPath = folderPath,
+                driveFileId = null,
+                pointerRef = "$LOCAL_REF_PREFIX$safeBase",
+                uploadedToDrive = false,
+                queuedOffline = true,
+                errorMessage = uploadRes.exceptionOrNull()?.localizedMessage
+            )
+        }
     }
 
     /**
@@ -595,10 +898,26 @@ object HybridMediaVault {
     fun resolveLocalFile(context: Context? = appContext, ref: String?): File? {
         val ctx = context?.applicationContext ?: appContext ?: return null
         val fileName = extractLocalFileName(ref) ?: return null
-        val primary = File(vaultDir(ctx), fileName)
-        if (primary.isFile && primary.length() > 0L) return primary
-        val legacy = File(legacyOffloadDir(ctx), fileName)
-        if (legacy.isFile && legacy.length() > 0L) return legacy
+        val vault = vaultDir(ctx)
+        val primary = File(vault, fileName)
+        val vaultCanonicalPrefix = runCatching { vault.canonicalPath + File.separator }.getOrNull()
+        val primaryCanonical = runCatching { primary.canonicalPath }.getOrNull()
+        if (vaultCanonicalPrefix != null && primaryCanonical != null &&
+            primaryCanonical.startsWith(vaultCanonicalPrefix) &&
+            primary.isFile && primary.length() > 0L
+        ) {
+            return primary
+        }
+        val legacyDir = legacyOffloadDir(ctx)
+        val legacy = File(legacyDir, fileName)
+        val legacyCanonicalPrefix = runCatching { legacyDir.canonicalPath + File.separator }.getOrNull()
+        val legacyCanonical = runCatching { legacy.canonicalPath }.getOrNull()
+        if (legacyCanonicalPrefix != null && legacyCanonical != null &&
+            legacyCanonical.startsWith(legacyCanonicalPrefix) &&
+            legacy.isFile && legacy.length() > 0L
+        ) {
+            return legacy
+        }
         return null
     }
 
@@ -643,18 +962,19 @@ object HybridMediaVault {
         val seen = HashSet<String>()
         var imgCount = 0
         var vidCount = 0
+        var pdfCount = 0
         var totalBytes = 0L
 
         fun scanDir(dir: File) {
             dir.listFiles()?.forEach { f ->
-                if (!f.isFile || f.length() <= 0L) return@forEach
+                if (!f.isFile || f.length() <= 0L || f.name.contains(".tmp_")) return@forEach
                 if (!seen.add(f.name)) return@forEach
                 totalBytes += f.length()
                 val lower = f.name.lowercase(Locale.ROOT)
-                if (lower.endsWith(".mp4") || lower.endsWith(".3gp") || lower.endsWith(".mkv")) {
-                    vidCount++
-                } else {
-                    imgCount++
+                when {
+                    lower.endsWith(".pdf") -> pdfCount++
+                    lower.endsWith(".mp4") || lower.endsWith(".3gp") || lower.endsWith(".mkv") -> vidCount++
+                    else -> imgCount++
                 }
             }
         }
@@ -669,6 +989,7 @@ object HybridMediaVault {
         return HybridVaultStats(
             imageFileCount = imgCount,
             videoFileCount = vidCount,
+            pdfFileCount = pdfCount,
             totalLocalBytes = totalBytes,
             estimatedFirestoreSavedBytes = savedFirestoreBytes,
             pendingDriveUploads = pendingCount
@@ -676,9 +997,52 @@ object HybridMediaVault {
     }
 
     /**
-     * Tests connectivity to the user's Google Drive Apps Script Media Bridge via `action=ping`.
+     * Tests connectivity to the user's Google Drive Apps Script Media Bridge via `action=ping`
+     * and automatically creates/verifies the structured folder tree in Google Drive if missing.
      */
     suspend fun testGoogleDriveConnection(
+        scriptUrl: String,
+        secret: String,
+        ensureFolders: Boolean = true
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanUrl = scriptUrl.trim()
+        if (!isValidAppsScriptUrl(cleanUrl)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("URL Google Apps Script tidak valid (harus berakhiran /exec)")
+            )
+        }
+        val payload = JSONObject().apply {
+            put("action", "ping")
+            put("ensureFolders", ensureFolders)
+            put("defaultFolders", JSONArray(DEFAULT_DRIVE_FOLDER_TREE))
+            put("yearMonth", formatYearMonth(System.currentTimeMillis()))
+            if (secret.isNotBlank()) put("secret", secret.trim())
+        }.toString()
+
+        executePostJsonWithRedirects(cleanUrl, payload).mapCatching { body ->
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            if (json != null && json.optBoolean("ok", false)) {
+                val folder = json.optString("folderName", ROOT_DRIVE_FOLDER_NAME)
+                val structuredCount = json.optInt("structuredFolderCount", 0)
+                if (structuredCount > 0) {
+                    "Terhubung ke Google Drive • Folder: $folder ($structuredCount subfolder siap)"
+                } else {
+                    "Terhubung ke Google Drive • Folder: $folder"
+                }
+            } else {
+                val err = json?.optString("error")?.takeIf { it.isNotBlank() }
+                    ?: "Respon Apps Script tidak valid. Pastikan akses Web App = Anyone."
+                throw IllegalStateException(err)
+            }
+        }
+    }
+
+    /**
+     * Explicitly initializes or verifies the complete structured folder tree in Google Drive
+     * (`01_PDF_Perjanjian_Kredit`, `02_Foto_Pelanggan/Wajah`, `02_Foto_Pelanggan/KTP`, etc.).
+     * Automatically falls back to `ping` if the deployed Apps Script is still an older version.
+     */
+    suspend fun ensureDriveFolderStructure(
         scriptUrl: String,
         secret: String
     ): Result<String> = withContext(Dispatchers.IO) {
@@ -689,25 +1053,41 @@ object HybridMediaVault {
             )
         }
         val payload = JSONObject().apply {
-            put("action", "ping")
+            put("action", "init_folders")
+            put("defaultFolders", JSONArray(DEFAULT_DRIVE_FOLDER_TREE))
+            put("yearMonth", formatYearMonth(System.currentTimeMillis()))
             if (secret.isNotBlank()) put("secret", secret.trim())
         }.toString()
 
-        executePostJsonWithRedirects(cleanUrl, payload).mapCatching { body ->
-            val json = runCatching { JSONObject(body) }.getOrNull()
-            if (json != null && json.optBoolean("ok", false)) {
-                val folder = json.optString("folderName", "BukuKredit_Media_Vault")
-                "Terhubung ke Google Drive • Folder: $folder"
-            } else {
-                val err = json?.optString("error")?.takeIf { it.isNotBlank() }
-                    ?: "Respon Apps Script tidak valid. Pastikan akses Web App = Anyone."
-                throw IllegalStateException(err)
-            }
+        val initRes = executePostJsonWithRedirects(cleanUrl, payload)
+        val body = initRes.getOrNull()
+        val json = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+        if (json != null && json.optBoolean("ok", false)) {
+            val rootName = json.optString("folderName", ROOT_DRIVE_FOLDER_NAME)
+            val total = json.optInt("structuredFolderCount", DEFAULT_DRIVE_FOLDER_TREE.size)
+            val created = json.optInt("createdCount", 0)
+            return@withContext Result.success(
+                if (created > 0) {
+                    "Struktur folder Drive dibuat: $rootName ($created folder baru, total $total subfolder siap)."
+                } else {
+                    "Struktur folder Drive lengkap & siap: $rootName ($total subfolder)."
+                }
+            )
         }
+        val errText = json?.optString("error").orEmpty()
+        if (errText.contains("tidak dikenal", ignoreCase = true) || errText.contains("unknown", ignoreCase = true)) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    "Apps Script Drive masih versi lama. Salin Kode Apps Script baru di tombol bawah lalu Deploy ulang agar struktur folder otomatis aktif."
+                )
+            )
+        }
+        testGoogleDriveConnection(cleanUrl, secret, ensureFolders = true)
     }
 
     /**
-     * Flushes any local media files queued while offline up to Google Drive.
+     * Flushes any local media & PDF files queued while offline up to Google Drive
+     * into their structured folders.
      */
     suspend fun flushPendingDriveUploads(context: Context): DriveFlushReport = withContext(Dispatchers.IO) {
         val app = context.applicationContext
@@ -734,12 +1114,23 @@ object HybridMediaVault {
                 val file = File(vaultDir(app), item.fileName)
                 if (!file.isFile || file.length() <= 0L) continue
                 val bytes = runCatching { file.readBytes() }.getOrNull() ?: continue
+                val targetFolder = sanitizeFolderPath(item.folderPath).ifBlank {
+                    if (item.mimeType.equals("application/pdf", ignoreCase = true) ||
+                        item.fileName.endsWith(".pdf", ignoreCase = true)
+                    ) {
+                        buildDriveFolderPath(HybridDriveFolderCategory.PDF_AGREEMENT)
+                    } else {
+                        buildDriveFolderPath(HybridDriveFolderCategory.GENERAL)
+                    }
+                }
+                val remoteName = item.driveFileName.ifBlank { item.fileName }
                 val res = uploadBytesToGoogleDriveSync(
                     scriptUrl = cfg.driveAppsScriptUrl,
                     secret = cfg.driveSecretToken,
-                    fileName = item.fileName,
+                    fileName = remoteName,
                     mimeType = item.mimeType,
-                    bytes = bytes
+                    bytes = bytes,
+                    folderPath = targetFolder
                 )
                 if (res.isSuccess && !res.getOrNull().isNullOrBlank()) {
                     uploaded++
@@ -805,14 +1196,21 @@ object HybridMediaVault {
             if (appContext == null) initialize(app)
             runCatching {
                 val targetDir = vaultDir(app)
+                val targetCanonicalPrefix = targetDir.canonicalPath + File.separator
                 var restoredCount = 0
                 var totalBytes = 0L
+                var inspectedEntries = 0
                 val inStream = app.contentResolver.openInputStream(inputUri)
                     ?: throw IllegalStateException("Gagal membaca file ZIP cadangan.")
                 ZipInputStream(inStream.buffered()).use { zis ->
                     val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val entry = zis.nextEntry ?: break
+                        inspectedEntries++
+                        if (inspectedEntries > MAX_ZIP_ENTRIES) {
+                            zis.closeEntry()
+                            break
+                        }
                         if (entry.isDirectory) {
                             zis.closeEntry()
                             continue
@@ -825,7 +1223,8 @@ object HybridMediaVault {
                         val safeName = sanitizeFileName(rawName)
                         val lower = safeName.lowercase(Locale.ROOT)
                         val allowedExt = lower.endsWith(".webp") || lower.endsWith(".jpg") ||
-                            lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".mp4")
+                            lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+                            lower.endsWith(".mp4") || lower.endsWith(".pdf")
                         if (!allowedExt) {
                             zis.closeEntry()
                             continue
@@ -838,7 +1237,7 @@ object HybridMediaVault {
                             val read = zis.read(buffer)
                             if (read <= 0) break
                             entryBytes += read
-                            if (entryBytes > MAX_ZIP_ENTRY_BYTES) {
+                            if (entryBytes > MAX_ZIP_ENTRY_BYTES || (totalBytes + entryBytes) > MAX_ZIP_TOTAL_BYTES) {
                                 exceeded = true
                                 break
                             }
@@ -848,14 +1247,14 @@ object HybridMediaVault {
                         if (exceeded || entryBytes <= 0) continue
 
                         val destFile = File(targetDir, safeName)
-                        if (!destFile.canonicalPath.startsWith(targetDir.canonicalPath)) continue
-                        destFile.writeBytes(out.toByteArray())
+                        if (!destFile.canonicalPath.startsWith(targetCanonicalPrefix)) continue
+                        writeBytesAtomically(destFile, out.toByteArray())
                         restoredCount++
                         totalBytes += entryBytes.toLong()
                     }
                 }
                 if (restoredCount == 0) {
-                    throw IllegalStateException("Tidak ditemukan file media (.webp/.jpg/.png/.mp4) valid di dalam ZIP.")
+                    throw IllegalStateException("Tidak ditemukan file media/PDF (.webp/.jpg/.png/.mp4/.pdf) valid di dalam ZIP.")
                 }
                 VaultZipTransferResult(restoredCount, totalBytes)
             }
@@ -867,7 +1266,7 @@ object HybridMediaVault {
         for (dir in listOf(vaultDir(context), legacyOffloadDir(context))) {
             if (!dir.isDirectory) continue
             dir.listFiles()?.forEach { f ->
-                if (f.isFile && f.length() > 0L && seen.add(f.name)) {
+                if (f.isFile && f.length() > 0L && !f.name.contains(".tmp_") && seen.add(f.name)) {
                     result.add(f)
                 }
             }
@@ -880,16 +1279,19 @@ object HybridMediaVault {
         secret: String,
         fileName: String,
         mimeType: String,
-        bytes: ByteArray
+        bytes: ByteArray,
+        folderPath: String = ""
     ): Result<String> {
         if (!isValidAppsScriptUrl(scriptUrl)) {
             return Result.failure(IllegalArgumentException("URL Apps Script Google Drive belum valid"))
         }
+        val cleanFolderPath = sanitizeFolderPath(folderPath)
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         val payload = JSONObject().apply {
             put("action", "upload")
-            put("fileName", fileName)
+            put("fileName", sanitizeFileName(fileName).ifBlank { "media.bin" })
             put("mimeType", mimeType)
+            if (cleanFolderPath.isNotBlank()) put("folderPath", cleanFolderPath)
             put("base64", b64)
             if (secret.isNotBlank()) put("secret", secret)
         }.toString()
@@ -1073,16 +1475,41 @@ object HybridMediaVault {
     private data class PendingDriveItem(
         val fileName: String,
         val mimeType: String,
-        val queuedAtMs: Long
+        val queuedAtMs: Long,
+        val folderPath: String = "",
+        val driveFileName: String = ""
     )
 
-    private fun enqueuePendingDriveUpload(context: Context, fileName: String, mimeType: String) {
+    private fun enqueuePendingDriveUpload(
+        context: Context,
+        fileName: String,
+        mimeType: String,
+        folderPath: String = "",
+        driveFileName: String = ""
+    ) {
         synchronized(queueLock) {
             val list = readPendingQueue(context).toMutableList()
-            if (list.none { it.fileName == fileName }) {
-                list.add(PendingDriveItem(fileName, mimeType, System.currentTimeMillis()))
-                writePendingQueue(context, list.takeLast(200))
+            val cleanFolder = sanitizeFolderPath(folderPath)
+            val cleanRemote = sanitizeFileName(driveFileName)
+            val existingIdx = list.indexOfFirst { it.fileName == fileName }
+            if (existingIdx >= 0) {
+                list[existingIdx] = list[existingIdx].copy(
+                    mimeType = mimeType,
+                    folderPath = cleanFolder.ifBlank { list[existingIdx].folderPath },
+                    driveFileName = cleanRemote.ifBlank { list[existingIdx].driveFileName }
+                )
+            } else {
+                list.add(
+                    PendingDriveItem(
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        queuedAtMs = System.currentTimeMillis(),
+                        folderPath = cleanFolder,
+                        driveFileName = cleanRemote
+                    )
+                )
             }
+            writePendingQueue(context, list.takeLast(250))
         }
     }
 
@@ -1101,7 +1528,9 @@ object HybridMediaVault {
                         PendingDriveItem(
                             fileName = name,
                             mimeType = o.optString("mimeType", "image/webp"),
-                            queuedAtMs = o.optLong("queuedAtMs", 0L)
+                            queuedAtMs = o.optLong("queuedAtMs", 0L),
+                            folderPath = sanitizeFolderPath(o.optString("folderPath", "")),
+                            driveFileName = sanitizeFileName(o.optString("driveFileName", ""))
                         )
                     )
                 }
@@ -1125,10 +1554,12 @@ object HybridMediaVault {
                             put("fileName", item.fileName)
                             put("mimeType", item.mimeType)
                             put("queuedAtMs", item.queuedAtMs)
+                            if (item.folderPath.isNotBlank()) put("folderPath", item.folderPath)
+                            if (item.driveFileName.isNotBlank()) put("driveFileName", item.driveFileName)
                         }
                     )
                 }
-                f.writeText(arr.toString(), Charsets.UTF_8)
+                writeBytesAtomically(f, arr.toString().toByteArray(Charsets.UTF_8))
             }
         }
     }
@@ -1154,22 +1585,109 @@ object HybridMediaVault {
     }
 
     /**
-     * Ready-to-deploy free Google Apps Script Media Bridge for 15 GB personal Google Drive.
-     * Supports `ping`, `upload` (deduplicated by filename), and `get` (serves Base64 JSON back).
+     * Ready-to-deploy free Google Apps Script Media & PDF Bridge (v2 Structured Auto-Folders)
+     * for 15 GB personal Google Drive.
+     *
+     * Automatically creates the root folder `BukuKredit_Media_Vault` and every missing subfolder
+     * (`01_PDF_Perjanjian_Kredit/YYYY-MM`, `02_Foto_Pelanggan/Wajah`, `02_Foto_Pelanggan/KTP`,
+     * `03_Foto_Kredit_Serah_Terima/YYYY-MM`, `04_Foto_Setoran_dan_Bukti_Bayar/YYYY-MM`,
+     * `05_Foto_Produk_dan_Usaha/Produk`, `05_Foto_Produk_dan_Usaha/Logo_Usaha`,
+     * `06_Foto_Staf_dan_Kolektor`, `07_Foto_Pelanggan_Macet`, `08_Media_Chat/Foto`,
+     * `08_Media_Chat/Video`, `09_Tanda_Tangan`) so PDFs and photos are effortless to find!
      */
-    const val GOOGLE_DRIVE_MEDIA_APPS_SCRIPT_TEMPLATE: String = """// BukuKredit Hybrid Media Bridge (Google Drive 15 GB Gratis — 0% Media di Firestore)
-// 1. Buka https://script.google.com -> Project Baru -> tempel seluruh kode ini.
-// 2. (Opsional) Isi SHARED_SECRET dengan kata sandi pendek, lalu samakan di aplikasi.
-// 3. Klik Deploy -> New deployment -> Web app -> Execute as: Me -> Who has access: Anyone.
+    const val GOOGLE_DRIVE_MEDIA_APPS_SCRIPT_TEMPLATE: String = """// BukuKredit Hybrid Media & PDF Bridge v2 (Google Drive 15 GB Gratis — Struktur Folder Otomatis)
+// 1. Buka https://script.google.com -> Project Anda (atau Project Baru) -> tempel seluruh kode ini.
+// 2. (Opsional) Isi SHARED_SECRET jika memakai token rahasia, lalu samakan di aplikasi.
+// 3. Klik Deploy -> Manage deployments -> Edit (ikon pensil) -> Version: New version -> Deploy.
+//    (Jika baru pertama kali: Deploy -> New deployment -> Web app -> Execute as: Me -> Who has access: Anyone).
 // 4. Salin URL Web App (/exec) dan tempel di Pengaturan -> Brankas Media Hybrid BukuKredit.
 
-const FOLDER_NAME = "BukuKredit_Media_Vault";
+const ROOT_FOLDER_NAME = "BukuKredit_Media_Vault";
 const SHARED_SECRET = ""; // Opsional, kosongkan jika tidak pakai token rahasia
 
-function getOrCreateVaultFolder_() {
-  const it = DriveApp.getFoldersByName(FOLDER_NAME);
+const DEFAULT_FOLDER_STRUCTURE = [
+  "01_PDF_Perjanjian_Kredit",
+  "02_Foto_Pelanggan/Wajah",
+  "02_Foto_Pelanggan/KTP",
+  "03_Foto_Kredit_Serah_Terima",
+  "04_Foto_Setoran_dan_Bukti_Bayar",
+  "05_Foto_Produk_dan_Usaha/Produk",
+  "05_Foto_Produk_dan_Usaha/Logo_Usaha",
+  "06_Foto_Staf_dan_Kolektor",
+  "07_Foto_Pelanggan_Macet",
+  "08_Media_Chat/Foto",
+  "08_Media_Chat/Video",
+  "09_Tanda_Tangan"
+];
+
+const MONTHLY_SUBFOLDER_PARENTS = [
+  "01_PDF_Perjanjian_Kredit",
+  "03_Foto_Kredit_Serah_Terima",
+  "04_Foto_Setoran_dan_Bukti_Bayar"
+];
+
+function getOrCreateRootFolder_() {
+  const it = DriveApp.getFoldersByName(ROOT_FOLDER_NAME);
   if (it.hasNext()) return it.next();
-  return DriveApp.createFolder(FOLDER_NAME);
+  return DriveApp.createFolder(ROOT_FOLDER_NAME);
+}
+
+function sanitizeSegment_(seg) {
+  const clean = String(seg || "").trim().replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  if (!clean || clean === "." || clean === ".." || clean.indexOf("..") !== -1) return "";
+  return clean.slice(0, 48);
+}
+
+function getOrCreateSubfolder_(parentFolder, folderName) {
+  const it = parentFolder.getFoldersByName(folderName);
+  if (it.hasNext()) return { folder: it.next(), created: false };
+  return { folder: parentFolder.createFolder(folderName), created: true };
+}
+
+function getOrCreateFolderPath_(rootFolder, rawPath) {
+  let current = rootFolder;
+  let createdCount = 0;
+  const parts = String(rawPath || "").replace(/\\/g, "/").split("/");
+  const cleanParts = [];
+  for (let i = 0; i < parts.length && cleanParts.length < 4; i++) {
+    const seg = sanitizeSegment_(parts[i]);
+    if (!seg) continue;
+    cleanParts.push(seg);
+    const res = getOrCreateSubfolder_(current, seg);
+    current = res.folder;
+    if (res.created) createdCount++;
+  }
+  return {
+    folder: current,
+    normalizedPath: cleanParts.join("/"),
+    createdCount: createdCount
+  };
+}
+
+function currentYearMonth_() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  return y + "-" + m;
+}
+
+function ensureAllDefaultFolders_(rootFolder, customList, yearMonthOpt) {
+  const list = (Array.isArray(customList) && customList.length > 0) ? customList : DEFAULT_FOLDER_STRUCTURE;
+  const ym = sanitizeSegment_(yearMonthOpt) || currentYearMonth_();
+  let createdCount = 0;
+  for (let i = 0; i < list.length; i++) {
+    const res = getOrCreateFolderPath_(rootFolder, list[i]);
+    createdCount += res.createdCount;
+  }
+  for (let j = 0; j < MONTHLY_SUBFOLDER_PARENTS.length; j++) {
+    const resYm = getOrCreateFolderPath_(rootFolder, MONTHLY_SUBFOLDER_PARENTS[j] + "/" + ym);
+    createdCount += resYm.createdCount;
+  }
+  return {
+    structuredFolderCount: list.length,
+    createdCount: createdCount,
+    yearMonth: ym
+  };
 }
 
 function jsonOut_(obj) {
@@ -1183,27 +1701,72 @@ function doPost(e) {
     if (SHARED_SECRET && body.secret !== SHARED_SECRET) {
       return jsonOut_({ ok: false, error: "Token rahasia tidak cocok" });
     }
-    const folder = getOrCreateVaultFolder_();
+    const rootFolder = getOrCreateRootFolder_();
     const action = body.action || "upload";
-    if (action === "ping") {
-      return jsonOut_({ ok: true, folderName: folder.getName(), folderId: folder.getId() });
+
+    if (action === "ping" || action === "init_folders") {
+      const shouldInit = action === "init_folders" || body.ensureFolders !== false;
+      const summary = shouldInit
+        ? ensureAllDefaultFolders_(rootFolder, body.defaultFolders, body.yearMonth)
+        : { structuredFolderCount: DEFAULT_FOLDER_STRUCTURE.length, createdCount: 0, yearMonth: currentYearMonth_() };
+      return jsonOut_({
+        ok: true,
+        folderName: rootFolder.getName(),
+        folderId: rootFolder.getId(),
+        structuredFolderCount: summary.structuredFolderCount,
+        createdCount: summary.createdCount,
+        yearMonth: summary.yearMonth
+      });
     }
+
     if (action === "upload") {
-      const fileName = String(body.fileName || ("media_" + Date.now() + ".webp")).replace(/[^a-zA-Z0-9._-]/g, "");
+      const rawFileName = String(body.fileName || ("media_" + Date.now() + ".webp"));
+      const fileName = rawFileName.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_").slice(0, 100);
       const mimeType = String(body.mimeType || "image/webp");
       const base64 = String(body.base64 || "");
-      if (!base64) return jsonOut_({ ok: false, error: "Data media kosong" });
+      if (!base64) return jsonOut_({ ok: false, error: "Data file/media kosong" });
 
-      // Deduplikasi otomatis: jika file dengan hash nama yang sama sudah ada, kembalikan ID-nya
+      // Tentukan folder tujuan otomatis (jika belum ada, langsung dibuatkan)
+      let requestedPath = String(body.folderPath || "").trim();
+      if (!requestedPath) {
+        if (mimeType === "application/pdf" || fileName.toLowerCase().endsWith(".pdf")) {
+          requestedPath = "01_PDF_Perjanjian_Kredit/" + currentYearMonth_();
+        } else if (mimeType.indexOf("video/") === 0) {
+          requestedPath = "08_Media_Chat/Video";
+        } else {
+          requestedPath = "99_Lainnya";
+        }
+      }
+
+      const target = getOrCreateFolderPath_(rootFolder, requestedPath);
+      const folder = target.folder;
+
+      // Deduplikasi otomatis di folder tujuan
       const existing = folder.getFilesByName(fileName);
       if (existing.hasNext()) {
-        return jsonOut_({ ok: true, fileId: existing.next().getId(), deduplicated: true });
+        const prev = existing.next();
+        return jsonOut_({
+          ok: true,
+          fileId: prev.getId(),
+          fileName: prev.getName(),
+          folderPath: target.normalizedPath,
+          webViewLink: prev.getUrl(),
+          deduplicated: true
+        });
       }
+
       const bytes = Utilities.base64Decode(base64);
       const blob = Utilities.newBlob(bytes, mimeType, fileName);
       const created = folder.createFile(blob);
-      return jsonOut_({ ok: true, fileId: created.getId(), fileName: created.getName() });
+      return jsonOut_({
+        ok: true,
+        fileId: created.getId(),
+        fileName: created.getName(),
+        folderPath: target.normalizedPath,
+        webViewLink: created.getUrl()
+      });
     }
+
     return jsonOut_({ ok: false, error: "Action tidak dikenal: " + action });
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err) });
@@ -1223,11 +1786,27 @@ function doGet(e) {
       return jsonOut_({
         ok: true,
         fileId: file.getId(),
+        fileName: file.getName(),
         mimeType: blob.getContentType(),
         base64: b64
       });
     }
-    return jsonOut_({ ok: true, service: "BukuKredit Hybrid Media Bridge" });
+    if (p.action === "init_folders") {
+      const rootFolder = getOrCreateRootFolder_();
+      const summary = ensureAllDefaultFolders_(rootFolder, null, p.yearMonth);
+      return jsonOut_({
+        ok: true,
+        folderName: rootFolder.getName(),
+        structuredFolderCount: summary.structuredFolderCount,
+        createdCount: summary.createdCount
+      });
+    }
+    return jsonOut_({
+      ok: true,
+      service: "BukuKredit Hybrid Media & PDF Bridge v2",
+      rootFolder: ROOT_FOLDER_NAME,
+      folders: DEFAULT_FOLDER_STRUCTURE
+    });
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err) });
   }

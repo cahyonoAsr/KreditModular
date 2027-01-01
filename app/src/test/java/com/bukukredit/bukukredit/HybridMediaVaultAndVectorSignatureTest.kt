@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
 import androidx.test.core.app.ApplicationProvider
+import com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory
 import com.bukukredit.bukukredit.data.local.HybridMediaStorageMode
 import com.bukukredit.bukukredit.data.local.HybridMediaVault
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
@@ -353,5 +354,112 @@ class HybridMediaVaultAndVectorSignatureTest {
         assertEquals("", HybridMediaVault.currentConfig().driveAppsScriptUrl)
         assertEquals(HybridMediaStorageMode.LOCAL_ONLY, HybridMediaVault.currentConfig().mode)
         assertFalse(HybridMediaVault.currentConfig().isDriveSyncReady)
+    }
+
+    @Test
+    fun driveFolderStructureAndPdfStorage_organizeFilesAndSanitizePaths() {
+        val sampleTime = 1_767_139_200_000L // 2025-12-31 UTC
+        val pdfFolder = HybridMediaVault.buildDriveFolderPath(
+            HybridDriveFolderCategory.PDF_AGREEMENT,
+            nowMillis = sampleTime
+        )
+        assertTrue(
+            "PDF folder must start with 01_PDF_Perjanjian_Kredit/YYYY-MM, got $pdfFolder",
+            pdfFolder.matches(Regex("^01_PDF_Perjanjian_Kredit/\\d{4}-\\d{2}$"))
+        )
+        assertEquals(
+            "02_Foto_Pelanggan/Wajah",
+            HybridMediaVault.buildDriveFolderPath(HybridDriveFolderCategory.CUSTOMER_FACE, sampleTime)
+        )
+        assertEquals(
+            "02_Foto_Pelanggan/KTP",
+            HybridMediaVault.buildDriveFolderPath(HybridDriveFolderCategory.CUSTOMER_KTP, sampleTime)
+        )
+        assertTrue(
+            HybridMediaVault.buildDriveFolderPath(HybridDriveFolderCategory.CREDIT_HANDOVER, sampleTime)
+                .startsWith("03_Foto_Kredit_Serah_Terima/")
+        )
+        assertTrue(
+            HybridMediaVault.buildDriveFolderPath(HybridDriveFolderCategory.PAYMENT_AND_REMITTANCE, sampleTime)
+                .startsWith("04_Foto_Setoran_dan_Bukti_Bayar/")
+        )
+
+        // Tag prefix inference maps all app photo pickers to exact structured folders
+        assertEquals(
+            HybridDriveFolderCategory.CREDIT_HANDOVER,
+            HybridDriveFolderCategory.inferFromTagPrefix("credit_handover_photo")
+        )
+        assertEquals(
+            HybridDriveFolderCategory.PRODUCT_CATALOG,
+            HybridDriveFolderCategory.inferFromTagPrefix("product_photo")
+        )
+        assertEquals(
+            HybridDriveFolderCategory.STORE_LOGO,
+            HybridDriveFolderCategory.inferFromTagPrefix("store_logo")
+        )
+        assertEquals(
+            HybridDriveFolderCategory.PAYMENT_AND_REMITTANCE,
+            HybridDriveFolderCategory.inferFromTagPrefix("remittance_proof")
+        )
+        assertEquals(
+            HybridDriveFolderCategory.STAFF_PROFILE,
+            HybridDriveFolderCategory.inferFromTagPrefix("staff_ktp")
+        )
+
+        // Path traversal must be completely neutralized
+        assertEquals(
+            "01_PDF_Perjanjian_Kredit/2026-12",
+            HybridMediaVault.sanitizeFolderPath("../01_PDF_Perjanjian_Kredit/../../2026-12")
+        )
+        assertEquals("", HybridMediaVault.sanitizeFolderPath("../../.."))
+
+        // Searchable Drive filename for PDF & handover photo
+        val drivePdfName = HybridMediaVault.buildSearchableDriveFileName(
+            category = HybridDriveFolderCategory.PDF_AGREEMENT,
+            labelHint = "Budi Santoso",
+            localFileName = "Perjanjian_Kredit_budi_santoso_abc123.pdf",
+            nowMillis = sampleTime
+        )
+        assertTrue(drivePdfName.endsWith(".pdf"))
+        assertTrue(drivePdfName.contains("Perjanjian_Kredit_budi_santoso_abc123"))
+
+        val drivePhotoName = HybridMediaVault.buildSearchableDriveFileName(
+            category = HybridDriveFolderCategory.CREDIT_HANDOVER,
+            labelHint = "Budi Santoso",
+            localFileName = "a1b2c3d4e5f6.webp",
+            nowMillis = sampleTime
+        )
+        assertTrue(drivePhotoName.contains("serah_terima_Budi_Santoso"))
+        assertTrue(drivePhotoName.endsWith(".webp"))
+
+        // Local PDF storage works offline and counts under pdfFileCount
+        val fakePdf = "%PDF-1.4\nBukuKredit Agreement Sample\n%%EOF".toByteArray()
+        val pdfRes = HybridMediaVault.storeAgreementPdf(
+            context = context,
+            pdfBytes = fakePdf,
+            suggestedFileName = "Perjanjian_Kredit_budi_abc123.pdf",
+            customerName = "Budi Santoso",
+            contractId = "abc123"
+        )
+        assertEquals("Perjanjian_Kredit_budi_abc123.pdf", pdfRes.localFileName)
+        assertTrue(pdfRes.driveFolderPath.startsWith("01_PDF_Perjanjian_Kredit/"))
+        assertTrue(HybridMediaVault.isLocalMediaRef(pdfRes.pointerRef))
+        assertArrayEquals(fakePdf, HybridMediaVault.loadMediaBytes(context, pdfRes.pointerRef))
+
+        val stats = HybridMediaVault.computeVaultStats(context)
+        assertEquals(1, stats.pdfFileCount)
+        assertEquals(1, stats.totalFileCount)
+
+        // Apps Script v2 template includes auto-folder creation and PDF routing
+        val tpl = HybridMediaVault.GOOGLE_DRIVE_MEDIA_APPS_SCRIPT_TEMPLATE
+        assertTrue(tpl.contains("getOrCreateFolderPath_"))
+        assertTrue(tpl.contains("ensureAllDefaultFolders_"))
+        assertTrue(tpl.contains("01_PDF_Perjanjian_Kredit"))
+        assertTrue(tpl.contains("02_Foto_Pelanggan/Wajah"))
+        assertTrue(tpl.contains("02_Foto_Pelanggan/KTP"))
+        assertTrue(tpl.contains("03_Foto_Kredit_Serah_Terima"))
+        assertTrue(tpl.contains("04_Foto_Setoran_dan_Bukti_Bayar"))
+        assertTrue(tpl.contains("init_folders"))
+        assertTrue(tpl.contains("application/pdf"))
     }
 }

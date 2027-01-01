@@ -132,7 +132,8 @@ fun ChatMediaAttachmentBar(
                     uri = uri,
                     maxDimensionPx = 640,
                     initialQuality = 60,
-                    maxBase64Chars = 60_000
+                    maxBase64Chars = 60_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.CHAT_PHOTO
                 )
             }
             isProcessing = false

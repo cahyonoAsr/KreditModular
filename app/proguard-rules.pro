@@ -129,6 +129,8 @@
 -keep class com.bukukredit.bukukredit.service.SuperUserNotificationStateStore { *; }
 -keep class com.bukukredit.bukukredit.service.SuperUserNotificationStateStore$** { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridMediaStorageMode { *; }
+-keep class com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory { *; }
+-keep class com.bukukredit.bukukredit.data.local.PdfDriveStoreResult { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridMediaConfig { *; }
 -keep class com.bukukredit.bukukredit.data.local.HybridVaultStats { *; }
 -keep class com.bukukredit.bukukredit.data.local.VaultZipTransferResult { *; }

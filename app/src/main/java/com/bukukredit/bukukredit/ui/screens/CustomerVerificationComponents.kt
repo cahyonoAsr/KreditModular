@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory
 import com.bukukredit.bukukredit.util.DevicePermissionHelper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -195,14 +196,16 @@ fun CustomerKycFormSection(
                         uri = uri,
                         maxDimensionPx = 360,
                         initialQuality = 58,
-                        maxBase64Chars = 32_000
+                        maxBase64Chars = 32_000,
+                        driveFolderCategory = HybridDriveFolderCategory.CUSTOMER_FACE
                     )
                     ActivePhotoTarget.KTP -> CustomerMediaUtils.encodeUriToCompressedBase64(
                         context = context,
                         uri = uri,
                         maxDimensionPx = 520,
                         initialQuality = 62,
-                        maxBase64Chars = 48_000
+                        maxBase64Chars = 48_000,
+                        driveFolderCategory = HybridDriveFolderCategory.CUSTOMER_KTP
                     )
                 }
             }
@@ -400,6 +403,8 @@ fun StandalonePhotoPickerCard(
     maxDimensionPx: Int = 720,
     maxBase64Chars: Int = 220_000,
     requiredHint: String? = null,
+    driveFolderCategory: HybridDriveFolderCategory = HybridDriveFolderCategory.inferFromTagPrefix(testTagPrefix),
+    driveLabelHint: String = "",
     onPhotoChanged: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -415,7 +420,9 @@ fun StandalonePhotoPickerCard(
                     uri = uri,
                     maxDimensionPx = maxDimensionPx,
                     initialQuality = 76,
-                    maxBase64Chars = maxBase64Chars
+                    maxBase64Chars = maxBase64Chars,
+                    driveFolderCategory = driveFolderCategory,
+                    driveLabelHint = driveLabelHint
                 )
             }
             if (encoded != null) {
@@ -645,7 +652,8 @@ fun SignaturePadDialog(
                     uri = uri,
                     maxDimensionPx = 400,
                     initialQuality = 58,
-                    maxBase64Chars = 36_000
+                    maxBase64Chars = 36_000,
+                    driveFolderCategory = HybridDriveFolderCategory.SIGNATURE
                 )
             }
             isProcessingPhoto = false
