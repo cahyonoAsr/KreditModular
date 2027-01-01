@@ -1401,7 +1401,7 @@ service cloud.firestore {
                          'agreementNote', 'updatedAt'
                        ]);
 
-      allow delete: if isWorkspaceSuperUser(workspaceId) && isValidId(workspaceId);
+      allow delete: if (isWorkspaceSuperUser(workspaceId) || isMasterOwner()) && isValidId(workspaceId);
     }
 
     // Online Customer Portal accounts (keyed by customer Google Auth UID; limits controlled by store)
@@ -2048,6 +2048,7 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     isValidId(inviteId) &&
                     (
+                      isMasterOwner() ||
                       (request.auth.uid in existing().adminUids) ||
                       (hasVerifiedEmail() && existing().targetEmail == callerEmailLower()) ||
                       isWorkspaceSuperUser(existing().workspaceId)
@@ -2055,6 +2056,7 @@ service cloud.firestore {
 
       allow list: if isSignedIn() &&
                      (
+                       isMasterOwner() ||
                        (request.auth.uid in existing().adminUids) ||
                        (hasVerifiedEmail() && existing().targetEmail == callerEmailLower())
                      );
@@ -2107,7 +2109,7 @@ service cloud.firestore {
 
       allow delete: if isSignedIn() &&
                        isValidId(inviteId) &&
-                       (existing().invitedByUid == request.auth.uid || isWorkspaceSuperUser(existing().workspaceId));
+                       (isMasterOwner() || existing().invitedByUid == request.auth.uid || isWorkspaceSuperUser(existing().workspaceId));
     }
 
     // Verified operator registry used to authorize access to global operator-only collections
@@ -2244,9 +2246,9 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      // Strictly restricted to Super User to protect superUserPasswordHash, KYC photos, and signatures
-      allow get: if isValidId(userId) && isWorkspaceSuperUser(userId);
-      allow list: if isOwner(userId);
+      // Strictly restricted to Super User (or Master Owner for account deletion cleanup)
+      allow get: if isValidId(userId) && (isWorkspaceSuperUser(userId) || isMasterOwner());
+      allow list: if isOwner(userId) || isMasterOwner();
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -2323,7 +2325,12 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if (isOwner(userId) || isMasterOwner()) && isValidId(userId);
+
+      // Master Owner cleanup permission across all user subcollections when permanently deleting a Super User
+      match /{subcollection}/{docId} {
+        allow read, delete: if isMasterOwner() && isValidId(userId) && isValidId(docId);
+      }
 
       // Non-sensitive workspace store metadata readable by all active workspace members (ZERO password hashes/KTP/signatures)
       match /storeConfig/{configId} {

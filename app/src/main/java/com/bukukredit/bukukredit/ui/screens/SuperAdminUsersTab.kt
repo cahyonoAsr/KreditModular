@@ -523,29 +523,16 @@ fun SuperAdminUsersTab(
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("Hapus Lisensi Super User?") },
-            text = {
-                Text(
-                    "Akun ${target.displayName} (${target.email}) akan dihapus dari daftar Super User aktif dan langsung tidak dapat login."
-                )
+        val localContext = LocalContext.current
+        DeleteSuperUserWithDatabaseDialog(
+            target = target,
+            allLicenses = licenses,
+            byobPoolServers = byobPoolServers,
+            onConfirmDeleteMasterAndComplete = { onDeleteLicense(target.id) },
+            onMessage = { msg ->
+                Toast.makeText(localContext, msg, Toast.LENGTH_LONG).show()
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteLicense(target.id)
-                        deleteTarget = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("super_admin_confirm_delete_user_button")
-                ) {
-                    Text("Hapus Permanen")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("Batal") }
-            }
+            onDismiss = { deleteTarget = null }
         )
     }
 

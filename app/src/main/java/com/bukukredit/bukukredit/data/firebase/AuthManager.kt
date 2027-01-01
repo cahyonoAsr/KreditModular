@@ -754,6 +754,14 @@ object AuthManager {
         }
     }
 
+    internal fun isAuthConfigurationNotFoundError(rawMessage: String?): Boolean {
+        val lower = rawMessage.orEmpty().lowercase()
+        return lower.contains("configuration_not_found") ||
+            lower.contains("configuration-not-found") ||
+            lower.contains("firebase authentication pada proyek") ||
+            lower.contains("belum mengaktifkan firebase authentication")
+    }
+
     internal fun formatTenantAuthError(
         rawMessage: String?,
         projectId: String,
@@ -769,6 +777,10 @@ object AuthManager {
             .take(180)
 
         return when {
+            lower.contains("configuration_not_found") || lower.contains("configuration-not-found") -> {
+                "Firebase Authentication pada proyek '$projectLabel' belum diaktifkan (CONFIGURATION_NOT_FOUND). " +
+                    "Admin / pemilik server perlu mengetuk 'Perbaiki Server' (atau buka Firebase Console '$projectLabel' → Authentication → Get Started → aktifkan login Google), lalu ketuk 'Muat Ulang & Coba Lagi'."
+            }
             lower.contains("unauthorized_client") || lower.contains("status=401") -> {
                 "Verifikasi OAuth Google di proyek '$projectLabel' ditolak (401 unauthorized_client). " +
                     "Coba ketuk 'Lanjutkan dengan Google' di bawah, atau buka Firebase Console proyek '$projectLabel' → Authentication → Sign-in method → aktifkan & simpan Google."

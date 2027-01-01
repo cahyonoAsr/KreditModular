@@ -969,6 +969,10 @@ fun TenantBackendGate(
         }
         is TenantGateUiState.NeedsOneTapConsent -> {
             val cfg = state.config
+            val isAuthConfigError = AuthManager.isAuthConfigurationNotFoundError(state.errorMessage)
+            val isOwnDedicatedByob = (cfg.ownerEmail.isBlank() || cfg.ownerEmail.equals(cleanEmail, ignoreCase = true)) &&
+                !cfg.projectId.startsWith("bk-pool-", ignoreCase = true)
+            val showAutoRepairAction = isAuthConfigError && (isOwnDedicatedByob || StaffAuthConstants.isMasterGoogleAccount(cleanEmail))
             TenantAutoConnectingScaffold(
                 title = "Sambungkan Server Bisnis",
                 subtitle = "Akun Anda terdaftar pada server cloud khusus ${cfg.displayTitle()}. Ketuk sekali untuk mengonfirmasi login Google Anda.",
@@ -1047,6 +1051,71 @@ fun TenantBackendGate(
                             isInteractiveLoading = false
                         }
                     )
+                },
+                onRefreshAndReconnect = {
+                    if (isInteractiveLoading) return@TenantAutoConnectingScaffold
+                    scope.launch {
+                        isInteractiveLoading = true
+                        TenantFirebaseManager.resetTenantAppInstance(context, cfg)
+                        val masterDb = FirestoreProvider.getDatabase(context)
+                        val refreshedCfg = TenantFirebaseManager.resolveBackendFromMasterCloud(
+                            context = context,
+                            masterDb = masterDb,
+                            masterEmail = cleanEmail,
+                            forceServer = true
+                        ).getOrNull()
+                        if (refreshedCfg == null) {
+                            // Server BYOB was detached/disabled by Super Admin -> cleanly enter Master
+                            isInteractiveLoading = false
+                            gateState = TenantGateUiState.Ready(
+                                ResolvedTenantSession(
+                                    masterUid = masterUid,
+                                    dataUid = masterUid,
+                                    backend = null
+                                )
+                            )
+                            return@launch
+                        }
+                        val authProbe = FirebaseTenantAutoProvisioner.probeAuthInitializationPublic(
+                            apiKey = refreshedCfg.apiKey,
+                            projectId = refreshedCfg.projectId
+                        )
+                        if (authProbe.status == FirebaseTenantAutoProvisioner.AuthProbeStatus.CONFIGURATION_NOT_FOUND) {
+                            isInteractiveLoading = false
+                            gateState = TenantGateUiState.NeedsOneTapConsent(
+                                config = refreshedCfg,
+                                errorMessage = AuthManager.formatTenantAuthError(
+                                    rawMessage = "CONFIGURATION_NOT_FOUND",
+                                    projectId = refreshedCfg.projectId,
+                                    usedBrowserOAuth = false
+                                )
+                            )
+                            return@launch
+                        }
+                        isInteractiveLoading = false
+                        gateState = resolveNextGateState(
+                            context = context,
+                            masterUid = masterUid,
+                            cleanEmail = cleanEmail,
+                            targetConfig = refreshedCfg,
+                            currentState = TenantGateUiState.ResolvingCloudRoute
+                        )
+                    }
+                },
+                onAutoRepairServer = if (showAutoRepairAction) {
+                    {
+                        dismissedRecoveryThisSession = false
+                        pendingRecovery = PendingAutoDbRecovery(
+                            projectId = cfg.projectId,
+                            databaseId = cfg.effectiveDatabaseId(),
+                            isByobTenant = true,
+                            displayName = cfg.displayTitle().ifBlank { cleanEmail.substringBefore("@") },
+                            rawError = state.errorMessage.orEmpty()
+                        )
+                        requestCloudTokenFor(CloudOAuthPurpose.AUTO_REBUILD_DELETED_DB, silentOnly = false)
+                    }
+                } else {
+                    null
                 },
                 onSwitchAccount = {
                     TenantFirebaseManager.signOutAllTenantSessions(context)
@@ -1701,7 +1770,9 @@ private fun TenantAutoConnectingScaffold(
     showActionButtons: Boolean,
     onOneTapGoogle: () -> Unit,
     onBrowserGoogle: () -> Unit,
-    onSwitchAccount: () -> Unit
+    onSwitchAccount: () -> Unit,
+    onRefreshAndReconnect: (() -> Unit)? = null,
+    onAutoRepairServer: (() -> Unit)? = null
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -1841,6 +1912,46 @@ private fun TenantAutoConnectingScaffold(
                             )
                             Spacer(modifier = Modifier.size(8.dp))
                             Text("Sambungkan via Browser Google")
+                        }
+
+                        if (onAutoRepairServer != null) {
+                            FilledTonalButton(
+                                onClick = onAutoRepairServer,
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("tenant_auto_repair_server_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoFixHigh,
+                                    contentDescription = "Perbaiki Server Otomatis",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Perbaiki Server BYOB Otomatis", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        if (onRefreshAndReconnect != null) {
+                            FilledTonalButton(
+                                onClick = onRefreshAndReconnect,
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("tenant_refresh_server_config_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Muat Ulang Konfigurasi",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Muat Ulang Konfigurasi & Coba Lagi", fontWeight = FontWeight.SemiBold)
+                            }
                         }
 
                         TextButton(

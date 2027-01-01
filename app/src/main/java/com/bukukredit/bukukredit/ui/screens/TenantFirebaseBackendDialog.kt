@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
@@ -299,8 +301,11 @@ fun TenantFirebaseBackendDialog(
                     summary = if (finalSuccess) {
                         "Selesai! Semua 3 aturan berhasil diterapkan ke $cleanPid."
                     } else {
-                        "Server berhasil disimpan, periksa catatan kecil di bawah."
-                    }
+                        report.summary
+                    },
+                    authInitialized = report.authInitialized,
+                    googleSignInEnabled = report.googleSignInEnabled,
+                    authConsoleUrl = report.authConsoleUrl
                 )
                 // Wipe volatile token right after successful cloud push
                 if (finalSuccess) {
@@ -394,13 +399,16 @@ fun TenantFirebaseBackendDialog(
     }
 
     var pendingAutoCreateBrandNew by remember { mutableStateOf(false) }
+    var pendingDirectRepairProjectId by remember { mutableStateOf<String?>(null) }
 
     // 1-Tap Google Play Services AuthorizationClient consent result handler
     val cloudAuthResolutionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
         val shouldAutoCreate = pendingAutoCreateBrandNew
+        val directRepairPid = pendingDirectRepairProjectId
         pendingAutoCreateBrandNew = false
+        pendingDirectRepairProjectId = null
         if (activityResult.resultCode == Activity.RESULT_OK && activityResult.data != null) {
             runCatching {
                 Identity.getAuthorizationClient(context)
@@ -409,11 +417,20 @@ fun TenantFirebaseBackendDialog(
                 val token = authResult.accessToken.orEmpty()
                 if (token.isNotBlank()) {
                     cloudAccessToken = token
-                    if (shouldAutoCreate) {
-                        isAuthorizingOrLoadingProjects = false
-                        runOneClickCreateAndProvision()
-                    } else {
-                        loadRealFirebaseProjects(token)
+                    when {
+                        !directRepairPid.isNullOrBlank() -> {
+                            isAuthorizingOrLoadingProjects = false
+                            runOneClickProvisionForProject(
+                                targetProjectId = directRepairPid,
+                                targetLabel = label.ifBlank { directRepairPid },
+                                tokenToUse = token
+                            )
+                        }
+                        shouldAutoCreate -> {
+                            isAuthorizingOrLoadingProjects = false
+                            runOneClickCreateAndProvision()
+                        }
+                        else -> loadRealFirebaseProjects(token)
                     }
                 } else {
                     isAuthorizingOrLoadingProjects = false
@@ -431,25 +448,35 @@ fun TenantFirebaseBackendDialog(
         }
     }
 
-    fun startOneClickFirebasePicker(autoCreateNewProject: Boolean = false) {
+    fun startOneClickFirebasePicker(
+        autoCreateNewProject: Boolean = false,
+        directRepairProjectId: String? = null
+    ) {
         if (isAuthorizingOrLoadingProjects || isProvisioning) return
         projectDiscoveryError = null
         autoProvisionReport = null
         statusFeedback = null
 
+        val cleanDirectPid = directRepairProjectId?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+
         // If we already have a fresh volatile token, proceed immediately!
         if (cloudAccessToken.trim().length >= 20) {
-            if (autoCreateNewProject) {
-                runOneClickCreateAndProvision()
-            } else {
-                loadRealFirebaseProjects(cloudAccessToken)
+            when {
+                cleanDirectPid != null -> runOneClickProvisionForProject(
+                    targetProjectId = cleanDirectPid,
+                    targetLabel = label.ifBlank { cleanDirectPid },
+                    tokenToUse = cloudAccessToken
+                )
+                autoCreateNewProject -> runOneClickCreateAndProvision()
+                else -> loadRealFirebaseProjects(cloudAccessToken)
             }
             return
         }
 
         scope.launch {
             isAuthorizingOrLoadingProjects = true
-            pendingAutoCreateBrandNew = autoCreateNewProject
+            pendingAutoCreateBrandNew = autoCreateNewProject && cleanDirectPid == null
+            pendingDirectRepairProjectId = cleanDirectPid
             runCatching {
                 val request = AuthorizationRequest.builder()
                     .setRequestedScopes(CLOUD_PROVISION_SCOPES)
@@ -464,19 +491,30 @@ fun TenantFirebaseBackendDialog(
                         )
                     } else {
                         pendingAutoCreateBrandNew = false
+                        pendingDirectRepairProjectId = null
                         isAuthorizingOrLoadingProjects = false
                         projectDiscoveryError = "Izin Google Cloud tidak tersedia otomatis. Gunakan Impor google-services.json."
                     }
                 } else {
                     pendingAutoCreateBrandNew = false
+                    pendingDirectRepairProjectId = null
                     val token = authResult.accessToken.orEmpty()
                     if (token.isNotBlank()) {
                         cloudAccessToken = token
-                        if (autoCreateNewProject) {
-                            isAuthorizingOrLoadingProjects = false
-                            runOneClickCreateAndProvision()
-                        } else {
-                            loadRealFirebaseProjects(token)
+                        when {
+                            cleanDirectPid != null -> {
+                                isAuthorizingOrLoadingProjects = false
+                                runOneClickProvisionForProject(
+                                    targetProjectId = cleanDirectPid,
+                                    targetLabel = label.ifBlank { cleanDirectPid },
+                                    tokenToUse = token
+                                )
+                            }
+                            autoCreateNewProject -> {
+                                isAuthorizingOrLoadingProjects = false
+                                runOneClickCreateAndProvision()
+                            }
+                            else -> loadRealFirebaseProjects(token)
                         }
                     } else {
                         isAuthorizingOrLoadingProjects = false
@@ -485,6 +523,7 @@ fun TenantFirebaseBackendDialog(
                 }
             }.onFailure { err ->
                 pendingAutoCreateBrandNew = false
+                pendingDirectRepairProjectId = null
                 isAuthorizingOrLoadingProjects = false
                 projectDiscoveryError =
                     "Layanan otorisasi cepat belum siap (${err.localizedMessage ?: "perlu login"}). Anda tetap bisa memakai 1-Klik Impor google-services.json di bawah."
@@ -675,6 +714,38 @@ fun TenantFirebaseBackendDialog(
                                 Text("Matikan", color = LedgerTokens.OutflowRed)
                             }
                         }
+                    }
+                }
+
+                // =========================================================================
+                // 1A. DIRECT 1-TAP REPAIR FOR EXISTING BYOB / POOL PROJECT
+                // =========================================================================
+                val existingRepairProjectId = projectId.trim().lowercase()
+                if (existingRepairProjectId.isNotBlank() &&
+                    !existingRepairProjectId.equals(AutoByobRegistrationOrchestrator.MASTER_PROJECT_ID, ignoreCase = true)
+                ) {
+                    Button(
+                        onClick = {
+                            startOneClickFirebasePicker(
+                                autoCreateNewProject = false,
+                                directRepairProjectId = existingRepairProjectId
+                            )
+                        },
+                        enabled = !isAuthorizingOrLoadingProjects && !isProvisioning && !isMutating,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .testTag("byob_direct_repair_project_button")
+                    ) {
+                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Perbaiki Auth & Rules ($existingRepairProjectId)",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -1085,13 +1156,51 @@ fun TenantFirebaseBackendDialog(
                                     }
                                 }
                             }
-                            val hasRetryableIssue = report.steps.any {
-                                it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED ||
-                                    it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.WARNING
-                            }
+                            val hasRetryableIssue = !report.authInitialized ||
+                                !report.googleSignInEnabled ||
+                                report.steps.any {
+                                    it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.FAILED ||
+                                        it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.WARNING
+                                }
                             val targetPid = report.resolvedConfig.projectId.ifBlank { projectId }.trim()
                             if (hasRetryableIssue && targetPid.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
+                                if (!report.authInitialized || !report.googleSignInEnabled) {
+                                    val consoleUrl = report.authConsoleUrl.ifBlank {
+                                        "https://console.firebase.google.com/project/$targetPid/authentication/providers"
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(consoleUrl)).apply {
+                                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    }
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Buka Firebase Console -> $targetPid -> Authentication -> Sign-in method -> Google",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("byob_open_auth_console_button")
+                                    ) {
+                                        Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Buka Firebase Console → Authentication",
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                                 Button(
                                     onClick = {
                                         if (cloudAccessToken.trim().length >= 20) {
@@ -1101,7 +1210,7 @@ fun TenantFirebaseBackendDialog(
                                                 tokenToUse = cloudAccessToken
                                             )
                                         } else {
-                                            startOneClickFirebasePicker()
+                                            startOneClickFirebasePicker(directRepairProjectId = targetPid)
                                         }
                                     },
                                     enabled = !isProvisioning && !isMutating,

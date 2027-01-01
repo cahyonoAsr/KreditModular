@@ -73,7 +73,9 @@ data class PoolServerDiagnosticResult(
     val statusTitle: String,
     val statusDetail: String,
     val severity: DiagnosticSeverity,
-    val recommendation: String? = null
+    val recommendation: String? = null,
+    val authInitialized: Boolean = true,
+    val authErrorCode: String = ""
 )
 
 data class ByobPoolSyncDiagnosticReport(
@@ -311,7 +313,7 @@ object ByobPoolSyncDiagnostics {
         }
 
         val readyHealthyCount = poolResults.count {
-            it.isReadyForAutoAssign && it.reachable && !it.isMasterProjectCollision
+            it.isReadyForAutoAssign && it.reachable && it.authInitialized && !it.isMasterProjectCollision
         }
         val overallSeverity = classifyOverallSeverity(
             syncSeverity = syncResult.severity,
@@ -429,7 +431,9 @@ object ByobPoolSyncDiagnostics {
             reachable = probe.reachable,
             rulesProtected = probe.rulesProtected,
             hasWebClientId = hasWebClientId,
-            probeTitle = probe.title
+            probeTitle = probe.title,
+            authInitialized = probe.authInitialized,
+            authErrorCode = probe.authErrorCode
         )
 
         return PoolServerDiagnosticResult(
@@ -448,7 +452,9 @@ object ByobPoolSyncDiagnostics {
             statusTitle = probe.title,
             statusDetail = probe.detail,
             severity = severity,
-            recommendation = recommendation
+            recommendation = recommendation,
+            authInitialized = probe.authInitialized,
+            authErrorCode = probe.authErrorCode
         )
     }
 
@@ -473,13 +479,21 @@ object ByobPoolSyncDiagnostics {
         reachable: Boolean,
         rulesProtected: Boolean,
         hasWebClientId: Boolean,
-        probeTitle: String = ""
+        probeTitle: String = "",
+        authInitialized: Boolean = true,
+        authErrorCode: String = ""
     ): Pair<DiagnosticSeverity, String?> {
+        if (!authInitialized || authErrorCode.equals("CONFIGURATION_NOT_FOUND", ignoreCase = true) ||
+            probeTitle.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true)
+        ) {
+            return DiagnosticSeverity.ERROR to
+                "Firebase Authentication belum aktif (CONFIGURATION_NOT_FOUND). Ketuk 'Perbaiki Server' di kartu Pool, atau buka Firebase Console -> Authentication -> Get Started lalu aktifkan metode login Google."
+        }
         if (!reachable) {
             val rec = if (probeTitle.contains("Belum Dibuat", ignoreCase = true)) {
                 "Buka Firebase Console -> Firestore Database -> Buat database '(default)', lalu pasang firestore.rules."
             } else {
-                "Periksa status proyek di Firebase Console, pastikan Firestore aktif, atau impor ulang google-services.json."
+                "Periksa status proyek di Firebase Console, pastikan Firestore & Auth aktif, lalu ketuk 'Perbaiki Server'."
             }
             return DiagnosticSeverity.ERROR to rec
         }
@@ -489,11 +503,11 @@ object ByobPoolSyncDiagnostics {
         }
         if (!rulesProtected) {
             return DiagnosticSeverity.WARNING to
-                "Database merespons namun Firestore Rules belum memblokir akses anonim. Pasang tenant_firestore.rules agar data klien aman."
+                "Database merespons namun Firestore Rules belum memblokir akses anonim. Ketuk 'Perbaiki Server' untuk memasang tenant_firestore.rules."
         }
         if (!hasWebClientId) {
             return DiagnosticSeverity.WARNING to
-                "Web Client ID (OAuth) kosong — aktifkan metode login Google di Firebase Authentication lalu perbarui konfigurasi server agar login klien 1-ketuk lebih mulus."
+                "Web Client ID (OAuth) kosong — aktifkan metode login Google di Firebase Authentication lalu ketuk 'Perbaiki Server' agar login klien 1-ketuk lebih mulus."
         }
         return DiagnosticSeverity.HEALTHY to null
     }
@@ -506,7 +520,7 @@ object ByobPoolSyncDiagnostics {
         if (syncSeverity == DiagnosticSeverity.ERROR) return DiagnosticSeverity.ERROR
         if (poolResults.isEmpty()) return DiagnosticSeverity.WARNING
         val hasAnyHealthyReadyPool = poolResults.any {
-            it.isReadyForAutoAssign && it.reachable && !it.isMasterProjectCollision
+            it.isReadyForAutoAssign && it.reachable && it.authInitialized && !it.isMasterProjectCollision
         }
         if (!hasAnyHealthyReadyPool) return DiagnosticSeverity.ERROR
         val hasAnyPoolError = poolResults.any { it.severity == DiagnosticSeverity.ERROR }
@@ -582,7 +596,7 @@ object ByobPoolSyncDiagnostics {
             } else {
                 report.poolResults.forEachIndexed { idx, p ->
                     appendLine("${idx + 1}. ${p.label} [${p.projectId}] — ${p.severity.labelId}")
-                    appendLine("   Status: ${p.statusTitle} | Latensi: ${formatLatencyMs(p.latencyMs)} | RulesAman=${p.rulesProtected} | AutoAssign=${p.isReadyForAutoAssign} | WebClientId=${p.hasWebClientId}")
+                    appendLine("   Status: ${p.statusTitle} | AuthAktif=${p.authInitialized} | Latensi: ${formatLatencyMs(p.latencyMs)} | RulesAman=${p.rulesProtected} | AutoAssign=${p.isReadyForAutoAssign} | WebClientId=${p.hasWebClientId}")
                     appendLine("   Detail: ${p.statusDetail}")
                     if (!p.recommendation.isNullOrBlank()) {
                         appendLine("   Saran : ${p.recommendation}")

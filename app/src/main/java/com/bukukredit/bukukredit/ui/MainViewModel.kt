@@ -4778,10 +4778,10 @@ class MainViewModel(
             res.onSuccess {
                 emitSound(SoundEvent.RECORD_SAVED)
                 customizationStore.appendMasterAuditEvent(
-                    action = "Hapus Server Auto-BYOB",
-                    detail = "Server $poolId dihapus dari Pool Otomatis"
+                    action = "Hapus Server & Proyek Auto-BYOB",
+                    detail = "Server pool & proyek database $poolId dihapus permanen serta routing akun terkait dilepas"
                 )
-                _snackbarMessage.value = "Server $poolId dihapus dari Pool Auto-BYOB."
+                _snackbarMessage.value = "Server pool $poolId & proyek databasenya berhasil dihapus permanen."
             }.onFailure { err ->
                 emitSound(SoundEvent.WARNING_ERROR)
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal menghapus server dari Pool Auto-BYOB"
@@ -5173,20 +5173,38 @@ class MainViewModel(
 
     fun deleteSuperUserLicense(licenseId: String) {
         if (!isMasterGoogleOwner || currentRole() != WorkspaceRole.SUPER_USER) return
-        val targetEmail = currentSuccessData()?.superUserLicenses?.find { it.id == licenseId }?.email ?: licenseId
+        val targetLicense = currentSuccessData()?.superUserLicenses?.find { it.id == licenseId }
+        val targetEmail = targetLicense?.email ?: licenseId
+        val assignedPoolPid = targetLicense?.firebaseProjectId.orEmpty()
         viewModelScope.launch {
-            accessRepository.deleteSuperUserLicense(licenseId)
-                .onSuccess {
+            _isMutating.value = true
+            val wipeRes = if (targetLicense != null) {
+                accessRepository.deleteSuperUserLicenseAndAllMasterData(
+                    licenseId = licenseId,
+                    targetEmailRaw = targetLicense.email,
+                    assignedPoolProjectId = assignedPoolPid
+                )
+            } else {
+                accessRepository.deleteSuperUserLicense(licenseId).map {
+                    WorkspaceAccessRepository.SuperUserDatabaseWipeSummary(
+                        deletedMasterDocs = 1,
+                        discoveredUids = emptySet()
+                    )
+                }
+            }
+            _isMutating.value = false
+            wipeRes
+                .onSuccess { summary ->
                     emitSound(SoundEvent.RECORD_SAVED)
                     customizationStore.appendMasterAuditEvent(
-                        action = "Hapus Super User",
-                        detail = "Lisensi $targetEmail dihapus permanen"
+                        action = "Hapus Super User & Database",
+                        detail = "Lisensi & seluruh database $targetEmail dihapus permanen (${summary.deletedMasterDocs} dokumen Master)"
                     )
-                    _snackbarMessage.value = "Akun Super User dihapus dari daftar aktif"
+                    _snackbarMessage.value = "Super User $targetEmail & seluruh databasenya berhasil dihapus permanen (${summary.deletedMasterDocs} dokumen)."
                 }
                 .onFailure { err ->
                     emitSound(SoundEvent.WARNING_ERROR)
-                    _snackbarMessage.value = err.localizedMessage ?: "Gagal menghapus Super User"
+                    _snackbarMessage.value = err.localizedMessage ?: "Gagal menghapus Super User & database"
                 }
         }
     }

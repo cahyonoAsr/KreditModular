@@ -50,13 +50,17 @@ object AutoByobRegistrationOrchestrator {
     data class DedicatedProvisionOutcome(
         val config: TenantFirebaseBackendConfig?,
         val projectId: String,
-        val detailMessage: String
+        val detailMessage: String,
+        val authInitialized: Boolean = true,
+        val googleSignInEnabled: Boolean = true,
+        val authConsoleUrl: String = ""
     )
 
     /**
-     * Fetches the deterministic Master-approved Auto-BYOB Pool Server for [email] (if Super Admin
-     * configured at least one active pool server). Works 100% with ZERO Google Cloud OAuth so it
-     * operates smoothly even when OAuth Consent Screen status is still Testing (not Public).
+     * Fetches the first healthy, non-full Master-approved Auto-BYOB Pool Server for [email].
+     * Performs a lightweight public Auth readiness probe so new users are never auto-assigned
+     * onto a Pool server whose Firebase Authentication is uninitialized (`CONFIGURATION_NOT_FOUND`)
+     * or whose project/API key has been deleted.
      */
     suspend fun fetchApprovedPoolServerForEmail(
         masterDb: FirebaseFirestore,
@@ -76,7 +80,23 @@ object AutoByobRegistrationOrchestrator {
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ).filter { it.isReadyForAutoAssign() }
             )
-            ByobPoolServer.pickNextAvailable(pool)
+            if (pool.isEmpty()) return@runCatching null
+
+            // Prefer the first non-full server whose Firebase Auth is verified READY (or not fatally unconfigured)
+            val orderedCandidates = pool.filter { !it.isFull() }.ifEmpty { pool }
+            for (candidate in orderedCandidates) {
+                val probe = FirebaseTenantAutoProvisioner.probeAuthInitializationPublic(
+                    apiKey = candidate.firebaseApiKey,
+                    projectId = candidate.firebaseProjectId
+                )
+                val fatallyBroken = probe.status == FirebaseTenantAutoProvisioner.AuthProbeStatus.CONFIGURATION_NOT_FOUND ||
+                    probe.status == FirebaseTenantAutoProvisioner.AuthProbeStatus.API_KEY_INVALID ||
+                    probe.status == FirebaseTenantAutoProvisioner.AuthProbeStatus.PROJECT_NOT_FOUND
+                if (!fatallyBroken) {
+                    return@runCatching candidate
+                }
+            }
+            null
         }.getOrNull()
     }
 
@@ -231,18 +251,37 @@ object AutoByobRegistrationOrchestrator {
             it.ruleNumber == 2 && it.status == FirebaseTenantAutoProvisioner.ProvisionStepStatus.SUCCESS
         }
 
-        return if (validated.isSuccess && rule2Succeeded && isAllowedClientByobProjectId(finalConfig.projectId)) {
+        return if (validated.isSuccess &&
+            rule2Succeeded &&
+            report.authInitialized &&
+            isAllowedClientByobProjectId(finalConfig.projectId)
+        ) {
+            val extraNote = if (!report.googleSignInEnabled) {
+                " Catatan: pastikan metode login Google aktif di Firebase Console (${summary.projectId})."
+            } else {
+                ""
+            }
             DedicatedProvisionOutcome(
                 config = validated.getOrThrow(),
                 projectId = summary.projectId,
-                detailMessage = "Server Firebase baru (${summary.projectId}) otomatis siap digunakan!"
+                detailMessage = "Server Firebase baru (${summary.projectId}) otomatis siap digunakan!$extraNote",
+                authInitialized = true,
+                googleSignInEnabled = report.googleSignInEnabled,
+                authConsoleUrl = report.authConsoleUrl
             )
         } else {
             DedicatedProvisionOutcome(
                 config = null,
                 projectId = summary.projectId,
-                detailMessage = validated.exceptionOrNull()?.message
-                    ?: report.summary
+                detailMessage = when {
+                    !report.authInitialized ->
+                        "Proyek '${summary.projectId}' berhasil dibuat, tetapi Firebase Authentication belum aktif (CONFIGURATION_NOT_FOUND). Buka Firebase Console -> Authentication -> Get Started lalu aktifkan Google Sign-In, kemudian ulangi."
+                    else ->
+                        validated.exceptionOrNull()?.message ?: report.summary
+                },
+                authInitialized = report.authInitialized,
+                googleSignInEnabled = report.googleSignInEnabled,
+                authConsoleUrl = report.authConsoleUrl
             )
         }
     }

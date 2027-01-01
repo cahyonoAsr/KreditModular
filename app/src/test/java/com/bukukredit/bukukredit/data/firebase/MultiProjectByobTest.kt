@@ -606,4 +606,88 @@ class MultiProjectByobTest {
         assertTrue(FirebaseTenantAutoProvisioner.isServicePropagationError(403, svcDisabledBody))
         assertFalse(FirebaseTenantAutoProvisioner.isServicePropagationError(200, svcDisabledBody))
     }
+
+    @Test
+    fun authProbeAndFormatter_detectsConfigurationNotFoundReliably() {
+        val ready = FirebaseTenantAutoProvisioner.classifyAuthProbeResponse(200, """{"kind":"identitytoolkit#CreateAuthUriResponse","registered":false}""")
+        assertTrue(ready.isReady)
+        assertEquals(FirebaseTenantAutoProvisioner.AuthProbeStatus.READY, ready.status)
+
+        val notConfigured = FirebaseTenantAutoProvisioner.classifyAuthProbeResponse(
+            400,
+            """{"error":{"code":400,"message":"CONFIGURATION_NOT_FOUND"}}"""
+        )
+        assertFalse(notConfigured.isReady)
+        assertEquals(FirebaseTenantAutoProvisioner.AuthProbeStatus.CONFIGURATION_NOT_FOUND, notConfigured.status)
+
+        val badKey = FirebaseTenantAutoProvisioner.classifyAuthProbeResponse(
+            400,
+            """{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","errors":[{"reason":"API_KEY_INVALID"}]}}"""
+        )
+        assertEquals(FirebaseTenantAutoProvisioner.AuthProbeStatus.API_KEY_INVALID, badKey.status)
+
+        val rawErr = "An internal error has occurred. [ CONFIGURATION_NOT_FOUND ]"
+        assertTrue(AuthManager.isAuthConfigurationNotFoundError(rawErr))
+        val formatted = AuthManager.formatTenantAuthError(rawErr, "bk-pool-auto-byob-1148", usedBrowserOAuth = false)
+        assertTrue(formatted.contains("bk-pool-auto-byob-1148"))
+        assertTrue(formatted.contains("CONFIGURATION_NOT_FOUND"))
+        assertTrue(AuthManager.isAuthConfigurationNotFoundError(formatted))
+
+        val (authErrSev, authErrRec) = ByobPoolSyncDiagnostics.evaluatePoolServerResult(
+            active = true,
+            autoAssignNewUsers = true,
+            reachable = false,
+            rulesProtected = false,
+            hasWebClientId = false,
+            probeTitle = "Firebase Auth Belum Aktif (CONFIGURATION_NOT_FOUND)",
+            authInitialized = false,
+            authErrorCode = "CONFIGURATION_NOT_FOUND"
+        )
+        assertEquals(DiagnosticSeverity.ERROR, authErrSev)
+        assertNotNull(authErrRec)
+        assertTrue(authErrRec!!.contains("CONFIGURATION_NOT_FOUND"))
+    }
+
+    @Test
+    fun projectCleanupEngine_guardsMasterProjectAndClassifiesDeleteResponses() {
+        assertFalse(FirebaseProjectCleanupEngine.isDeletableExternalProject(AutoByobRegistrationOrchestrator.MASTER_PROJECT_ID))
+        assertFalse(FirebaseProjectCleanupEngine.isDeletableExternalProject("IMPERIAL-SIGNER-281009"))
+        assertFalse(FirebaseProjectCleanupEngine.isDeletableExternalProject(""))
+        assertFalse(FirebaseProjectCleanupEngine.isDeletableExternalProject("../bad"))
+        assertTrue(FirebaseProjectCleanupEngine.isDeletableExternalProject("bk-pool-auto-byob-1148"))
+
+        val deletedOk = FirebaseProjectCleanupEngine.classifyProjectDeleteHttpResult(
+            projectId = "bk-pool-auto-byob-1148",
+            httpCode = 200,
+            responseBody = """{"name":"operations/delete-123","done":true}""",
+            databaseDeleted = true
+        )
+        assertTrue(deletedOk.projectDeleted)
+        assertFalse(deletedOk.alreadyAbsent)
+
+        val alreadyDeleted = FirebaseProjectCleanupEngine.classifyProjectDeleteHttpResult(
+            projectId = "bk-pool-auto-byob-1148",
+            httpCode = 404,
+            responseBody = """{"error":{"code":404,"message":"Requested entity was not found (NOT_FOUND)"}}""",
+            databaseDeleted = true
+        )
+        assertTrue(alreadyDeleted.projectDeleted)
+        assertTrue(alreadyDeleted.alreadyAbsent)
+
+        val forbidden = FirebaseProjectCleanupEngine.classifyProjectDeleteHttpResult(
+            projectId = "bk-pool-auto-byob-1148",
+            httpCode = 403,
+            responseBody = """{"error":{"code":403,"message":"PERMISSION_DENIED"}}""",
+            databaseDeleted = false
+        )
+        assertFalse(forbidden.projectDeleted)
+        assertTrue(forbidden.detail.contains("403"))
+
+        assertTrue(FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS.contains("customers"))
+        assertTrue(FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS.contains("credits"))
+        assertTrue(FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS.contains("payments"))
+        assertTrue(FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS.contains("products"))
+        assertTrue(FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS.contains("storeConfig"))
+        assertEquals(15, FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS.size)
+    }
 }

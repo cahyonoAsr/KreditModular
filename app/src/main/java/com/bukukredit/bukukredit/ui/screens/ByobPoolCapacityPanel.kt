@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Delete
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -110,6 +112,7 @@ fun ByobPoolCapacityPanel(
         priorityOrder: Int,
         onDone: () -> Unit
     ) -> Unit,
+    onRepairPoolServer: (ByobPoolServer) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showFirebasePlanDetails by remember { mutableStateOf(false) }
@@ -435,6 +438,7 @@ fun ByobPoolCapacityPanel(
                 isMutating = isMutating,
                 onToggle = { checked -> onTogglePoolServer(snapshot.server, checked) },
                 onConfigureCapacity = { editingSnapshot = snapshot },
+                onRepairServer = { onRepairPoolServer(snapshot.server) },
                 onDelete = { onDeletePoolServer(snapshot.server) }
             )
         }
@@ -578,6 +582,7 @@ private fun PoolServerMemoryCard(
     isMutating: Boolean,
     onToggle: (Boolean) -> Unit,
     onConfigureCapacity: () -> Unit,
+    onRepairServer: () -> Unit,
     onDelete: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -800,6 +805,29 @@ private fun PoolServerMemoryCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            FilledTonalButton(
+                onClick = onRepairServer,
+                enabled = !isMutating,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("sa_pool_repair_${snapshot.server.firebaseProjectId}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Build,
+                    contentDescription = "Perbaiki server ${snapshot.server.firebaseProjectId}",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Perbaiki Auth, SHA & Update Rules",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // Expanded 4-Metric Firebase Quota Breakdown + Assigned Tenant Emails Preview

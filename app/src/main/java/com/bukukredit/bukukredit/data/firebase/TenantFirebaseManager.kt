@@ -31,7 +31,9 @@ data class TenantConnectionTestResult(
     val reachable: Boolean,
     val title: String,
     val detail: String,
-    val rulesProtected: Boolean = false
+    val rulesProtected: Boolean = false,
+    val authInitialized: Boolean = true,
+    val authErrorCode: String = ""
 )
 
 data class CachedTenantBackendRecord(
@@ -282,6 +284,32 @@ object TenantFirebaseManager {
     }
 
     /**
+     * Disposes and removes any cached secondary [FirebaseApp] + Auth session for [rawConfig]
+     * so a subsequent connection attempt initializes cleanly against freshly repaired server settings.
+     */
+    fun resetTenantAppInstance(
+        context: Context,
+        rawConfig: TenantFirebaseBackendConfig
+    ) {
+        val appCtx = context.applicationContext
+        val normalized = rawConfig.normalized()
+        val targetAppName = appNameFor(normalized)
+        synchronized(appInitLock) {
+            runCatching {
+                FirebaseApp.getApps(appCtx)
+                    .filter { it.name == targetAppName || (it.name.startsWith(APP_NAME_PREFIX) && it.options.projectId.equals(normalized.projectId, ignoreCase = true)) }
+                    .forEach { app ->
+                        runCatching { FirebaseAuth.getInstance(app).signOut() }
+                        configuredAppCheckApps.remove(app.name)
+                        knownTenantAppNames.remove(app.name)
+                        configuredFirestoreKeys.removeIf { key -> key.startsWith("${app.name}::") }
+                        runCatching { app.delete() }
+                    }
+            }
+        }
+    }
+
+    /**
      * Resolves whether [masterEmail] is registered to use a dedicated BYOB Firebase project:
      * 1. Master Owner (`saputragadel@gmail.com`) always uses the Master Control Plane project.
      * 2. Checks `superUserLicenses/{sha256(email)}` for an active BYOB backend configuration.
@@ -292,7 +320,8 @@ object TenantFirebaseManager {
         context: Context,
         masterDb: FirebaseFirestore,
         masterEmail: String,
-        timeoutMs: Long = 6_500L
+        timeoutMs: Long = 6_500L,
+        forceServer: Boolean = false
     ): Result<TenantFirebaseBackendConfig?> {
         val cleanEmail = masterEmail.trim().lowercase()
         if (cleanEmail.isBlank() || StaffAuthConstants.isMasterGoogleAccount(cleanEmail)) {
@@ -300,11 +329,12 @@ object TenantFirebaseManager {
             return Result.success(null)
         }
         val docId = StaffAuthConstants.licenseDocumentIdForEmail(cleanEmail)
+        val source = if (forceServer) Source.SERVER else Source.DEFAULT
         return try {
             val resolved: TenantFirebaseBackendConfig? = withTimeoutOrNull(timeoutMs) {
                 // Step 1: Check Super User's own license doc first
                 val licenseSnap = runCatching {
-                    masterDb.collection("superUserLicenses").document(docId).get().await()
+                    masterDb.collection("superUserLicenses").document(docId).get(source).await()
                 }.getOrNull()
                 val license = licenseSnap?.takeIf { it.exists() }?.toObject(SuperUserLicense::class.java)
                 val licenseConfig = license?.takeIf { it.active }?.toTenantFirebaseBackendConfig()
@@ -314,7 +344,7 @@ object TenantFirebaseManager {
 
                 // Step 2: Check staff/collaborator auto-routing table
                 val routeSnap = runCatching {
-                    masterDb.collection("tenantBackendRoutes").document(docId).get().await()
+                    masterDb.collection("tenantBackendRoutes").document(docId).get(source).await()
                 }.getOrNull()
                 val route = routeSnap?.takeIf { it.exists() }?.toObject(TenantBackendRoute::class.java)
                 route?.takeIf { it.active }?.toTenantFirebaseBackendConfig()
@@ -351,6 +381,36 @@ object TenantFirebaseManager {
             )
         }
         return try {
+            // 1. Live Firebase Auth / Identity Platform probe (catches CONFIGURATION_NOT_FOUND immediately!)
+            val authProbe = FirebaseTenantAutoProvisioner.probeAuthInitializationPublic(
+                apiKey = validated.apiKey,
+                projectId = validated.projectId
+            )
+            when (authProbe.status) {
+                FirebaseTenantAutoProvisioner.AuthProbeStatus.CONFIGURATION_NOT_FOUND -> {
+                    return TenantConnectionTestResult(
+                        reachable = false,
+                        title = "Firebase Auth Belum Aktif (CONFIGURATION_NOT_FOUND)",
+                        detail = "Proyek '${validated.projectId}' belum mengaktifkan Firebase Authentication. Klien tidak akan bisa login sebelum Authentication -> Get Started & Login Google diaktifkan.",
+                        rulesProtected = false,
+                        authInitialized = false,
+                        authErrorCode = "CONFIGURATION_NOT_FOUND"
+                    )
+                }
+                FirebaseTenantAutoProvisioner.AuthProbeStatus.API_KEY_INVALID,
+                FirebaseTenantAutoProvisioner.AuthProbeStatus.PROJECT_NOT_FOUND -> {
+                    return TenantConnectionTestResult(
+                        reachable = false,
+                        title = "API Key / Proyek Tidak Ditemukan (${authProbe.errorCode})",
+                        detail = "Proyek '${validated.projectId}' menolak API Key atau proyek sudah dihapus di Firebase Console.",
+                        rulesProtected = false,
+                        authInitialized = false,
+                        authErrorCode = authProbe.errorCode
+                    )
+                }
+                else -> Unit
+            }
+
             val tenantDb = getTenantFirestore(context, validated)
             val probeResult = withTimeoutOrNull(8_000L) {
                 try {
@@ -361,33 +421,51 @@ object TenantFirebaseManager {
                     TenantConnectionTestResult(
                         reachable = true,
                         title = "Server Firebase Terjangkau",
-                        detail = "Proyek '${validated.projectId}' (database: ${validated.effectiveDatabaseId()}) merespons dengan baik. Pastikan firestore.rules sudah dipasang agar data terlindungi.",
-                        rulesProtected = false
+                        detail = "Proyek '${validated.projectId}' (database: ${validated.effectiveDatabaseId()}) & Firebase Auth aktif. Pastikan firestore.rules sudah dipasang agar data terlindungi.",
+                        rulesProtected = false,
+                        authInitialized = authProbe.status != FirebaseTenantAutoProvisioner.AuthProbeStatus.OPERATION_NOT_ALLOWED,
+                        authErrorCode = authProbe.errorCode
                     )
                 } catch (fe: FirebaseFirestoreException) {
                     when (fe.code) {
                         FirebaseFirestoreException.Code.PERMISSION_DENIED,
                         FirebaseFirestoreException.Code.UNAUTHENTICATED -> TenantConnectionTestResult(
                             reachable = true,
-                            title = "Terhubung & Terlindungi Rules",
-                            detail = "Proyek '${validated.projectId}' (database: ${validated.effectiveDatabaseId()}) aktif, dapat dijangkau, dan aturan keamanan Firestore sudah aktif menolak akses tanpa login.",
-                            rulesProtected = true
+                            title = if (authProbe.status == FirebaseTenantAutoProvisioner.AuthProbeStatus.OPERATION_NOT_ALLOWED) {
+                                "Firestore Siap • Login Google Belum Aktif"
+                            } else {
+                                "Terhubung & Terlindungi Rules"
+                            },
+                            detail = if (authProbe.status == FirebaseTenantAutoProvisioner.AuthProbeStatus.OPERATION_NOT_ALLOWED) {
+                                "Firestore '${validated.projectId}' aktif, tetapi metode login Google belum aktif (OPERATION_NOT_ALLOWED)."
+                            } else {
+                                "Proyek '${validated.projectId}' (database: ${validated.effectiveDatabaseId()}) aktif, Firebase Auth siap, dan aturan keamanan Firestore sudah aktif."
+                            },
+                            rulesProtected = true,
+                            authInitialized = authProbe.status != FirebaseTenantAutoProvisioner.AuthProbeStatus.OPERATION_NOT_ALLOWED,
+                            authErrorCode = authProbe.errorCode
                         )
                         FirebaseFirestoreException.Code.NOT_FOUND -> TenantConnectionTestResult(
                             reachable = false,
                             title = "Database Firestore Belum Dibuat",
-                            detail = "Proyek '${validated.projectId}' ditemukan, tetapi database '${validated.effectiveDatabaseId()}' belum dibuat di Firebase Console -> Firestore Database."
+                            detail = "Proyek '${validated.projectId}' ditemukan, tetapi database '${validated.effectiveDatabaseId()}' belum dibuat di Firebase Console -> Firestore Database.",
+                            authInitialized = authProbe.isReady,
+                            authErrorCode = authProbe.errorCode
                         )
                         FirebaseFirestoreException.Code.INVALID_ARGUMENT,
                         FirebaseFirestoreException.Code.FAILED_PRECONDITION -> TenantConnectionTestResult(
                             reachable = false,
                             title = "Konfigurasi Proyek Tidak Cocok",
-                            detail = "Firebase menolak permintaan (${fe.code.name}): ${fe.localizedMessage ?: "Periksa Project ID, API Key, dan Database ID."}"
+                            detail = "Firebase menolak permintaan (${fe.code.name}): ${fe.localizedMessage ?: "Periksa Project ID, API Key, dan Database ID."}",
+                            authInitialized = authProbe.isReady,
+                            authErrorCode = authProbe.errorCode
                         )
                         else -> TenantConnectionTestResult(
                             reachable = false,
                             title = "Gagal Menghubungi Server (${fe.code.name})",
-                            detail = fe.localizedMessage ?: "Periksa koneksi internet dan konfigurasi Firebase proyek klien."
+                            detail = fe.localizedMessage ?: "Periksa koneksi internet dan konfigurasi Firebase proyek klien.",
+                            authInitialized = authProbe.isReady,
+                            authErrorCode = authProbe.errorCode
                         )
                     }
                 }
@@ -395,7 +473,9 @@ object TenantFirebaseManager {
             probeResult ?: TenantConnectionTestResult(
                 reachable = false,
                 title = "Waktu Koneksi Habis",
-                detail = "Tidak ada respons dalam 8 detik dari '${validated.projectId}'. Periksa koneksi internet atau pastikan Firestore sudah diaktifkan di Firebase Console."
+                detail = "Tidak ada respons dalam 8 detik dari '${validated.projectId}'. Periksa koneksi internet atau pastikan Firestore sudah diaktifkan di Firebase Console.",
+                authInitialized = authProbe.isReady,
+                authErrorCode = authProbe.errorCode
             )
         } catch (e: CancellationException) {
             throw e
@@ -403,7 +483,8 @@ object TenantFirebaseManager {
             TenantConnectionTestResult(
                 reachable = false,
                 title = "Gagal Inisialisasi Firebase",
-                detail = e.localizedMessage ?: e.javaClass.simpleName
+                detail = e.localizedMessage ?: e.javaClass.simpleName,
+                authInitialized = false
             )
         }
     }

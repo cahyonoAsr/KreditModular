@@ -916,6 +916,8 @@ fun SuperAdminControlsTab(
     var showByobGuideDialog by remember { mutableStateOf(false) }
     var showBatchCreateByobDialog by remember { mutableStateOf(false) }
     var showAddPoolServerDialog by remember { mutableStateOf(false) }
+    var repairTargetPoolServer by remember { mutableStateOf<ByobPoolServer?>(null) }
+    var deleteTargetPoolServer by remember { mutableStateOf<ByobPoolServer?>(null) }
     var showPoolDiagnosticsDialog by remember { mutableStateOf(false) }
     val pendingDedicatedCount = unassignedByobLicenses.size.coerceAtLeast(unassignedByobLicenseCount)
     val activePoolCount = remember(byobServerPool) { byobServerPool.count { it.isReadyForAutoAssign() } }
@@ -1142,8 +1144,9 @@ fun SuperAdminControlsTab(
                                 summary = poolCapacitySummary,
                                 isMutating = isMutating,
                                 onTogglePoolServer = onToggleByobPoolServer,
-                                onDeletePoolServer = onDeleteByobPoolServer,
-                                onUpdatePoolCapacity = onUpdateByobPoolCapacity
+                                onDeletePoolServer = { srv -> deleteTargetPoolServer = srv },
+                                onUpdatePoolCapacity = onUpdateByobPoolCapacity,
+                                onRepairPoolServer = { srv -> repairTargetPoolServer = srv }
                             )
 
                             FilledTonalButton(
@@ -1727,6 +1730,53 @@ fun SuperAdminControlsTab(
                     showAddPoolServerDialog = false
                 }
             }
+        )
+    }
+
+    repairTargetPoolServer?.let { srv ->
+        TenantFirebaseBackendDialog(
+            license = SuperUserLicense(
+                id = "pool_repair_${srv.firebaseProjectId}",
+                email = StaffAuthConstants.SUPER_USER_ID,
+                displayName = srv.firebaseBackendLabel.ifBlank { srv.firebaseProjectId },
+                firebaseBackendEnabled = true,
+                firebaseBackendLabel = srv.firebaseBackendLabel.ifBlank { srv.firebaseProjectId },
+                firebaseProjectId = srv.firebaseProjectId,
+                firebaseApiKey = srv.firebaseApiKey,
+                firebaseApplicationId = srv.firebaseApplicationId,
+                firebaseDatabaseId = srv.firebaseDatabaseId.ifBlank { TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID },
+                firebaseWebClientId = srv.firebaseWebClientId,
+                firebaseStorageBucket = srv.firebaseStorageBucket,
+                firebaseGcmSenderId = srv.firebaseGcmSenderId,
+                firebaseAppCheckDebugToken = srv.firebaseAppCheckDebugToken
+            ),
+            isMutating = isMutating,
+            byobPoolServers = byobServerPool,
+            isPoolMode = true,
+            onDismiss = { repairTargetPoolServer = null },
+            onOpenGuide = {
+                repairTargetPoolServer = null
+                showByobGuideDialog = true
+            },
+            onSaveBackend = { cfg, _, done ->
+                onUpsertByobPoolServer(cfg) {
+                    done()
+                    repairTargetPoolServer = null
+                }
+            }
+        )
+    }
+
+    deleteTargetPoolServer?.let { srv ->
+        val assignedCount = allSuperUserLicenses.count {
+            it.firebaseProjectId.equals(srv.firebaseProjectId, ignoreCase = true)
+        }
+        DeleteByobPoolServerDialog(
+            server = srv,
+            assignedTenantCount = assignedCount,
+            onConfirmDeletePoolRecord = { onDeleteByobPoolServer(srv) },
+            onMessage = onMessage,
+            onDismiss = { deleteTargetPoolServer = null }
         )
     }
 

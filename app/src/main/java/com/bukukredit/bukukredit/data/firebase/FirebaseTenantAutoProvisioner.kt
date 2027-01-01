@@ -77,11 +77,45 @@ object FirebaseTenantAutoProvisioner {
         val detail: String
     )
 
+    enum class AuthProbeStatus {
+        READY,
+        CONFIGURATION_NOT_FOUND,
+        OPERATION_NOT_ALLOWED,
+        API_KEY_INVALID,
+        PROJECT_NOT_FOUND,
+        NETWORK_ERROR,
+        ERROR
+    }
+
+    data class AuthProbeResult(
+        val status: AuthProbeStatus,
+        val httpCode: Int = 0,
+        val errorCode: String = "",
+        val detail: String = ""
+    ) {
+        val isReady: Boolean get() = status == AuthProbeStatus.READY
+    }
+
     data class AutoProvisionReport(
         val overallSuccess: Boolean,
         val resolvedConfig: TenantFirebaseBackendConfig,
         val steps: List<ProvisionStepOutcome>,
-        val summary: String
+        val summary: String,
+        val authInitialized: Boolean = true,
+        val googleSignInEnabled: Boolean = true,
+        val authConsoleUrl: String = ""
+    )
+
+    private data class Rule1ExecutionResult(
+        val config: TenantFirebaseBackendConfig,
+        val outcome: ProvisionStepOutcome,
+        val authInitialized: Boolean,
+        val googleSignInEnabled: Boolean
+    )
+
+    private data class AuthInitResult(
+        val initialized: Boolean,
+        val detail: String = ""
     )
 
     private data class HttpResult(
@@ -632,8 +666,10 @@ object FirebaseTenantAutoProvisioner {
         // ATURAN 1: Daftar Aplikasi Android + Upload SHA-1/SHA-256 + Ambil Config + Aktifkan Google Sign-In
         // =========================================================================
         var rule1FailedWithPermission = false
+        var rule1AuthInitialized = true
+        var rule1GoogleSignInEnabled = true
         if (applyRule1AuthAndSha) {
-            onProgress(1, "Aturan 1/3: Mendaftarkan APK, SHA-1/SHA-256 & Google Sign-In...")
+            onProgress(1, "Aturan 1/3: Mendaftarkan APK, SHA-1/SHA-256, Firebase Auth & Google Sign-In...")
             val rule1Result = executeRule1AndroidAppShaAndGoogleSignIn(
                 token = token,
                 projectId = projectId,
@@ -642,10 +678,12 @@ object FirebaseTenantAutoProvisioner {
                 sha256 = runtimeSha256,
                 currentConfig = workingConfig
             )
-            workingConfig = rule1Result.first
-            steps += rule1Result.second
-            if (rule1Result.second.status == ProvisionStepStatus.FAILED &&
-                (rule1Result.second.detail.contains("HTTP 403") || rule1Result.second.detail.contains("HTTP 404"))
+            workingConfig = rule1Result.config
+            rule1AuthInitialized = rule1Result.authInitialized
+            rule1GoogleSignInEnabled = rule1Result.googleSignInEnabled
+            steps += rule1Result.outcome
+            if (rule1Result.outcome.status == ProvisionStepStatus.FAILED &&
+                (rule1Result.outcome.detail.contains("HTTP 403") || rule1Result.outcome.detail.contains("HTTP 404"))
             ) {
                 rule1FailedWithPermission = true
             }
@@ -702,9 +740,14 @@ object FirebaseTenantAutoProvisioner {
 
         val hasFailure = steps.any { it.status == ProvisionStepStatus.FAILED }
         val hasWarning = steps.any { it.status == ProvisionStepStatus.WARNING }
+        val consoleAuthUrl = "https://console.firebase.google.com/project/$projectId/authentication/providers"
         val summary = when {
             !hasFailure && !hasWarning ->
                 "Aturan 1 & 2 berhasil diterapkan otomatis ke proyek $projectId."
+            !rule1AuthInitialized ->
+                "Firebase Authentication pada '$projectId' belum aktif (CONFIGURATION_NOT_FOUND). Buka Firebase Console -> Authentication -> Get Started lalu aktifkan Google Sign-In."
+            !hasFailure && !rule1GoogleSignInEnabled ->
+                "Proyek '$projectId' terpasang, tinggal 1x klik aktifkan Google Sign-In di Firebase Console -> Authentication."
             !hasFailure ->
                 "Penerapan otomatis selesai dengan catatan kecil — periksa detail di bawah."
             rule1FailedWithPermission ->
@@ -714,10 +757,124 @@ object FirebaseTenantAutoProvisioner {
         }
 
         AutoProvisionReport(
-            overallSuccess = !hasFailure,
+            overallSuccess = !hasFailure && rule1AuthInitialized,
             resolvedConfig = workingConfig,
             steps = steps,
-            summary = summary
+            summary = summary,
+            authInitialized = rule1AuthInitialized,
+            googleSignInEnabled = rule1GoogleSignInEnabled,
+            authConsoleUrl = consoleAuthUrl
+        )
+    }
+
+    /**
+     * Pure classifier for Identity Toolkit `accounts:createAuthUri` probe responses so unit tests
+     * can deterministically validate CONFIGURATION_NOT_FOUND, API_KEY_INVALID, and READY states.
+     */
+    internal fun classifyAuthProbeResponse(httpCode: Int, responseBody: String): AuthProbeResult {
+        if (httpCode in 200..299) {
+            return AuthProbeResult(
+                status = AuthProbeStatus.READY,
+                httpCode = httpCode,
+                detail = "Firebase Authentication aktif dan siap menerima login."
+            )
+        }
+        val apiErr = extractGoogleApiError(responseBody)
+        val combined = "$apiErr $responseBody"
+        return when {
+            combined.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) -> AuthProbeResult(
+                status = AuthProbeStatus.CONFIGURATION_NOT_FOUND,
+                httpCode = httpCode,
+                errorCode = "CONFIGURATION_NOT_FOUND",
+                detail = "Firebase Authentication belum diaktifkan di proyek ini (CONFIGURATION_NOT_FOUND)."
+            )
+            combined.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) -> AuthProbeResult(
+                status = AuthProbeStatus.OPERATION_NOT_ALLOWED,
+                httpCode = httpCode,
+                errorCode = "OPERATION_NOT_ALLOWED",
+                detail = "Metode login Google belum diaktifkan di Firebase Console -> Authentication."
+            )
+            combined.contains("API_KEY_INVALID", ignoreCase = true) ||
+                combined.contains("API key not valid", ignoreCase = true) -> AuthProbeResult(
+                status = AuthProbeStatus.API_KEY_INVALID,
+                httpCode = httpCode,
+                errorCode = "API_KEY_INVALID",
+                detail = "API Key Firebase tidak valid atau proyek sudah dihapus."
+            )
+            combined.contains("PROJECT_NOT_FOUND", ignoreCase = true) -> AuthProbeResult(
+                status = AuthProbeStatus.PROJECT_NOT_FOUND,
+                httpCode = httpCode,
+                errorCode = "PROJECT_NOT_FOUND",
+                detail = "Proyek Firebase tidak ditemukan atau sudah dihapus."
+            )
+            httpCode == 0 -> AuthProbeResult(
+                status = AuthProbeStatus.NETWORK_ERROR,
+                httpCode = 0,
+                errorCode = "NETWORK_ERROR",
+                detail = apiErr.ifBlank { "Gagal menghubungi layanan Firebase Authentication (jaringan/DNS)." }
+            )
+            else -> AuthProbeResult(
+                status = AuthProbeStatus.ERROR,
+                httpCode = httpCode,
+                errorCode = "HTTP_$httpCode",
+                detail = apiErr.ifBlank { "Firebase Authentication merespons HTTP $httpCode." }
+            )
+        }
+    }
+
+    /**
+     * Lightweight public REST probe (no OAuth token required) against Identity Toolkit
+     * `accounts:createAuthUri` to verify whether Firebase Authentication / Identity Platform
+     * has actually been initialized on [projectId] with [apiKey].
+     *
+     * Immediately catches `[ CONFIGURATION_NOT_FOUND ]` BEFORE any client tries to log in!
+     */
+    suspend fun probeAuthInitializationPublic(
+        apiKey: String,
+        projectId: String
+    ): AuthProbeResult = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val cleanProject = projectId.trim()
+        if (cleanKey.isBlank() || cleanProject.isBlank()) {
+            return@withContext AuthProbeResult(
+                status = AuthProbeStatus.API_KEY_INVALID,
+                errorCode = "MISSING_CONFIG",
+                detail = "API Key atau Project ID kosong."
+            )
+        }
+        val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
+        val url = "https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=$encodedKey"
+        val payload = JSONObject().apply {
+            put("identifier", "probe@bukukredit.invalid")
+            put("continueUri", "https://$cleanProject.firebaseapp.com")
+        }.toString()
+
+        var lastError = ""
+        for (attempt in 0 until 2) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .header("Accept", "application/json")
+                    .header("Content-Type", "application/json")
+                    .build()
+                apiHttpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    return@withContext classifyAuthProbeResponse(response.code, body)
+                }
+            } catch (e: IOException) {
+                lastError = e.localizedMessage ?: e.javaClass.simpleName
+                if (attempt == 0) delay(500L)
+            } catch (e: Exception) {
+                lastError = e.localizedMessage ?: e.javaClass.simpleName
+                break
+            }
+        }
+        AuthProbeResult(
+            status = AuthProbeStatus.NETWORK_ERROR,
+            httpCode = 0,
+            errorCode = "NETWORK_ERROR",
+            detail = "Gagal menguji layanan Auth '$cleanProject': $lastError"
         )
     }
 
@@ -732,6 +889,7 @@ object FirebaseTenantAutoProvisioner {
                     put("firebaserules.googleapis.com")
                     put("firestore.googleapis.com")
                     put("identitytoolkit.googleapis.com")
+                    put("securetoken.googleapis.com")
                 }
             )
         }.toString()
@@ -884,6 +1042,113 @@ object FirebaseTenantAutoProvisioner {
         return updated to ok
     }
 
+    /**
+     * Ensures Firebase Authentication / Identity Platform is truly initialized on [projectId] so
+     * clients never hit `An internal error has occurred. [ CONFIGURATION_NOT_FOUND ]`.
+     *
+     * Uses `quotaProjectId = null, fallbackQuotaProjectId = projectId` to avoid 403
+     * `USER_PROJECT_DENIED` on freshly created Google Cloud projects, retries `initializeAuth`
+     * with propagation backoff, verifies `admin/v2/projects/{projectId}/config` returns HTTP 200,
+     * and ensures `authorizedDomains` includes `<projectId>.firebaseapp.com` and `<projectId>.web.app`.
+     */
+    private suspend fun ensureFirebaseAuthInitialized(
+        token: String,
+        projectId: String
+    ): AuthInitResult {
+        val configUrl = "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/config"
+        val initAuthUrl = "https://identitytoolkit.googleapis.com/v2/projects/$projectId/identityPlatform:initializeAuth"
+
+        var configJson: JSONObject? = null
+        var lastError = ""
+
+        val preCheck = executeHttp(
+            method = "GET",
+            urlString = configUrl,
+            bearerToken = token,
+            quotaProjectId = null,
+            fallbackQuotaProjectId = projectId,
+            maxAttempts = 2
+        )
+        if (preCheck.isSuccess) {
+            configJson = runCatching { JSONObject(preCheck.body) }.getOrNull()
+        } else {
+            for (attempt in 0 until 4) {
+                val initRes = executeHttp(
+                    method = "POST",
+                    urlString = initAuthUrl,
+                    bearerToken = token,
+                    jsonBody = "{}",
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId,
+                    maxAttempts = 2
+                )
+                if (initRes.isSuccess || initRes.code == 409 ||
+                    initRes.body.contains("ALREADY_EXISTS", ignoreCase = true)
+                ) {
+                    delay(1_800L)
+                } else {
+                    lastError = "HTTP ${initRes.code}: ${extractGoogleApiError(initRes.body)}"
+                    delay(2_200L)
+                }
+
+                val verifyRes = executeHttp(
+                    method = "GET",
+                    urlString = configUrl,
+                    bearerToken = token,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId,
+                    maxAttempts = 2
+                )
+                if (verifyRes.isSuccess) {
+                    configJson = runCatching { JSONObject(verifyRes.body) }.getOrNull()
+                    break
+                } else {
+                    lastError = "HTTP ${verifyRes.code}: ${extractGoogleApiError(verifyRes.body)}"
+                }
+            }
+        }
+
+        if (configJson == null) {
+            return AuthInitResult(
+                initialized = false,
+                detail = lastError.ifBlank { "Identity Platform belum selesai diinisialisasi (CONFIGURATION_NOT_FOUND)." }
+            )
+        }
+
+        // Ensure standard Firebase Hosting / Auth redirect domains are present in authorizedDomains
+        runCatching {
+            val existingDomains = mutableListOf<String>()
+            val arr = configJson.optJSONArray("authorizedDomains")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val d = arr.optString(i).trim()
+                    if (d.isNotBlank()) existingDomains += d
+                }
+            }
+            val requiredDomains = listOf("$projectId.firebaseapp.com", "$projectId.web.app")
+            val missing = requiredDomains.filter { req ->
+                existingDomains.none { it.equals(req, ignoreCase = true) }
+            }
+            if (missing.isNotEmpty()) {
+                val merged = (existingDomains + missing).distinct()
+                val patchBody = JSONObject().apply {
+                    put("authorizedDomains", JSONArray(merged))
+                }.toString()
+                executeHttp(
+                    method = "PATCH",
+                    urlString = "$configUrl?updateMask=authorizedDomains",
+                    bearerToken = token,
+                    jsonBody = patchBody,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId,
+                    maxAttempts = 2
+                )
+            }
+        }
+
+        return AuthInitResult(initialized = true)
+    }
+
     private suspend fun executeRule1AndroidAppShaAndGoogleSignIn(
         token: String,
         projectId: String,
@@ -891,13 +1156,19 @@ object FirebaseTenantAutoProvisioner {
         sha1: String,
         sha256: String,
         currentConfig: TenantFirebaseBackendConfig
-    ): Pair<TenantFirebaseBackendConfig, ProvisionStepOutcome> {
+    ): Rule1ExecutionResult {
         var updatedConfig = currentConfig
         val notes = mutableListOf<String>()
 
         // 1A. Find or create Android app for packageName in target Firebase project
         val listUrl = "https://firebase.googleapis.com/v1beta1/projects/$projectId/androidApps"
-        val listRes = executeHttp("GET", listUrl, token, quotaProjectId = projectId)
+        val listRes = executeHttp(
+            method = "GET",
+            urlString = listUrl,
+            bearerToken = token,
+            quotaProjectId = null,
+            fallbackQuotaProjectId = projectId
+        )
         if (!listRes.isSuccess) {
             val apiMsg = extractGoogleApiError(listRes.body)
             val friendlyHint = when {
@@ -910,11 +1181,16 @@ object FirebaseTenantAutoProvisioner {
                 else ->
                     "Pastikan proyek '$projectId' aktif di Firebase Console."
             }
-            return updatedConfig to ProvisionStepOutcome(
-                ruleNumber = 1,
-                title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
-                status = ProvisionStepStatus.FAILED,
-                detail = "$friendlyHint (HTTP ${listRes.code}: $apiMsg)"
+            return Rule1ExecutionResult(
+                config = updatedConfig,
+                outcome = ProvisionStepOutcome(
+                    ruleNumber = 1,
+                    title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
+                    status = ProvisionStepStatus.FAILED,
+                    detail = "$friendlyHint (HTTP ${listRes.code}: $apiMsg)"
+                ),
+                authInitialized = false,
+                googleSignInEnabled = false
             )
         }
 
@@ -924,28 +1200,51 @@ object FirebaseTenantAutoProvisioner {
                 put("packageName", packageName)
                 put("displayName", "BukuKredit")
             }.toString()
-            val createRes = executeHttp("POST", listUrl, token, createBody, quotaProjectId = projectId)
+            val createRes = executeHttp(
+                method = "POST",
+                urlString = listUrl,
+                bearerToken = token,
+                jsonBody = createBody,
+                quotaProjectId = null,
+                fallbackQuotaProjectId = projectId
+            )
             if (!createRes.isSuccess) {
                 val apiMsg = extractGoogleApiError(createRes.body)
-                return updatedConfig to ProvisionStepOutcome(
-                    ruleNumber = 1,
-                    title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
-                    status = ProvisionStepStatus.FAILED,
-                    detail = "Gagal mendaftarkan aplikasi $packageName di $projectId (HTTP ${createRes.code}): $apiMsg"
+                return Rule1ExecutionResult(
+                    config = updatedConfig,
+                    outcome = ProvisionStepOutcome(
+                        ruleNumber = 1,
+                        title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
+                        status = ProvisionStepStatus.FAILED,
+                        detail = "Gagal mendaftarkan aplikasi $packageName di $projectId (HTTP ${createRes.code}): $apiMsg"
+                    ),
+                    authInitialized = false,
+                    googleSignInEnabled = false
                 )
             }
             val opName = runCatching { JSONObject(createRes.body).optString("name") }.getOrDefault("")
             androidAppId = pollOperationForAppId(token, opName, projectId)
             if (androidAppId.isBlank()) {
-                val retryList = executeHttp("GET", listUrl, token, quotaProjectId = projectId)
+                val retryList = executeHttp(
+                    method = "GET",
+                    urlString = listUrl,
+                    bearerToken = token,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId
+                )
                 androidAppId = findAndroidAppId(retryList.body, packageName)
             }
             if (androidAppId.isBlank()) {
-                return updatedConfig to ProvisionStepOutcome(
-                    ruleNumber = 1,
-                    title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
-                    status = ProvisionStepStatus.FAILED,
-                    detail = "Aplikasi Android baru dibuat namun ID aplikasi belum selesai diproses. Coba ketuk ulang dalam beberapa detik."
+                return Rule1ExecutionResult(
+                    config = updatedConfig,
+                    outcome = ProvisionStepOutcome(
+                        ruleNumber = 1,
+                        title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
+                        status = ProvisionStepStatus.FAILED,
+                        detail = "Aplikasi Android baru dibuat namun ID aplikasi belum selesai diproses. Coba ketuk ulang dalam beberapa detik."
+                    ),
+                    authInitialized = false,
+                    googleSignInEnabled = false
                 )
             }
             notes += "Aplikasi $packageName didaftarkan"
@@ -964,7 +1263,14 @@ object FirebaseTenantAutoProvisioner {
                     put("shaHash", cleanHex)
                     put("certType", certType)
                 }.toString()
-                val res = executeHttp("POST", shaUrl, token, body, quotaProjectId = projectId)
+                val res = executeHttp(
+                    method = "POST",
+                    urlString = shaUrl,
+                    bearerToken = token,
+                    jsonBody = body,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId
+                )
                 if (res.isSuccess || res.code == 409 || res.body.contains("ALREADY_EXISTS", ignoreCase = true)) {
                     shaOkCount++
                 } else {
@@ -976,16 +1282,15 @@ object FirebaseTenantAutoProvisioner {
             notes += "SHA-1 & SHA-256 APK terpasang"
         }
 
-        // 1C. Initialize Firebase Auth / Identity Platform on fresh projects before configuring Google Sign-In
-        val initAuthUrl = "https://identitytoolkit.googleapis.com/v2/projects/$projectId/identityPlatform:initializeAuth"
-        val initAuthRes = executeHttp("POST", initAuthUrl, token, "{}", quotaProjectId = projectId)
-        if (initAuthRes.isSuccess) {
-            // Brief settle pause so Identity Platform creates default config & OAuth client
-            delay(1_200L)
+        // 1C. Initialize & verify Firebase Auth / Identity Platform BEFORE pulling google-services.json
+        val authInitResult = ensureFirebaseAuthInitialized(token = token, projectId = projectId)
+        var authInitialized = authInitResult.initialized
+        if (authInitialized) {
+            notes += "Firebase Authentication diinisialisasi"
         }
 
         // 1D. Auto-fetch live google-services.json config directly from Firebase Management API
-        val (fetchedConfig, configFetchedOk) = fetchAndroidAppConfigInto(
+        var (fetchedConfig, configFetchedOk) = fetchAndroidAppConfigInto(
             token = token,
             projectId = projectId,
             androidAppId = androidAppId,
@@ -993,80 +1298,152 @@ object FirebaseTenantAutoProvisioner {
             current = updatedConfig
         )
         updatedConfig = fetchedConfig
+        // On brand-new projects, OAuth Web Client (client_type 3) may appear ~1.5s after Auth init
+        if (authInitialized && updatedConfig.webClientId.isBlank()) {
+            delay(1_500L)
+            val (retryCfg, retryOk) = fetchAndroidAppConfigInto(
+                token = token,
+                projectId = projectId,
+                androidAppId = androidAppId,
+                packageName = packageName,
+                current = updatedConfig
+            )
+            updatedConfig = retryCfg
+            configFetchedOk = configFetchedOk || retryOk
+        }
         if (configFetchedOk) {
             notes += "Config google-services.json ditarik otomatis"
         }
 
         // 1E. Enable Google Sign-In Identity Provider via Identity Toolkit Admin API v2
         var authWarning: String? = null
+        var googleSignInEnabled = false
         val idpGetUrl =
             "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/defaultSupportedIdpConfigs/google.com"
         val idpPatchUrl = "$idpGetUrl?updateMask=enabled"
         val idpCreateUrl =
             "https://identitytoolkit.googleapis.com/admin/v2/projects/$projectId/defaultSupportedIdpConfigs?idpId=google.com"
 
-        val existingIdpRes = executeHttp("GET", idpGetUrl, token, quotaProjectId = projectId)
-        val alreadyEnabled = existingIdpRes.isSuccess &&
-            runCatching { JSONObject(existingIdpRes.body).optBoolean("enabled", false) }.getOrDefault(false)
-
-        if (alreadyEnabled) {
-            notes += "Provider Google Sign-In sudah aktif"
-        } else if (existingIdpRes.isSuccess) {
-            val patchPayload = JSONObject().apply { put("enabled", true) }.toString()
-            val patchRes = executeHttp("PATCH", idpPatchUrl, token, patchPayload, quotaProjectId = projectId)
-            if (patchRes.isSuccess) {
-                notes += "Provider Google Sign-In diaktifkan"
-            } else {
-                authWarning =
-                    "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google (${extractGoogleApiError(patchRes.body)})."
-            }
-        } else if (existingIdpRes.code == 404) {
-            val createPayload = JSONObject().apply {
-                put("enabled", true)
-                if (updatedConfig.webClientId.isNotBlank()) {
-                    put("clientId", updatedConfig.webClientId)
-                }
-            }.toString()
-            val createIdpRes = executeHttp("POST", idpCreateUrl, token, createPayload, quotaProjectId = projectId)
-            if (createIdpRes.isSuccess) {
-                notes += "Provider Google Sign-In dibuat & aktif"
-                // Re-fetch google-services.json if webClientId was empty so client gets fresh OAuth client_type 3
-                if (updatedConfig.webClientId.isBlank()) {
-                    delay(1_000L)
-                    val (refreshedCfg, _) = fetchAndroidAppConfigInto(
-                        token = token,
-                        projectId = projectId,
-                        androidAppId = androidAppId,
-                        packageName = packageName,
-                        current = updatedConfig
-                    )
-                    updatedConfig = refreshedCfg
-                }
-            } else {
-                val errDetail = extractGoogleApiError(createIdpRes.body)
-                authWarning = if (errDetail.contains("client_secret", ignoreCase = true) ||
-                    errDetail.contains("clientSecret", ignoreCase = true) ||
-                    errDetail.contains("client_id", ignoreCase = true)
-                ) {
-                    "Proyek baru ini perlu 1x klik aktifkan Google di Firebase Console -> Authentication -> Sign-in method -> Google (agar Google menerbitkan Web Client Secret otomatis)."
-                } else {
-                    "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google ($errDetail)."
-                }
-            }
+        if (!authInitialized) {
+            authWarning =
+                "Firebase Authentication belum berhasil diinisialisasi (${authInitResult.detail}). Buka Firebase Console -> Authentication -> Get Started lalu aktifkan Google Sign-In."
         } else {
-            // Fallback PATCH attempt in case GET failed with non-404
-            val fallbackPayload = JSONObject().apply {
-                put("enabled", true)
-                if (updatedConfig.webClientId.isNotBlank()) {
-                    put("clientId", updatedConfig.webClientId)
+            val existingIdpRes = executeHttp(
+                method = "GET",
+                urlString = idpGetUrl,
+                bearerToken = token,
+                quotaProjectId = null,
+                fallbackQuotaProjectId = projectId
+            )
+            val alreadyEnabled = existingIdpRes.isSuccess &&
+                runCatching { JSONObject(existingIdpRes.body).optBoolean("enabled", false) }.getOrDefault(false)
+
+            if (alreadyEnabled) {
+                googleSignInEnabled = true
+                notes += "Provider Google Sign-In sudah aktif"
+            } else if (existingIdpRes.isSuccess) {
+                val patchPayload = JSONObject().apply { put("enabled", true) }.toString()
+                val patchRes = executeHttp(
+                    method = "PATCH",
+                    urlString = idpPatchUrl,
+                    bearerToken = token,
+                    jsonBody = patchPayload,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId
+                )
+                if (patchRes.isSuccess) {
+                    googleSignInEnabled = true
+                    notes += "Provider Google Sign-In diaktifkan"
+                } else {
+                    authWarning =
+                        "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google (${extractGoogleApiError(patchRes.body)})."
                 }
-            }.toString()
-            val patchRes = executeHttp("PATCH", idpPatchUrl, token, fallbackPayload, quotaProjectId = projectId)
-            if (patchRes.isSuccess) {
-                notes += "Provider Google Sign-In diaktifkan"
+            } else if (existingIdpRes.code == 404) {
+                val createPayload = JSONObject().apply {
+                    put("enabled", true)
+                    if (updatedConfig.webClientId.isNotBlank()) {
+                        put("clientId", updatedConfig.webClientId)
+                    }
+                }.toString()
+                val createIdpRes = executeHttp(
+                    method = "POST",
+                    urlString = idpCreateUrl,
+                    bearerToken = token,
+                    jsonBody = createPayload,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId
+                )
+                if (createIdpRes.isSuccess) {
+                    googleSignInEnabled = true
+                    notes += "Provider Google Sign-In dibuat & aktif"
+                    if (updatedConfig.webClientId.isBlank()) {
+                        delay(1_200L)
+                        val (refreshedCfg, _) = fetchAndroidAppConfigInto(
+                            token = token,
+                            projectId = projectId,
+                            androidAppId = androidAppId,
+                            packageName = packageName,
+                            current = updatedConfig
+                        )
+                        updatedConfig = refreshedCfg
+                    }
+                } else {
+                    val errDetail = extractGoogleApiError(createIdpRes.body)
+                    authWarning = if (errDetail.contains("client_secret", ignoreCase = true) ||
+                        errDetail.contains("clientSecret", ignoreCase = true) ||
+                        errDetail.contains("client_id", ignoreCase = true)
+                    ) {
+                        "Proyek baru ini perlu 1x klik aktifkan Google di Firebase Console -> Authentication -> Sign-in method -> Google (agar Google menerbitkan Web Client Secret otomatis)."
+                    } else {
+                        "Aktifkan Google Sign-In 1x di Firebase Console -> Authentication -> Sign-in method -> Google ($errDetail)."
+                    }
+                }
             } else {
-                authWarning =
-                    "Pastikan Authentication -> Google aktif di Firebase Console (${extractGoogleApiError(patchRes.body)})."
+                val fallbackPayload = JSONObject().apply {
+                    put("enabled", true)
+                    if (updatedConfig.webClientId.isNotBlank()) {
+                        put("clientId", updatedConfig.webClientId)
+                    }
+                }.toString()
+                val patchRes = executeHttp(
+                    method = "PATCH",
+                    urlString = idpPatchUrl,
+                    bearerToken = token,
+                    jsonBody = fallbackPayload,
+                    quotaProjectId = null,
+                    fallbackQuotaProjectId = projectId
+                )
+                if (patchRes.isSuccess) {
+                    googleSignInEnabled = true
+                    notes += "Provider Google Sign-In diaktifkan"
+                } else {
+                    authWarning =
+                        "Pastikan Authentication -> Google aktif di Firebase Console (${extractGoogleApiError(patchRes.body)})."
+                }
+            }
+        }
+
+        // 1F. Final live public Auth probe using the fetched API Key to confirm CONFIGURATION_NOT_FOUND is gone
+        if (updatedConfig.apiKey.isNotBlank()) {
+            val probe = probeAuthInitializationPublic(updatedConfig.apiKey, projectId)
+            when (probe.status) {
+                AuthProbeStatus.READY -> {
+                    authInitialized = true
+                    notes += "Tes live Auth lolos"
+                }
+                AuthProbeStatus.CONFIGURATION_NOT_FOUND -> {
+                    authInitialized = false
+                    googleSignInEnabled = false
+                    authWarning =
+                        "Server Auth '$projectId' masih mengembalikan CONFIGURATION_NOT_FOUND. Buka Firebase Console -> Authentication -> Get Started lalu aktifkan Google Sign-In, kemudian ulangi Perbaiki Server."
+                }
+                AuthProbeStatus.OPERATION_NOT_ALLOWED -> {
+                    authInitialized = true
+                    googleSignInEnabled = false
+                    authWarning =
+                        "Login Google belum diaktifkan di Firebase Console -> Authentication -> Sign-in method -> Google."
+                }
+                else -> Unit
             }
         }
 
@@ -1075,7 +1452,11 @@ object FirebaseTenantAutoProvisioner {
             if (!authWarning.isNullOrBlank()) add(authWarning)
         }
 
-        val status = if (allWarnings.isEmpty()) ProvisionStepStatus.SUCCESS else ProvisionStepStatus.WARNING
+        val status = when {
+            !authInitialized -> ProvisionStepStatus.WARNING
+            allWarnings.isEmpty() -> ProvisionStepStatus.SUCCESS
+            else -> ProvisionStepStatus.WARNING
+        }
         val detail = buildString {
             append(notes.joinToString(" • "))
             if (allWarnings.isNotEmpty()) {
@@ -1084,11 +1465,16 @@ object FirebaseTenantAutoProvisioner {
             }
         }
 
-        return updatedConfig to ProvisionStepOutcome(
-            ruleNumber = 1,
-            title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
-            status = status,
-            detail = detail
+        return Rule1ExecutionResult(
+            config = updatedConfig,
+            outcome = ProvisionStepOutcome(
+                ruleNumber = 1,
+                title = "Google Sign-In & Sertifikat APK (SHA-1/SHA-256)",
+                status = status,
+                detail = detail
+            ),
+            authInitialized = authInitialized,
+            googleSignInEnabled = googleSignInEnabled
         )
     }
 

@@ -1230,6 +1230,45 @@ class WorkspaceAccessRepository(
             } else {
                 docRef.set(baseFields + ("createdAt" to FieldValue.serverTimestamp())).await()
             }
+
+            // Propagate refreshed config (apiKey, webClientId, applicationId, label, etc.)
+            // to every Super User license & staff route currently assigned to this Pool project
+            // so repairing a Pool server heals all connected client devices immediately!
+            val syncFields = mapOf(
+                "firebaseBackendLabel" to normalized.label.ifBlank { poolId },
+                "firebaseProjectId" to normalized.projectId,
+                "firebaseApiKey" to normalized.apiKey,
+                "firebaseApplicationId" to normalized.applicationId,
+                "firebaseDatabaseId" to normalized.effectiveDatabaseId(),
+                "firebaseWebClientId" to normalized.webClientId,
+                "firebaseStorageBucket" to normalized.storageBucket,
+                "firebaseGcmSenderId" to normalized.gcmSenderId,
+                "firebaseAppCheckDebugToken" to normalized.appCheckDebugToken,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            runCatching {
+                val matchingLicenses = db.collection("superUserLicenses")
+                    .whereEqualTo("firebaseProjectId", normalized.projectId)
+                    .get()
+                    .await()
+                matchingLicenses.documents.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { doc -> batch.update(doc.reference, syncFields) }
+                    batch.commit().await()
+                }
+            }
+            runCatching {
+                val matchingRoutes = db.collection("tenantBackendRoutes")
+                    .whereEqualTo("firebaseProjectId", normalized.projectId)
+                    .get()
+                    .await()
+                matchingRoutes.documents.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { doc -> batch.update(doc.reference, syncFields) }
+                    batch.commit().await()
+                }
+            }
+
             Result.success(
                 com.bukukredit.bukukredit.data.model.ByobPoolServer(
                     id = poolId,
@@ -1372,6 +1411,44 @@ class WorkspaceAccessRepository(
                 "Hanya Super Admin Utama yang dapat menghapus server dari Pool BYOB."
             }
             db.collection("byobServerPool").document(cleanId).delete().await()
+
+            // Detach all Super User licenses that were pointing to this deleted Pool server
+            val clearFields = mapOf(
+                "firebaseBackendEnabled" to false,
+                "firebaseBackendLabel" to "",
+                "firebaseProjectId" to "",
+                "firebaseApiKey" to "",
+                "firebaseApplicationId" to "",
+                "firebaseDatabaseId" to TenantFirebaseBackendConfig.DEFAULT_DATABASE_ID,
+                "firebaseWebClientId" to "",
+                "firebaseStorageBucket" to "",
+                "firebaseGcmSenderId" to "",
+                "firebaseAppCheckDebugToken" to "",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            runCatching {
+                val matchingLicenses = db.collection("superUserLicenses")
+                    .whereEqualTo("firebaseProjectId", cleanId)
+                    .get()
+                    .await()
+                matchingLicenses.documents.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { doc -> batch.update(doc.reference, clearFields) }
+                    batch.commit().await()
+                }
+            }
+            // Delete all staff routing records that pointed to this deleted Pool server
+            runCatching {
+                val matchingRoutes = db.collection("tenantBackendRoutes")
+                    .whereEqualTo("firebaseProjectId", cleanId)
+                    .get()
+                    .await()
+                matchingRoutes.documents.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { doc -> batch.delete(doc.reference) }
+                    batch.commit().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1633,6 +1710,217 @@ class WorkspaceAccessRepository(
         }
     }
 
+    data class SuperUserDatabaseWipeSummary(
+        val deletedMasterDocs: Int,
+        val discoveredUids: Set<String>
+    )
+
+    private suspend fun deleteDocRefsInChunks(
+        refs: List<com.google.firebase.firestore.DocumentReference>
+    ): Int {
+        if (refs.isEmpty()) return 0
+        var count = 0
+        refs.distinctBy { it.path }.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
+            count += chunk.size
+        }
+        return count
+    }
+
+    /**
+     * Tahap 1: Permanently deletes a Super User license AND wipes 100% of their data from Master
+     * Firestore (workspace `users/{uid}` + all 15 subcollections, `onlineStoreDirectory/{uid}`,
+     * `authorizedOperators`, `tenantBackendRoutes`, `workspaceInvites`, `superUserRequests`,
+     * `superUserRenewalRequests`, `superUserChats`, and `sharedBadDebtCustomers`).
+     *
+     * Hard-guarded so Master Owner (`saputragadel@gmail.com`) and Master Owner's own UID can NEVER be deleted.
+     */
+    suspend fun deleteSuperUserLicenseAndAllMasterData(
+        licenseId: String,
+        targetEmailRaw: String,
+        assignedPoolProjectId: String = ""
+    ): Result<SuperUserDatabaseWipeSummary> {
+        val path = "superUserLicenses/$licenseId"
+        return try {
+            val selfUid = requireSignedInUid()
+            val selfEmail = currentEmailNormalized()
+            require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
+                "Hanya admin utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat menghapus Super User."
+            }
+            val cleanEmail = targetEmailRaw.trim().lowercase()
+            require(!StaffAuthConstants.isMasterGoogleAccount(cleanEmail)) {
+                "Akun Super Admin Utama tidak boleh dihapus."
+            }
+
+            var deletedDocs = 0
+            val discoveredUids = LinkedHashSet<String>()
+
+            // 1. Delete license document itself
+            runCatching {
+                db.collection("superUserLicenses").document(licenseId).delete().await()
+                deletedDocs++
+            }
+
+            // 2. Delete staff routing records & personal routing record
+            val refsToDelete = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            if (cleanEmail.contains("@")) {
+                runCatching {
+                    val ownRoutes = db.collection("tenantBackendRoutes")
+                        .whereEqualTo("ownerEmail", cleanEmail)
+                        .get()
+                        .await()
+                    ownRoutes.documents.forEach { refsToDelete.add(it.reference) }
+                }
+                refsToDelete.add(db.collection("tenantBackendRoutes").document(licenseId))
+
+                runCatching {
+                    val reqs = db.collection("superUserRequests")
+                        .whereEqualTo("email", cleanEmail)
+                        .get()
+                        .await()
+                    reqs.documents.forEach {
+                        val reqUid = it.getString("requesterUid").orEmpty().trim()
+                        if (reqUid.isNotBlank() && reqUid != selfUid) discoveredUids.add(reqUid)
+                        refsToDelete.add(it.reference)
+                    }
+                }
+                runCatching {
+                    val renewals = db.collection("superUserRenewalRequests")
+                        .whereEqualTo("email", cleanEmail)
+                        .get()
+                        .await()
+                    renewals.documents.forEach {
+                        val rUid = it.getString("requesterUid").orEmpty().trim()
+                        if (rUid.isNotBlank() && rUid != selfUid) discoveredUids.add(rUid)
+                        refsToDelete.add(it.reference)
+                    }
+                }
+                runCatching {
+                    val chatsByParticipant = db.collection("superUserChats")
+                        .whereEqualTo("participantEmail", cleanEmail)
+                        .get()
+                        .await()
+                    chatsByParticipant.documents.forEach { refsToDelete.add(it.reference) }
+                }
+                runCatching {
+                    val chatsBySuper = db.collection("superUserChats")
+                        .whereEqualTo("superUserEmail", cleanEmail)
+                        .get()
+                        .await()
+                    chatsBySuper.documents.forEach { refsToDelete.add(it.reference) }
+                }
+                runCatching {
+                    val invitesBy = db.collection("workspaceInvites")
+                        .whereEqualTo("invitedByEmail", cleanEmail)
+                        .get()
+                        .await()
+                    invitesBy.documents.forEach { refsToDelete.add(it.reference) }
+                }
+                runCatching {
+                    val invitesTo = db.collection("workspaceInvites")
+                        .whereEqualTo("targetEmail", cleanEmail)
+                        .get()
+                        .await()
+                    invitesTo.documents.forEach { refsToDelete.add(it.reference) }
+                }
+                runCatching {
+                    val opsByEmail = db.collection("authorizedOperators")
+                        .whereEqualTo("email", cleanEmail)
+                        .get()
+                        .await()
+                    opsByEmail.documents.forEach { doc ->
+                        if (doc.id.isNotBlank() && doc.id != selfUid) discoveredUids.add(doc.id)
+                        refsToDelete.add(doc.reference)
+                    }
+                }
+                runCatching {
+                    val opsByProof = db.collection("authorizedOperators")
+                        .whereEqualTo("proofId", licenseId)
+                        .get()
+                        .await()
+                    opsByProof.documents.forEach { doc ->
+                        if (doc.id.isNotBlank() && doc.id != selfUid) discoveredUids.add(doc.id)
+                        refsToDelete.add(doc.reference)
+                    }
+                }
+                runCatching {
+                    val userDocs = db.collection("users")
+                        .whereEqualTo("email", cleanEmail)
+                        .get()
+                        .await()
+                    userDocs.documents.forEach { doc ->
+                        if (doc.id.isNotBlank() && doc.id != selfUid) discoveredUids.add(doc.id)
+                    }
+                }
+            }
+
+            deletedDocs += runCatching { deleteDocRefsInChunks(refsToDelete) }.getOrDefault(0)
+
+            // 3. Wipe every discovered `users/{uid}` workspace + ALL 15 subcollections + directory
+            for (targetUid in discoveredUids) {
+                if (targetUid.isBlank() || targetUid == selfUid) continue
+                val userDocRef = db.collection("users").document(targetUid)
+                for (subName in FirebaseProjectCleanupEngine.USER_WORKSPACE_SUBCOLLECTIONS) {
+                    runCatching {
+                        while (true) {
+                            val subSnap = userDocRef.collection(subName).limit(400).get().await()
+                            if (subSnap.isEmpty) break
+                            deletedDocs += deleteDocRefsInChunks(subSnap.documents.map { it.reference })
+                            if (subSnap.size() < 400) break
+                        }
+                    }
+                }
+                runCatching {
+                    val badDebts = db.collection("sharedBadDebtCustomers")
+                        .whereEqualTo("workspaceId", targetUid)
+                        .get()
+                        .await()
+                    deletedDocs += deleteDocRefsInChunks(badDebts.documents.map { it.reference })
+                }
+                runCatching {
+                    db.collection("onlineStoreDirectory").document(targetUid).delete().await()
+                    deletedDocs++
+                }
+                runCatching {
+                    userDocRef.delete().await()
+                    deletedDocs++
+                }
+            }
+
+            // 4. Decrement assignedTenantsCount on Pool server if applicable
+            val cleanPoolPid = assignedPoolProjectId.trim()
+            if (cleanPoolPid.isNotBlank()) {
+                runCatching {
+                    val poolRef = db.collection("byobServerPool").document(cleanPoolPid)
+                    val snap = poolRef.get().await()
+                    if (snap.exists()) {
+                        val cur = (snap.getLong("assignedTenantsCount") ?: 0L).coerceAtLeast(0L)
+                        poolRef.update(
+                            mapOf(
+                                "assignedTenantsCount" to (cur - 1L).coerceAtLeast(0L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+
+            Result.success(
+                SuperUserDatabaseWipeSummary(
+                    deletedMasterDocs = deletedDocs,
+                    discoveredUids = discoveredUids
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteSuperUserLicense(licenseId: String): Result<Unit> {
         val path = "superUserLicenses/$licenseId"
         return try {
@@ -1641,8 +1929,19 @@ class WorkspaceAccessRepository(
             require(StaffAuthConstants.isMasterGoogleAccount(selfEmail)) {
                 "Hanya admin utama (${StaffAuthConstants.SUPER_USER_ID}) yang dapat menghapus Super User."
             }
-            db.collection("superUserLicenses").document(licenseId).delete().await()
-            Result.success(Unit)
+            val existing = runCatching { db.collection("superUserLicenses").document(licenseId).get().await() }.getOrNull()
+            val email = existing?.getString("email").orEmpty()
+            val poolPid = existing?.getString("firebaseProjectId").orEmpty()
+            if (email.isNotBlank()) {
+                deleteSuperUserLicenseAndAllMasterData(
+                    licenseId = licenseId,
+                    targetEmailRaw = email,
+                    assignedPoolProjectId = poolPid
+                ).map { Unit }
+            } else {
+                db.collection("superUserLicenses").document(licenseId).delete().await()
+                Result.success(Unit)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
