@@ -872,6 +872,8 @@ private fun StaffAccountFormDialog(
                     testTagPrefix = "staff_face",
                     maxDimensionPx = 640,
                     maxBase64Chars = 220_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.STAFF_PROFILE,
+                    driveLabelHint = "${displayName.ifBlank { "staf" }}_wajah",
                     onPhotoChanged = { facePhoto = it }
                 )
 
@@ -882,6 +884,8 @@ private fun StaffAccountFormDialog(
                     testTagPrefix = "staff_ktp",
                     maxDimensionPx = 840,
                     maxBase64Chars = 240_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.STAFF_PROFILE,
+                    driveLabelHint = "${displayName.ifBlank { "staf" }}_ktp",
                     onPhotoChanged = { ktpPhoto = it }
                 )
 
@@ -1208,6 +1212,8 @@ fun EditOwnAccountDialog(
                     testTagPrefix = "own_face",
                     maxDimensionPx = 640,
                     maxBase64Chars = 220_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.STAFF_PROFILE,
+                    driveLabelHint = "${displayName.ifBlank { "profil" }}_wajah",
                     onPhotoChanged = { facePhoto = it }
                 )
 
@@ -1218,6 +1224,8 @@ fun EditOwnAccountDialog(
                     testTagPrefix = "own_ktp",
                     maxDimensionPx = 840,
                     maxBase64Chars = 240_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.STAFF_PROFILE,
+                    driveLabelHint = "${displayName.ifBlank { "profil" }}_ktp",
                     onPhotoChanged = { ktpPhoto = it }
                 )
 

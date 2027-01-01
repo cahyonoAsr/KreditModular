@@ -1847,6 +1847,8 @@ fun SettingsScreen(
                             testTagPrefix = "store_logo",
                             maxDimensionPx = 512,
                             maxBase64Chars = 200_000,
+                            driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.STORE_LOGO,
+                            driveLabelHint = storeName.ifBlank { "logo_usaha" },
                             onPhotoChanged = { storeLogoBase64 = it }
                         )
 

@@ -583,6 +583,8 @@ fun DailyRemittanceDialog(
                                         testTagPrefix = "remittance_proof",
                                         maxDimensionPx = 800,
                                         maxBase64Chars = 260_000,
+                                        driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.PAYMENT_AND_REMITTANCE,
+                                        driveLabelHint = "setoran_${selectedMethod.name.lowercase()}",
                                         onPhotoChanged = { proofPhotoBase64 = it }
                                     )
 

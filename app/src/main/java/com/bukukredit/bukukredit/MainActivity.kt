@@ -1031,6 +1031,11 @@ class MainActivity : FragmentActivity() {
             if (shouldSyncForeground) {
                 AdaptivePerformanceAiEngine.sampleDeviceTelemetry(appCtx)
                 com.bukukredit.bukukredit.service.FcmTokenSyncManager.syncCurrentToken(appCtx)
+                if (com.bukukredit.bukukredit.data.local.HybridMediaVault.hasPendingDriveUploads(appCtx)) {
+                    runCatching {
+                        com.bukukredit.bukukredit.data.local.HybridMediaVault.flushPendingDriveUploads(appCtx)
+                    }
+                }
             }
         }
     }
@@ -1312,15 +1317,15 @@ fun BukuKreditWorkspace(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val masterDb = FirestoreProvider.getDatabase(app)
                 val masterAuth = Firebase.auth
-                val useTenant = activeTenantBackend != null && activeTenantBackend.isConfigured()
-                val businessDb = if (useTenant) {
-                    runCatching { TenantFirebaseManager.getTenantFirestore(app, activeTenantBackend!!) }
+                val configuredTenant = activeTenantBackend?.takeIf { it.isConfigured() }
+                val businessDb = if (configuredTenant != null) {
+                    runCatching { TenantFirebaseManager.getTenantFirestore(app, configuredTenant) }
                         .getOrDefault(masterDb)
                 } else {
                     masterDb
                 }
-                val businessAuth = if (useTenant) {
-                    runCatching { TenantFirebaseManager.getTenantAuth(app, activeTenantBackend!!) }
+                val businessAuth = if (configuredTenant != null) {
+                    runCatching { TenantFirebaseManager.getTenantAuth(app, configuredTenant) }
                         .getOrDefault(masterAuth)
                 } else {
                     masterAuth
@@ -1628,8 +1633,9 @@ fun BukuKreditWorkspace(
     val isSensitivePinModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SENSITIVE_TX_PIN) != false
     val isScreenPrivacyGuardModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.SCREEN_PRIVACY_GUARD) != false
     val isBackupModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.BACKUP_EXCEL) != false
-    val isCreditOrHutangModuleEnabled = (activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.CREDIT_MODE) != false) ||
-        (activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.HUTANG_PIUTANG) != false)
+    val isCreditOrHutangModuleEnabled = activeWorkspaceDataNow == null ||
+        activeWorkspaceDataNow.isFeatureEnabled(BuiltInFeatureModule.CREDIT_MODE) ||
+        activeWorkspaceDataNow.isFeatureEnabled(BuiltInFeatureModule.HUTANG_PIUTANG)
     val isCatalogTabModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.CATALOG_TAB) != false
     val isReportsTabModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.REPORTS_TAB) != false
     val isBadDebtModuleEnabled = activeWorkspaceDataNow?.isFeatureEnabled(BuiltInFeatureModule.BAD_DEBT_REGISTRY) != false

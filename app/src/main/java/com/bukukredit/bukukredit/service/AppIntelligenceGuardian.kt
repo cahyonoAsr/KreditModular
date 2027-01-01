@@ -996,7 +996,7 @@ object AppIntelligenceGuardian {
         }
 
         val clampedScore = score.coerceIn(25, 100)
-        val policyVersion = "v2026.2.44.$nextRev-shield"
+        val policyVersion = "v2026.2.45.$nextRev-hybrid-shield"
         val integrityStatus = when {
             suspiciousDevice -> "Waspada Lingkungan Root/Mod"
             appCheckActive && googleAuthActive -> "Terverifikasi (App Check + Auth)"

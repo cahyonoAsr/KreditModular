@@ -60,6 +60,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +73,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,15 +121,19 @@ fun ChatMediaAttachmentBar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val latestOnMediaReady by rememberUpdatedState(onMediaReady)
     var isProcessing by remember { mutableStateOf(false) }
-    var tempPhotoUri by remember { mutableStateOf<Uri?>(null) }
-    var tempVideoUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraAction by remember { mutableStateOf<String?>(null) } // "PHOTO" or "VIDEO"
+    var tempPhotoUriStr by rememberSaveable { mutableStateOf("") }
+    var tempVideoUriStr by rememberSaveable { mutableStateOf("") }
+    var pendingCameraAction by rememberSaveable { mutableStateOf("") } // "PHOTO" or "VIDEO"
 
     fun processImageUri(uri: Uri) {
         scope.launch {
             isProcessing = true
+            val fileName = "foto_${System.currentTimeMillis() % 10000}.jpg"
             val encoded = withContext(Dispatchers.IO) {
                 CustomerMediaUtils.encodeUriToCompressedBase64(
                     context = context,
@@ -133,18 +141,29 @@ fun ChatMediaAttachmentBar(
                     maxDimensionPx = 640,
                     initialQuality = 60,
                     maxBase64Chars = 60_000,
-                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.CHAT_PHOTO
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.CHAT_PHOTO,
+                    onDrivePointerUpgraded = { upgradedRef ->
+                        scope.launch {
+                            latestOnMediaReady(
+                                PendingChatMedia(
+                                    mediaType = ChatMediaType.IMAGE,
+                                    mediaBase64 = upgradedRef,
+                                    fileName = fileName
+                                )
+                            )
+                        }
+                    }
                 )
             }
             isProcessing = false
             if (encoded.isNullOrBlank()) {
-                onMessage("Gagal memproses foto. Coba pilih foto lain.")
+                onMessage("Gagal memproses foto. Coba ambil ulang atau pilih foto lain.")
             } else {
-                onMediaReady(
+                latestOnMediaReady(
                     PendingChatMedia(
                         mediaType = ChatMediaType.IMAGE,
                         mediaBase64 = encoded,
-                        fileName = "foto_${System.currentTimeMillis() % 10000}.jpg"
+                        fileName = fileName
                     )
                 )
             }
@@ -163,7 +182,7 @@ fun ChatMediaAttachmentBar(
             }
             isProcessing = false
             encodedRes.onSuccess { encoded ->
-                onMediaReady(
+                latestOnMediaReady(
                     PendingChatMedia(
                         mediaType = ChatMediaType.VIDEO,
                         mediaBase64 = encoded.videoBase64,
@@ -194,19 +213,26 @@ fun ChatMediaAttachmentBar(
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
+        contract = CustomerMediaUtils.SafeTakePictureContract()
     ) { success ->
-        val uri = tempPhotoUri
-        if (success && uri != null) {
-            processImageUri(uri)
+        val restored = tempPhotoUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: CustomerMediaUtils.consumePendingCameraUri(context, "chat_photo")
+        tempPhotoUriStr = ""
+        CustomerMediaUtils.savePendingCameraUri(context, "chat_photo", null)
+        if (restored != null && (success || CustomerMediaUtils.hasUsableCapturedImage(context, restored))) {
+            processImageUri(restored)
         }
     }
 
     val recordVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val fallbackUri = tempVideoUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: CustomerMediaUtils.consumePendingCameraUri(context, "chat_video")
+        tempVideoUriStr = ""
+        CustomerMediaUtils.savePendingCameraUri(context, "chat_video", null)
         if (result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data ?: tempVideoUri
+            val uri = result.data?.data ?: fallbackUri
             if (uri != null) {
                 processVideoUri(uri)
             } else {
@@ -216,12 +242,15 @@ fun ChatMediaAttachmentBar(
     }
 
     fun launchCameraPhoto() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         val uri = runCatching { CustomerMediaUtils.createCameraTempImageUri(context) }.getOrNull()
         if (uri == null) {
             onMessage("Gagal menyiapkan kamera foto.")
             return
         }
-        tempPhotoUri = uri
+        tempPhotoUriStr = uri.toString()
+        CustomerMediaUtils.savePendingCameraUri(context, "chat_photo", uri)
         runCatching {
             takePictureLauncher.launch(uri)
         }.onFailure {
@@ -230,8 +259,11 @@ fun ChatMediaAttachmentBar(
     }
 
     fun launchCameraVideo() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         val uri = runCatching { CustomerMediaUtils.createCameraTempVideoUri(context) }.getOrNull()
-        tempVideoUri = uri
+        tempVideoUriStr = uri?.toString().orEmpty()
+        CustomerMediaUtils.savePendingCameraUri(context, "chat_video", uri)
         val intent = Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
             putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0) // Low/MMS quality so clip stays compact
             putExtra(MediaStore.EXTRA_DURATION_LIMIT, 8) // Max 8s for fast cloud sync
@@ -252,7 +284,7 @@ fun ChatMediaAttachmentBar(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         val action = pendingCameraAction
-        pendingCameraAction = null
+        pendingCameraAction = ""
         if (granted) {
             if (action == "VIDEO") launchCameraVideo() else launchCameraPhoto()
         } else {
@@ -261,6 +293,8 @@ fun ChatMediaAttachmentBar(
     }
 
     fun requestCameraAndRun(action: String) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) {

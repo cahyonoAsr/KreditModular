@@ -2293,6 +2293,7 @@ fun CustomerFormDialog(
                     facePhotoBase64 = facePhotoBase64,
                     ktpPhotoBase64 = ktpPhotoBase64,
                     signatureBase64 = signatureBase64,
+                    customerNameHint = name,
                     onFaceChanged = { facePhotoBase64 = it; errorMsg = null },
                     onKtpChanged = {
                         ktpPhotoBase64 = it
@@ -2708,6 +2709,8 @@ fun ProductFormDialog(
                     testTagPrefix = "product_photo",
                     maxDimensionPx = 720,
                     maxBase64Chars = 240_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.PRODUCT_CATALOG,
+                    driveLabelHint = name.ifBlank { "barang" },
                     onPhotoChanged = { photoBase64 = it }
                 )
 

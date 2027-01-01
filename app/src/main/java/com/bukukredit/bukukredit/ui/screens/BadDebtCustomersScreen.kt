@@ -1,8 +1,5 @@
 package com.bukukredit.bukukredit.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,14 +63,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -93,11 +88,7 @@ import com.bukukredit.bukukredit.ui.theme.LocalCrystalBackdropState
 import com.bukukredit.bukukredit.ui.theme.MonetAlertDialog
 import com.bukukredit.bukukredit.ui.theme.crystalGlassBackdrop
 import com.bukukredit.bukukredit.ui.theme.rememberSmoothVerticalFlingBehavior
-import com.bukukredit.bukukredit.util.CustomerMediaUtils
 import com.bukukredit.bukukredit.util.rememberDecodedImageBitmap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Full-screen Crystal Glass registry modal for **Pelanggan Macet Global (Bersama)**.
@@ -999,9 +990,6 @@ private fun ReportBadDebtCustomerDialog(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
     var pickFromExisting by remember { mutableStateOf(initialCustomer != null || workspaceCustomers.isNotEmpty()) }
     var customerDropdownExpanded by remember { mutableStateOf(false) }
     var selectedCustomer by remember { mutableStateOf(initialCustomer) }
@@ -1045,44 +1033,6 @@ private fun ReportBadDebtCustomerDialog(
     LaunchedEffect(initialCustomer) {
         if (initialCustomer != null) {
             prefillFromCustomer(initialCustomer)
-        }
-    }
-
-    val facePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val encoded = withContext(Dispatchers.IO) {
-                    CustomerMediaUtils.encodeUriToCompressedBase64(
-                        context = context,
-                        uri = uri,
-                        maxDimensionPx = 320,
-                        initialQuality = 56,
-                        maxBase64Chars = 28_000,
-                        driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.BAD_DEBT,
-                        driveLabelHint = "wajah"
-                    )
-                }
-                if (!encoded.isNullOrBlank()) facePhotoBase64 = encoded
-            }
-        }
-    }
-
-    val ktpPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val encoded = withContext(Dispatchers.IO) {
-                    CustomerMediaUtils.encodeUriToCompressedBase64(
-                        context = context,
-                        uri = uri,
-                        maxDimensionPx = 640,
-                        initialQuality = 80,
-                        maxBase64Chars = 190_000,
-                        driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.BAD_DEBT,
-                        driveLabelHint = "ktp"
-                    )
-                }
-                if (!encoded.isNullOrBlank()) ktpPhotoBase64 = encoded
-            }
         }
     }
 
@@ -1272,37 +1222,31 @@ private fun ReportBadDebtCustomerDialog(
                         .testTag("bad_debt_input_reason")
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { facePickerLauncher.launch("image/*") },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Face, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (facePhotoBase64.isNotBlank()) "Foto Wajah ✓" else "Foto Wajah",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { ktpPickerLauncher.launch("image/*") },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (ktpPhotoBase64.isNotBlank()) "Foto KTP ✓" else "Foto KTP",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    }
-                }
+                StandalonePhotoPickerCard(
+                    title = "Foto Wajah Pelanggan (Opsional)",
+                    icon = Icons.Rounded.Face,
+                    base64 = facePhotoBase64,
+                    testTagPrefix = "bad_debt_face",
+                    maxDimensionPx = 480,
+                    maxBase64Chars = 120_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.BAD_DEBT,
+                    driveLabelHint = "${customerName.ifBlank { "pelanggan" }}_wajah",
+                    forceCloudInlineForCrossTenant = true,
+                    onPhotoChanged = { facePhotoBase64 = it }
+                )
+
+                StandalonePhotoPickerCard(
+                    title = "Foto KTP Pelanggan (Opsional)",
+                    icon = Icons.Rounded.Badge,
+                    base64 = ktpPhotoBase64,
+                    testTagPrefix = "bad_debt_ktp",
+                    maxDimensionPx = 720,
+                    maxBase64Chars = 190_000,
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.BAD_DEBT,
+                    driveLabelHint = "${customerName.ifBlank { "pelanggan" }}_ktp",
+                    forceCloudInlineForCrossTenant = true,
+                    onPhotoChanged = { ktpPhotoBase64 = it }
+                )
 
                 if (!formError.isNullOrBlank()) {
                     Text(

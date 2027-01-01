@@ -252,6 +252,12 @@ class HybridMediaVaultAndVectorSignatureTest {
         context.getSharedPreferences("bukukredit_hybrid_media_prefs", Context.MODE_PRIVATE)
             .edit().clear().commit()
 
+        val expectedNewDefaultUrl =
+            "https://script.google.com/macros/s/AKfycbwgCoMqIDfwBaxR4RIhxg-fSf7Wu9xf7T5fK4FlysMaBwRtTE55Hbp0V9-jJSyKUFgoWw/exec"
+        val legacyDefaultUrl =
+            "https://script.google.com/macros/s/AKfycbxQjKhxlw6OgGerwDYjke7fauU026GqfDxuwsxmnJwTVQoKuHhD3dixkzZtFqRcNsLkNg/exec"
+        assertEquals(expectedNewDefaultUrl, HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL)
+
         // 1. USER under Master Super User automatically inherits Master's built-in Drive URL
         HybridMediaVault.setActiveWorkspaceContext(
             context = context,
@@ -262,21 +268,24 @@ class HybridMediaVaultAndVectorSignatureTest {
         )
         val masterUserCfg = HybridMediaVault.currentConfig()
         assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, masterUserCfg.mode)
-        assertEquals(HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL, masterUserCfg.driveAppsScriptUrl)
+        assertEquals(expectedNewDefaultUrl, masterUserCfg.driveAppsScriptUrl)
         assertTrue(masterUserCfg.isBuiltInMasterDefaultEligible)
         assertTrue(masterUserCfg.isDriveSyncReady)
 
         // 2. COLEKTOR under Master Super User also automatically inherits Master's built-in Drive URL
+        //    and auto-upgrades if cloud/local still holds the legacy built-in URL
         HybridMediaVault.setActiveWorkspaceContext(
             context = context,
             accountEmail = "kolektor.lapangan@gmail.com",
             workspaceId = "ws_master_uid",
             workspaceOwnerEmail = StaffAuthConstants.SUPER_USER_ID,
-            isUnderMasterHierarchy = true
+            isUnderMasterHierarchy = true,
+            cloudModeRaw = HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE.id,
+            cloudDriveUrl = legacyDefaultUrl
         )
         val masterCollectorCfg = HybridMediaVault.currentConfig()
         assertEquals(HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE, masterCollectorCfg.mode)
-        assertEquals(HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL, masterCollectorCfg.driveAppsScriptUrl)
+        assertEquals(expectedNewDefaultUrl, masterCollectorCfg.driveAppsScriptUrl)
         assertTrue(masterCollectorCfg.isBuiltInMasterDefaultEligible)
         assertTrue(masterCollectorCfg.isDriveSyncReady)
 
@@ -461,5 +470,57 @@ class HybridMediaVaultAndVectorSignatureTest {
         assertTrue(tpl.contains("04_Foto_Setoran_dan_Bukti_Bayar"))
         assertTrue(tpl.contains("init_folders"))
         assertTrue(tpl.contains("application/pdf"))
+    }
+
+    @Test
+    fun safeTakePictureContractAndPendingCameraSlot_preventDoubleTapFailure() {
+        val sampleUri = android.net.Uri.parse("content://com.bukukredit.bukukredit.fileprovider/cache/camera_captures/test_ktp.jpg")
+        val contract = com.bukukredit.bukukredit.util.CustomerMediaUtils.SafeTakePictureContract()
+        val intent = contract.createIntent(context, sampleUri)
+
+        assertEquals(android.provider.MediaStore.ACTION_IMAGE_CAPTURE, intent.action)
+        @Suppress("DEPRECATION")
+        val extraOutput: android.net.Uri? = intent.getParcelableExtra(android.provider.MediaStore.EXTRA_OUTPUT)
+        assertEquals(sampleUri, extraOutput)
+        val clip = intent.clipData
+        assertTrue(
+            "Intent must attach ClipData for OEM camera URI write permission",
+            clip != null && clip.itemCount == 1
+        )
+        assertTrue(
+            "Intent must grant read+write URI permissions",
+            (intent.flags and android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0 &&
+                (intent.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0
+        )
+
+        // Pending camera URI survives process/dialog state loss and is consumed cleanly once
+        com.bukukredit.bukukredit.util.CustomerMediaUtils.savePendingCameraUri(context, "kyc_ktp", sampleUri)
+        val restored = com.bukukredit.bukukredit.util.CustomerMediaUtils.consumePendingCameraUri(context, "kyc_ktp")
+        assertEquals(sampleUri, restored)
+        assertEquals(
+            null,
+            com.bukukredit.bukukredit.util.CustomerMediaUtils.consumePendingCameraUri(context, "kyc_ktp")
+        )
+    }
+
+    @Test
+    fun fastHybridStorageAndCloudPointerResolution_returnInstantlyAndResolveCleanly() {
+        val samplePayload = "fast-hybrid-webp-photo-payload".toByteArray()
+        val fastPtr = HybridMediaVault.storeMediaBytesFast(
+            context = context,
+            bytes = samplePayload,
+            extension = "webp",
+            mimeType = "image/webp",
+            folderCategory = HybridDriveFolderCategory.CUSTOMER_KTP,
+            labelHint = "Siti Aminah"
+        )
+        assertTrue("Fast storage must return local_media:// immediately", HybridMediaVault.isLocalMediaRef(fastPtr))
+        assertArrayEquals(samplePayload, HybridMediaVault.loadMediaBytes(context, fastPtr))
+
+        val resolved = kotlinx.coroutines.runBlocking {
+            HybridMediaVault.resolvePointerForCloudSave(fastPtr, maxWaitMs = 500L)
+        }
+        assertEquals(fastPtr, resolved)
+        assertEquals("", kotlinx.coroutines.runBlocking { HybridMediaVault.resolvePointerForCloudSave("") })
     }
 }

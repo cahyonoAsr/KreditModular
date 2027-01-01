@@ -2334,8 +2334,14 @@ class WorkspaceAccessRepository(
                 "Email akun Google tidak valid."
             }
             val cleanText = messageText.trim().take(1000)
-            val cleanMediaBase64 = if (mediaType == ChatMediaType.NONE) "" else mediaBase64.trim().take(700_000)
-            val cleanThumbBase64 = if (mediaType == ChatMediaType.VIDEO) videoThumbBase64.trim().take(100_000) else ""
+            val cleanMediaBase64 = if (mediaType == ChatMediaType.NONE) "" else {
+                com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(mediaBase64.trim()).take(700_000)
+            }
+            val cleanThumbBase64 = if (mediaType == ChatMediaType.VIDEO) {
+                com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(videoThumbBase64.trim()).take(100_000)
+            } else ""
             val cleanFileName = if (mediaType == ChatMediaType.NONE) "" else mediaFileName.trim().take(120)
             val safeDurationMs = if (mediaType == ChatMediaType.VIDEO) mediaDurationMs.coerceIn(0L, 3_600_000L) else 0L
             val hasMedia = mediaType != ChatMediaType.NONE && cleanMediaBase64.length >= 16
@@ -2538,7 +2544,8 @@ class WorkspaceAccessRepository(
             val cleanPrice = priceNote.trim().take(600)
             val safeDailyPrice = dailyPriceRupiah.coerceIn(0L, 100_000_000L)
             val cleanWa = whatsappContact.trim().take(30)
-            val cleanQris = qrisPhotoBase64.take(250_000)
+            val cleanQris = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(qrisPhotoBase64).take(250_000)
             require(safeDailyPrice > 0L || cleanAccNo.isNotEmpty() || cleanOther.isNotEmpty() || cleanQris.isNotEmpty()) {
                 "Isi minimal Harga Sewa Per Hari, Nomor Rekening, Metode Pembayaran Lainnya, atau Foto QRIS."
             }
@@ -2848,7 +2855,8 @@ class WorkspaceAccessRepository(
             require(!StaffAuthConstants.isMasterGoogleAccount(signedInEmail)) {
                 "Akun Admin Utama sudah aktif permanen tanpa batas sewa."
             }
-            val cleanProof = proofPhotoBase64.trim().take(300_000)
+            val cleanProof = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(proofPhotoBase64.trim()).take(300_000)
             require(cleanProof.length >= 10) {
                 "Foto bukti pembayaran wajib diunggah terlebih dahulu."
             }
@@ -3277,8 +3285,10 @@ class WorkspaceAccessRepository(
             val cleanPhone = phone.trim().take(30)
             val normalizedPhone = CustomerIdentityValidator.normalizePhone(cleanPhone).take(30)
             val cleanAddress = address.trim().take(240)
-            val cleanFace = facePhotoBase64.trim().takeIf { it.length <= 180_000 }.orEmpty()
-            val cleanKtpPhoto = ktpPhotoBase64.trim().takeIf { it.length <= 220_000 }.orEmpty()
+            val cleanFace = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(facePhotoBase64.trim()).takeIf { it.length <= 180_000 }.orEmpty()
+            val cleanKtpPhoto = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(ktpPhotoBase64.trim()).takeIf { it.length <= 220_000 }.orEmpty()
             val cleanProduct = productOrLoanInfo.trim().take(120)
             val safeOutstanding = outstandingAmount.coerceIn(0L, 10_000_000_000L)
             val safeOverdueDays = overdueDays.coerceIn(0, 36_500)

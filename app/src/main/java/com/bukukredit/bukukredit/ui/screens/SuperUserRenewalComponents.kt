@@ -278,6 +278,9 @@ fun EditSuperUserBillingConfigDialog(
                     maxDimensionPx = 800,
                     maxBase64Chars = 240_000,
                     requiredHint = "Unggah gambar QRIS jika menerima pembayaran scan QR",
+                    driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.PAYMENT_AND_REMITTANCE,
+                    driveLabelHint = "qris_billing",
+                    forceCloudInlineForCrossTenant = true,
                     onPhotoChanged = {
                         qrisPhotoBase64 = it
                         errorMsg = null
@@ -1305,6 +1308,9 @@ fun SuperUserRenewalSheet(
                 maxDimensionPx = 900,
                 maxBase64Chars = 280_000,
                 requiredHint = "Unggah foto struk transfer / screenshot bukti bayar untuk dikirim ke Admin Utama",
+                driveFolderCategory = com.bukukredit.bukukredit.data.local.HybridDriveFolderCategory.PAYMENT_AND_REMITTANCE,
+                driveLabelHint = senderAccountName.ifBlank { "bukti_perpanjangan" },
+                forceCloudInlineForCrossTenant = true,
                 onPhotoChanged = {
                     proofPhotoBase64 = it
                     errorMsg = null

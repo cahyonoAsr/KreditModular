@@ -1,6 +1,10 @@
 package com.bukukredit.bukukredit.util
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -12,9 +16,11 @@ import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.LruCache
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -98,7 +104,19 @@ object CustomerMediaUtils {
 
     fun getCachedImageBitmap(base64: String): ImageBitmap? {
         if (base64.isBlank()) return null
-        return imageBitmapCache.get(cacheKeyFor(base64))
+        imageBitmapCache.get(cacheKeyFor(base64))?.let { return it }
+        // Zero-flicker cache hit when a local_media:// ref upgrades seamlessly to gdrive_media://<id>?local=<file>
+        if (HybridMediaVault.isGoogleDriveMediaRef(base64)) {
+            val localFileName = HybridMediaVault.extractLocalFileName(base64)
+            if (!localFileName.isNullOrBlank()) {
+                val localAlias = HybridMediaVault.LOCAL_REF_PREFIX + localFileName
+                imageBitmapCache.get(cacheKeyFor(localAlias))?.let { bmp ->
+                    imageBitmapCache.put(cacheKeyFor(base64), bmp)
+                    return bmp
+                }
+            }
+        }
+        return null
     }
 
     data class ImagePrewarmReport(
@@ -301,6 +319,69 @@ object CustomerMediaUtils {
         }
     }
 
+    private const val CAMERA_PENDING_PREFS = "bukukredit_camera_pending_state"
+
+    /**
+     * OEM-safe camera capture contract that explicitly attaches ClipData and URI READ/WRITE
+     * permissions to every resolved camera handler so Samsung, Xiaomi, Oppo, Vivo, Realme,
+     * and Android 10–16 devices capture reliably on the very first tap.
+     */
+    class SafeTakePictureContract : ActivityResultContract<Uri, Boolean>() {
+        override fun createIntent(context: Context, input: Uri): Intent {
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, input)
+                clipData = ClipData.newRawUri("camera_output", input)
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                val resolved = context.packageManager.queryIntentActivities(
+                    intent,
+                    PackageManager.MATCH_DEFAULT_ONLY
+                )
+                resolved.forEach { info ->
+                    val pkg = info.activityInfo?.packageName
+                    if (!pkg.isNullOrBlank()) {
+                        context.grantUriPermission(pkg, input, flags)
+                    }
+                }
+            }
+            return intent
+        }
+
+        override fun parseResult(resultCode: Int, intent: Intent?): Boolean {
+            return resultCode == Activity.RESULT_OK
+        }
+    }
+
+    fun savePendingCameraUri(context: Context, slotKey: String, uri: Uri?) {
+        val prefs = context.applicationContext.getSharedPreferences(CAMERA_PENDING_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            if (uri == null) remove(slotKey) else putString(slotKey, uri.toString())
+        }.apply()
+    }
+
+    fun consumePendingCameraUri(context: Context, slotKey: String): Uri? {
+        val prefs = context.applicationContext.getSharedPreferences(CAMERA_PENDING_PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(slotKey, null)?.trim().orEmpty()
+        prefs.edit().remove(slotKey).apply()
+        return if (raw.isNotEmpty()) runCatching { Uri.parse(raw) }.getOrNull() else null
+    }
+
+    fun hasUsableCapturedImage(context: Context, uri: Uri?): Boolean {
+        if (uri == null) return false
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.length > 0L || (afd.parcelFileDescriptor?.statSize ?: 0L) > 0L
+            } ?: context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.read() >= 0
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     fun createCameraTempImageUri(context: Context): Uri {
         val dir = File(context.cacheDir, "kyc_camera").apply { mkdirs() }
         // Prune stale temp photos (>24h old) to prevent cache directory bloat
@@ -312,8 +393,21 @@ object CustomerMediaUtils {
                 }
             }
         }
-        val file = File(dir, "kyc_${System.currentTimeMillis()}.jpg")
+        val file = File(dir, "kyc_${System.currentTimeMillis()}_${System.nanoTime() % 10000}.jpg")
+        runCatching { if (!file.exists()) file.createNewFile() }
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    private fun cleanupCameraTempFileIfOwned(context: Context, uri: Uri) {
+        runCatching {
+            if (uri.authority == "${context.packageName}.fileprovider") {
+                val seg = uri.lastPathSegment?.trim().orEmpty()
+                if (seg.startsWith("kyc_") && seg.endsWith(".jpg")) {
+                    val file = File(File(context.cacheDir, "kyc_camera"), seg)
+                    if (file.isFile) file.delete()
+                }
+            }
+        }
     }
 
     fun encodeUriToCompressedBase64(
@@ -323,7 +417,9 @@ object CustomerMediaUtils {
         initialQuality: Int,
         maxBase64Chars: Int,
         driveFolderCategory: HybridDriveFolderCategory = HybridDriveFolderCategory.GENERAL,
-        driveLabelHint: String = ""
+        driveLabelHint: String = "",
+        forceCloudInlineForCrossTenant: Boolean = false,
+        onDrivePointerUpgraded: ((String) -> Unit)? = null
     ): String? {
         return try {
             val resolver = context.contentResolver
@@ -378,7 +474,7 @@ object CustomerMediaUtils {
                 rotatedBitmap
             }
 
-            if (HybridMediaVault.isZeroCloudMediaActive(context)) {
+            if (HybridMediaVault.isZeroCloudMediaActive(context) && !forceCloudInlineForCrossTenant) {
                 val cfg = HybridMediaVault.currentConfig()
                 var quality = cfg.webpQuality.coerceIn(50, 90)
                 val targetMaxBytes = 120_000
@@ -390,28 +486,68 @@ object CustomerMediaUtils {
                     quality -= 10
                 } while (webpBytes.size > targetMaxBytes && quality >= 40)
 
-                val pointerRef = HybridMediaVault.storeMediaBytes(
-                    context = context,
-                    bytes = webpBytes,
-                    extension = "webp",
-                    mimeType = "image/webp",
-                    folderCategory = driveFolderCategory,
-                    labelHint = driveLabelHint
-                )
-                imageBitmapCache.put(cacheKeyFor(pointerRef), scaledBitmap.asImageBitmap())
+                val previewBitmap = scaledBitmap.asImageBitmap()
+                val pointerRef = if (onDrivePointerUpgraded != null) {
+                    HybridMediaVault.storeMediaBytesFast(
+                        context = context,
+                        bytes = webpBytes,
+                        extension = "webp",
+                        mimeType = "image/webp",
+                        folderCategory = driveFolderCategory,
+                        labelHint = driveLabelHint,
+                        onDriveRefReady = { upgradedDriveRef ->
+                            imageBitmapCache.put(cacheKeyFor(upgradedDriveRef), previewBitmap)
+                            onDrivePointerUpgraded(upgradedDriveRef)
+                        }
+                    )
+                } else {
+                    HybridMediaVault.storeMediaBytes(
+                        context = context,
+                        bytes = webpBytes,
+                        extension = "webp",
+                        mimeType = "image/webp",
+                        folderCategory = driveFolderCategory,
+                        labelHint = driveLabelHint
+                    )
+                }
+                imageBitmapCache.put(cacheKeyFor(pointerRef), previewBitmap)
+                cleanupCameraTempFileIfOwned(context, uri)
                 return pointerRef
             }
 
             var quality = initialQuality.coerceIn(35, 92)
             var encoded: String
+            var jpegBytes: ByteArray
             do {
                 val out = ByteArrayOutputStream()
                 scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                jpegBytes = out.toByteArray()
+                encoded = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                 quality -= 10
             } while (encoded.length > maxBase64Chars && quality >= 30)
 
-            scaledBitmap.recycle()
+            // Cross-tenant images (e.g. billing QRIS / renewal proof) remain Base64 in Firestore for
+            // cross-tenant visibility while also archiving asynchronously into Drive when Drive is active.
+            if (forceCloudInlineForCrossTenant && HybridMediaVault.currentConfig().isDriveSyncReady && jpegBytes.isNotEmpty()) {
+                runCatching {
+                    HybridMediaVault.storeMediaBytesFast(
+                        context = context,
+                        bytes = jpegBytes,
+                        extension = "jpg",
+                        mimeType = "image/jpeg",
+                        folderCategory = driveFolderCategory,
+                        labelHint = driveLabelHint
+                    )
+                }
+            }
+
+            val finalPreview = if (encoded.length <= maxBase64Chars) scaledBitmap.asImageBitmap() else null
+            if (finalPreview != null) {
+                imageBitmapCache.put(cacheKeyFor(encoded), finalPreview)
+            } else {
+                scaledBitmap.recycle()
+            }
+            cleanupCameraTempFileIfOwned(context, uri)
             if (encoded.length <= maxBase64Chars) encoded else null
         } catch (_: Exception) {
             null

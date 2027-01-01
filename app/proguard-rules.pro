@@ -151,6 +151,8 @@
 -keep class com.bukukredit.bukukredit.data.local.PaidOffContractArchiver$** { *; }
 -keep class com.bukukredit.bukukredit.util.VectorSignatureCodec { *; }
 -keep class com.bukukredit.bukukredit.util.VectorSignatureCodec$** { *; }
+-keep class com.bukukredit.bukukredit.util.CustomerMediaUtils { *; }
+-keep class com.bukukredit.bukukredit.util.CustomerMediaUtils$** { *; }
 
 # Strip verbose Kotlin runtime parameter null-check strings in Release/R8 builds to reduce DEX size & leak surface
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

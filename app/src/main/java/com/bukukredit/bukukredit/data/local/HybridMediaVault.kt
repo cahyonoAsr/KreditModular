@@ -6,15 +6,21 @@ import android.util.Base64
 import android.util.Log
 import com.bukukredit.bukukredit.data.model.StaffAuthConstants
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -171,11 +177,29 @@ object HybridMediaVault {
     const val GDRIVE_REF_PREFIX = "gdrive_media://"
 
     /**
-     * Built-in default Google Apps Script Media Bridge URL so every collector/admin/super-user
-     * installation automatically connects to the store's 15 GB Google Drive vault without manual setup.
+     * Built-in default Google Apps Script Media Bridge URL so the primary Master Super Admin
+     * and all related USER/COLEKTOR accounts under the Master hierarchy automatically connect
+     * to the store's 15 GB Google Drive vault without manual setup.
      */
     const val DEFAULT_DRIVE_APPS_SCRIPT_URL =
+        "https://script.google.com/macros/s/AKfycbwgCoMqIDfwBaxR4RIhxg-fSf7Wu9xf7T5fK4FlysMaBwRtTE55Hbp0V9-jJSyKUFgoWw/exec"
+
+    /**
+     * Previous built-in Master Super Admin Apps Script URLs that should be transparently upgraded
+     * to [DEFAULT_DRIVE_APPS_SCRIPT_URL] for Master Super Admin and related hierarchy members.
+     */
+    val LEGACY_DEFAULT_DRIVE_APPS_SCRIPT_URLS: Set<String> = setOf(
         "https://script.google.com/macros/s/AKfycbxQjKhxlw6OgGerwDYjke7fauU026GqfDxuwsxmnJwTVQoKuHhD3dixkzZtFqRcNsLkNg/exec"
+    )
+
+    fun upgradeLegacyMasterDefaultUrl(rawUrl: String, underMasterHierarchy: Boolean): String {
+        val clean = rawUrl.trim().take(512)
+        return if (underMasterHierarchy && clean in LEGACY_DEFAULT_DRIVE_APPS_SCRIPT_URLS) {
+            DEFAULT_DRIVE_APPS_SCRIPT_URL
+        } else {
+            clean
+        }
+    }
 
     private const val PREFS_NAME = "bukukredit_hybrid_media_prefs"
     private const val KEY_MODE = "storage_mode"
@@ -212,13 +236,15 @@ object HybridMediaVault {
         "09_Tanda_Tangan"
     )
 
-    private const val CONNECT_TIMEOUT_MS = 15_000
-    private const val READ_TIMEOUT_MS = 25_000
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 20_000
     private const val MAX_REDIRECT_HOPS = 5
     private const val MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024 // 12 MB safety cap
     private const val MAX_ZIP_ENTRY_BYTES = 15 * 1024 * 1024
     private const val MAX_ZIP_TOTAL_BYTES = 120L * 1024L * 1024L
     private const val MAX_ZIP_ENTRIES = 600
+    private const val KEY_UPLOADED_REF_INDEX = "uploaded_drive_ref_index_json"
+    private const val MAX_UPLOADED_REF_INDEX = 400
 
     private val ALLOWED_SCRIPT_HOSTS = setOf(
         "script.google.com",
@@ -254,6 +280,55 @@ object HybridMediaVault {
     private val queueLock = Any()
     private val driveSyncMutex = Mutex()
     private val driveDownloadMutex = Mutex()
+    private val vaultUploadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightDriveUploads = ConcurrentHashMap<String, Deferred<String?>>()
+    private val uploadedDriveRefIndex = ConcurrentHashMap<String, String>()
+    private val perFileDownloadLocks = ConcurrentHashMap<String, Any>()
+
+    @Volatile
+    private var uploadedIndexLoaded = false
+
+    private fun ensureUploadedIndexLoaded(context: Context) {
+        if (uploadedIndexLoaded) return
+        synchronized(queueLock) {
+            if (uploadedIndexLoaded) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_UPLOADED_REF_INDEX, "").orEmpty()
+            if (raw.isNotBlank()) {
+                runCatching {
+                    val obj = JSONObject(raw)
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optString(k, "").trim()
+                        if (k.isNotBlank() && isGoogleDriveMediaRef(v)) {
+                            uploadedDriveRefIndex[k] = v
+                        }
+                    }
+                }
+            }
+            uploadedIndexLoaded = true
+        }
+    }
+
+    private fun recordUploadedDriveRef(context: Context, localFileName: String, driveRef: String) {
+        val cleanName = sanitizeFileName(localFileName)
+        if (cleanName.isBlank() || !isGoogleDriveMediaRef(driveRef)) return
+        ensureUploadedIndexLoaded(context)
+        uploadedDriveRefIndex[cleanName] = driveRef
+        synchronized(queueLock) {
+            if (uploadedDriveRefIndex.size > MAX_UPLOADED_REF_INDEX) {
+                val excess = uploadedDriveRefIndex.keys.take(uploadedDriveRefIndex.size - MAX_UPLOADED_REF_INDEX)
+                excess.forEach { uploadedDriveRefIndex.remove(it) }
+            }
+            val obj = JSONObject()
+            uploadedDriveRefIndex.forEach { (k, v) -> obj.put(k, v) }
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_UPLOADED_REF_INDEX, obj.toString())
+                .apply()
+        }
+    }
 
     private fun resolveActiveEmail(): String {
         val explicit = activeAccountEmail.trim().lowercase(Locale.ROOT)
@@ -385,7 +460,10 @@ object HybridMediaVault {
         activeWorkspaceUnderMasterHierarchy = effectiveMasterHierarchy
 
         val cleanCloudMode = cloudModeRaw.orEmpty().trim()
-        val cleanCloudUrl = cloudDriveUrl.orEmpty().trim().take(512)
+        val cleanCloudUrl = upgradeLegacyMasterDefaultUrl(
+            rawUrl = cloudDriveUrl.orEmpty(),
+            underMasterHierarchy = effectiveMasterHierarchy
+        )
         val cleanCloudSecret = cloudDriveSecret.orEmpty().trim().take(128)
         val hasValidCloudUrl = cleanCloudUrl.isNotEmpty() && isValidAppsScriptUrl(cleanCloudUrl)
         val hasExplicitCloudMode = cleanCloudMode.isNotEmpty()
@@ -490,7 +568,11 @@ object HybridMediaVault {
             HybridMediaStorageMode.LOCAL_ONLY
         }
 
-        val storedUrl = prefs.getString(prefix + KEY_DRIVE_URL, "").orEmpty().trim()
+        val rawStoredUrl = prefs.getString(prefix + KEY_DRIVE_URL, "").orEmpty().trim()
+        val storedUrl = upgradeLegacyMasterDefaultUrl(rawStoredUrl, underMasterHierarchy)
+        if (storedUrl != rawStoredUrl && storedUrl.isNotEmpty()) {
+            prefs.edit().putString(prefix + KEY_DRIVE_URL, storedUrl).apply()
+        }
         val resolvedUrl = if (storedUrl.isNotEmpty()) {
             storedUrl
         } else if (underMasterHierarchy) {
@@ -787,7 +869,9 @@ object HybridMediaVault {
             val fileId = uploadRes.getOrNull()
             if (!fileId.isNullOrBlank()) {
                 markDriveSyncedNow(app)
-                return "$GDRIVE_REF_PREFIX$fileId?local=$fileName"
+                val gdriveRef = "$GDRIVE_REF_PREFIX$fileId?local=$fileName"
+                recordUploadedDriveRef(app, fileName, gdriveRef)
+                return gdriveRef
             } else {
                 enqueuePendingDriveUpload(
                     context = app,
@@ -799,6 +883,145 @@ object HybridMediaVault {
             }
         }
         return "$LOCAL_REF_PREFIX$fileName"
+    }
+
+    /**
+     * Zero-lag photo/media capture path:
+     * 1. Saves compressed bytes locally in <20 ms so UI preview renders instantaneously.
+     * 2. Immediately kicks off Google Drive upload in the background (deduplicated per content hash)
+     *    and invokes [onDriveRefReady] with `gdrive_media://<id>?local=<file>` as soon as Drive replies.
+     * 3. If offline or Drive fails, automatically queues the file for background retry.
+     */
+    fun storeMediaBytesFast(
+        context: Context,
+        bytes: ByteArray,
+        extension: String = "webp",
+        mimeType: String = "image/webp",
+        folderCategory: HybridDriveFolderCategory = HybridDriveFolderCategory.GENERAL,
+        labelHint: String = "",
+        preferredDriveFileName: String? = null,
+        onDriveRefReady: ((String) -> Unit)? = null
+    ): String {
+        val app = context.applicationContext
+        if (appContext == null) initialize(app)
+        ensureUploadedIndexLoaded(app)
+
+        val fileName = computeContentFileName(bytes, extension)
+        val targetFile = File(vaultDir(app), fileName)
+        if (!targetFile.exists() || targetFile.length() != bytes.size.toLong()) {
+            writeBytesAtomically(targetFile, bytes)
+        }
+
+        val cfg = _configFlow.value
+        val localRef = "$LOCAL_REF_PREFIX$fileName"
+        if (!cfg.isDriveSyncReady) {
+            return localRef
+        }
+
+        // Fast-path: identical content hash was already uploaded to Google Drive earlier
+        uploadedDriveRefIndex[fileName]?.let { existingDriveRef ->
+            if (isGoogleDriveMediaRef(existingDriveRef)) {
+                return existingDriveRef
+            }
+        }
+
+        val folderPath = buildDriveFolderPath(folderCategory)
+        val driveFileName = preferredDriveFileName
+            ?.takeIf { it.isNotBlank() }
+            ?.let { sanitizeFileName(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: buildSearchableDriveFileName(
+                category = folderCategory,
+                labelHint = labelHint,
+                localFileName = fileName
+            )
+        val scriptUrl = cfg.driveAppsScriptUrl
+        val secret = cfg.driveSecretToken
+
+        val existingDeferred = inFlightDriveUploads[fileName]
+        val deferred = if (existingDeferred != null && existingDeferred.isActive) {
+            existingDeferred
+        } else {
+            val created = vaultUploadScope.async {
+                try {
+                    val uploadRes = uploadBytesToGoogleDriveSync(
+                        scriptUrl = scriptUrl,
+                        secret = secret,
+                        fileName = driveFileName,
+                        mimeType = mimeType,
+                        bytes = bytes,
+                        folderPath = folderPath
+                    )
+                    val fileId = uploadRes.getOrNull()
+                    if (!fileId.isNullOrBlank()) {
+                        markDriveSyncedNow(app)
+                        val gdriveRef = "$GDRIVE_REF_PREFIX$fileId?local=$fileName"
+                        recordUploadedDriveRef(app, fileName, gdriveRef)
+                        gdriveRef
+                    } else {
+                        enqueuePendingDriveUpload(
+                            context = app,
+                            fileName = fileName,
+                            mimeType = mimeType,
+                            folderPath = folderPath,
+                            driveFileName = driveFileName
+                        )
+                        null
+                    }
+                } finally {
+                    inFlightDriveUploads.remove(fileName)
+                }
+            }
+            inFlightDriveUploads[fileName] = created
+            created
+        }
+
+        if (onDriveRefReady != null) {
+            deferred.invokeOnCompletion {
+                val upgraded = runCatching {
+                    if (deferred.isCompleted && !deferred.isCancelled) deferred.getCompleted() else null
+                }.getOrNull()
+                if (!upgraded.isNullOrBlank()) {
+                    runCatching { onDriveRefReady(upgraded) }
+                }
+            }
+        }
+
+        return localRef
+    }
+
+    /**
+     * Resolves a `local_media://<file>` pointer before writing to Firestore:
+     * - Returns `gdrive_media://<id>?local=<file>` immediately if already uploaded.
+     * - Awaits an active in-flight Drive upload for up to [maxWaitMs] so Firestore receives the
+     *   cross-device Drive pointer even when the user taps Save immediately after capturing a photo.
+     * - Falls back cleanly to [raw] if offline or non-pointer (never fails or loses data).
+     */
+    suspend fun resolvePointerForCloudSave(
+        raw: String,
+        maxWaitMs: Long = 5_500L
+    ): String {
+        val trimmed = raw.trim()
+        if (!isLocalMediaRef(trimmed)) return raw
+        val ctx = appContext
+        if (ctx != null) ensureUploadedIndexLoaded(ctx)
+        val fileName = extractLocalFileName(trimmed) ?: return raw
+        uploadedDriveRefIndex[fileName]?.let { existing ->
+            if (isGoogleDriveMediaRef(existing)) return existing
+        }
+        val active = inFlightDriveUploads[fileName] ?: return raw
+        val awaited = withTimeoutOrNull(maxWaitMs.coerceIn(500L, 12_000L)) {
+            runCatching { active.await() }.getOrNull()
+        }
+        if (!awaited.isNullOrBlank() && isGoogleDriveMediaRef(awaited)) {
+            return awaited
+        }
+        return uploadedDriveRefIndex[fileName]?.takeIf { isGoogleDriveMediaRef(it) } ?: raw
+    }
+
+    fun hasPendingDriveUploads(context: Context): Boolean {
+        val app = context.applicationContext
+        return readPendingQueue(app).isNotEmpty()
     }
 
     /**
@@ -1132,7 +1355,13 @@ object HybridMediaVault {
                     bytes = bytes,
                     folderPath = targetFolder
                 )
-                if (res.isSuccess && !res.getOrNull().isNullOrBlank()) {
+                val uploadedFileId = res.getOrNull()
+                if (res.isSuccess && !uploadedFileId.isNullOrBlank()) {
+                    recordUploadedDriveRef(
+                        app,
+                        item.fileName,
+                        "$GDRIVE_REF_PREFIX$uploadedFileId?local=${item.fileName}"
+                    )
                     uploaded++
                 } else {
                     lastErr = res.exceptionOrNull()?.localizedMessage ?: "Gagal unggah ke Drive"
@@ -1312,55 +1541,62 @@ object HybridMediaVault {
     private fun downloadGoogleDriveRefToLocalCacheSync(context: Context, ref: String): ByteArray? {
         val fileId = extractDriveFileId(ref) ?: return null
         val localName = extractLocalFileName(ref) ?: "gd_$fileId.webp"
-        val cfg = _configFlow.value
+        val lock = perFileDownloadLocks.computeIfAbsent(fileId) { Any() }
 
-        var bytes: ByteArray? = null
-
-        // Strategy 1: Fetch via user's Google Apps Script Media Bridge (`GET ?action=get&id=...`)
-        if (isValidAppsScriptUrl(cfg.driveAppsScriptUrl)) {
-            val encodedId = URLEncoder.encode(fileId, "UTF-8")
-            val sep = if (cfg.driveAppsScriptUrl.contains('?')) "&" else "?"
-            val secretPart = if (cfg.driveSecretToken.isNotBlank()) {
-                "&secret=" + URLEncoder.encode(cfg.driveSecretToken, "UTF-8")
-            } else {
-                ""
+        return synchronized(lock) {
+            // Re-check local cache after acquiring lock in case a concurrent coroutine already fetched it
+            resolveLocalFile(context, ref)?.let { cached ->
+                val cachedBytes = runCatching { cached.readBytes() }.getOrNull()
+                if (cachedBytes != null && cachedBytes.isNotEmpty()) return@synchronized cachedBytes
             }
-            val getUrl = "${cfg.driveAppsScriptUrl}${sep}action=get&id=$encodedId$secretPart"
-            val resp = executeGetBytesWithRedirects(getUrl).getOrNull()
-            if (resp != null && resp.isNotEmpty()) {
-                val textHead = runCatching { String(resp, 0, minOf(resp.size, 64), Charsets.UTF_8).trim() }.getOrDefault("")
-                bytes = if (textHead.startsWith("{")) {
-                    runCatching {
-                        val json = JSONObject(String(resp, Charsets.UTF_8))
-                        if (json.optBoolean("ok", false)) {
-                            val b64 = json.optString("base64", "")
-                            if (b64.isNotBlank()) Base64.decode(b64, Base64.DEFAULT) else null
-                        } else {
-                            null
-                        }
-                    }.getOrNull()
+
+            val cfg = _configFlow.value
+            var bytes: ByteArray? = null
+
+            // Strategy 1: Fetch via user's Google Apps Script Media Bridge (`GET ?action=get&id=...`)
+            if (isValidAppsScriptUrl(cfg.driveAppsScriptUrl)) {
+                val encodedId = URLEncoder.encode(fileId, "UTF-8")
+                val sep = if (cfg.driveAppsScriptUrl.contains('?')) "&" else "?"
+                val secretPart = if (cfg.driveSecretToken.isNotBlank()) {
+                    "&secret=" + URLEncoder.encode(cfg.driveSecretToken, "UTF-8")
                 } else {
-                    resp
+                    ""
+                }
+                val getUrl = "${cfg.driveAppsScriptUrl}${sep}action=get&id=$encodedId$secretPart"
+                val resp = executeGetBytesWithRedirects(getUrl).getOrNull()
+                if (resp != null && resp.isNotEmpty()) {
+                    val textHead = runCatching { String(resp, 0, minOf(resp.size, 64), Charsets.UTF_8).trim() }.getOrDefault("")
+                    bytes = if (textHead.startsWith("{")) {
+                        runCatching {
+                            val json = JSONObject(String(resp, Charsets.UTF_8))
+                            if (json.optBoolean("ok", false)) {
+                                val b64 = json.optString("base64", "")
+                                if (b64.isNotBlank()) Base64.decode(b64, Base64.DEFAULT) else null
+                            } else {
+                                null
+                            }
+                        }.getOrNull()
+                    } else {
+                        resp
+                    }
                 }
             }
-        }
 
-        // Strategy 2: Fallback direct Google Drive download URL (when file is shared with link)
-        if (bytes == null || bytes.isEmpty()) {
-            val directUrl = "https://drive.google.com/uc?export=download&id=$fileId"
-            val directBytes = executeGetBytesWithRedirects(directUrl).getOrNull()
-            if (directBytes != null && directBytes.isNotEmpty() && !looksLikeHtml(directBytes)) {
-                bytes = directBytes
+            // Strategy 2: Fallback direct Google Drive download URL (when file is shared with link)
+            if (bytes == null || bytes.isEmpty()) {
+                val directUrl = "https://drive.google.com/uc?export=download&id=$fileId"
+                val directBytes = executeGetBytesWithRedirects(directUrl).getOrNull()
+                if (directBytes != null && directBytes.isNotEmpty() && !looksLikeHtml(directBytes)) {
+                    bytes = directBytes
+                }
             }
-        }
 
-        if (bytes != null && bytes.isNotEmpty()) {
-            runCatching {
+            if (bytes != null && bytes.isNotEmpty()) {
                 val target = File(vaultDir(context), localName)
-                target.writeBytes(bytes)
+                writeBytesAtomically(target, bytes)
             }
+            bytes
         }
-        return bytes
     }
 
     private fun looksLikeHtml(bytes: ByteArray): Boolean {

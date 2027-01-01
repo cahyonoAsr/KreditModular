@@ -179,7 +179,7 @@ jobs:
           ./scripts/build-r8-advanced.sh
 
       - name: Run Android Lint Static Analysis
-        run: ./gradlew :app:lintDebug --no-daemon --max-workers=2 --console=plain --stacktrace
+        run: ./gradlew :app:lintDebug --no-daemon --max-workers=2 --console=plain
 
       - name: Upload Unit Test Report Artifact
         if: always()

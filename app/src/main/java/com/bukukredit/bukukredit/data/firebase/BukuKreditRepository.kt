@@ -832,32 +832,38 @@ class BukuKreditRepository(
             require(workspaceId.isNotBlank())
             val cleanName = storeName.trim().take(80)
             require(cleanName.isNotEmpty()) { "Nama toko tidak boleh kosong." }
+            val resolvedLogo = storeLogoBase64?.let {
+                com.bukukredit.bukukredit.data.local.HybridMediaVault.resolvePointerForCloudSave(it).take(220_000)
+            }
             val updates = mutableMapOf<String, Any>(
                 "storeName" to cleanName,
                 "storePhone" to storePhone.trim().take(30),
                 "storeAddress" to storeAddress.trim().take(200),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (storeLogoBase64 != null) {
-                updates["storeLogoBase64"] = storeLogoBase64.take(220_000)
+            if (resolvedLogo != null) {
+                updates["storeLogoBase64"] = resolvedLogo
             }
             if (receiptFooterNote != null) {
                 updates["receiptFooterNote"] = receiptFooterNote.trim().take(200)
             }
             if (firstPartySignatureBase64 != null) {
-                updates["firstPartySignatureBase64"] = firstPartySignatureBase64.take(120_000)
+                updates["firstPartySignatureBase64"] = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(firstPartySignatureBase64).take(120_000)
             }
             if (defaultWitness1Name != null) {
                 updates["defaultWitness1Name"] = defaultWitness1Name.trim().take(80)
             }
             if (defaultWitness1SignatureBase64 != null) {
-                updates["defaultWitness1SignatureBase64"] = defaultWitness1SignatureBase64.take(120_000)
+                updates["defaultWitness1SignatureBase64"] = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(defaultWitness1SignatureBase64).take(120_000)
             }
             if (defaultWitness2Name != null) {
                 updates["defaultWitness2Name"] = defaultWitness2Name.trim().take(80)
             }
             if (defaultWitness2SignatureBase64 != null) {
-                updates["defaultWitness2SignatureBase64"] = defaultWitness2SignatureBase64.take(120_000)
+                updates["defaultWitness2SignatureBase64"] = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(defaultWitness2SignatureBase64).take(120_000)
             }
             db.collection("users").document(workspaceId).update(updates).awaitOfflineSafe()
             // Best-effort sync of non-sensitive store metadata for non-Super-User workspace members
@@ -877,7 +883,7 @@ class BukuKreditRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                     if (ownerEmailClean.isNotBlank()) pubUpdates["workspaceOwnerEmail"] = ownerEmailClean
-                    if (storeLogoBase64 != null) pubUpdates["storeLogoBase64"] = storeLogoBase64.take(220_000)
+                    if (resolvedLogo != null) pubUpdates["storeLogoBase64"] = resolvedLogo
                     if (receiptFooterNote != null) pubUpdates["receiptFooterNote"] = receiptFooterNote.trim().take(200)
                     publicRef.update(pubUpdates).awaitOfflineSafe()
                 } else {
@@ -886,7 +892,7 @@ class BukuKreditRepository(
                         "storeName" to cleanName,
                         "storePhone" to storePhone.trim().take(30),
                         "storeAddress" to storeAddress.trim().take(200),
-                        "storeLogoBase64" to storeLogoBase64.orEmpty().take(220_000),
+                        "storeLogoBase64" to resolvedLogo.orEmpty(),
                         "receiptFooterNote" to (receiptFooterNote?.trim()?.take(200) ?: "Simpan kwitansi ini sebagai bukti sah"),
                         "agreementTemplate" to "",
                         "defaultRegionCodeForNewData" to "",
@@ -1043,10 +1049,43 @@ class BukuKreditRepository(
             } ?: return Result.success(Unit)
 
             val cached = profileSnapshot ?: LocalFirstDeltaSyncEngine.getCachedProfile(workspaceId)
-            val desiredMode = cached?.hybridMediaMode.orEmpty().trim()
-            val desiredUrl = cached?.hybridDriveAppsScriptUrl.orEmpty().trim().take(512)
+            val isMasterOwner = StaffAuthConstants.isMasterGoogleAccount(cleanOwner)
+            val rawDesiredMode = cached?.hybridMediaMode.orEmpty().trim()
+            val rawDesiredUrl = cached?.hybridDriveAppsScriptUrl.orEmpty().trim().take(512)
+            val upgradedUrl = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .upgradeLegacyMasterDefaultUrl(rawDesiredUrl, underMasterHierarchy = isMasterOwner)
+            val desiredUrl = when {
+                upgradedUrl.isNotEmpty() -> upgradedUrl
+                isMasterOwner -> com.bukukredit.bukukredit.data.local.HybridMediaVault.DEFAULT_DRIVE_APPS_SCRIPT_URL
+                else -> ""
+            }
+            val desiredMode = when {
+                rawDesiredMode.isNotEmpty() -> rawDesiredMode
+                isMasterOwner -> com.bukukredit.bukukredit.data.local.HybridMediaStorageMode.HYBRID_GOOGLE_DRIVE.id
+                else -> ""
+            }
             val desiredSecret = cached?.hybridDriveSecretToken.orEmpty().trim().take(128)
             val desiredVectorSig = cached?.hybridVectorSignatureEnabled ?: true
+
+            // If Master Super Admin's root profile still holds a legacy built-in URL, upgrade it automatically
+            if (isMasterOwner && rawDesiredUrl != desiredUrl &&
+                rawDesiredUrl in com.bukukredit.bukukredit.data.local.HybridMediaVault.LEGACY_DEFAULT_DRIVE_APPS_SCRIPT_URLS
+            ) {
+                runCatching {
+                    db.collection("users").document(workspaceId).update(
+                        mapOf(
+                            "hybridDriveAppsScriptUrl" to desiredUrl,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).awaitOfflineSafe()
+                    cached?.let {
+                        LocalFirstDeltaSyncEngine.putCachedProfile(
+                            workspaceId,
+                            it.copy(hybridDriveAppsScriptUrl = desiredUrl)
+                        )
+                    }
+                }
+            }
 
             if (snap.exists()) {
                 val existingOwner = snap.getString("workspaceOwnerEmail").orEmpty().trim().lowercase()
@@ -1056,10 +1095,19 @@ class BukuKreditRepository(
                 if (existingOwner != cleanOwner) {
                     updates["workspaceOwnerEmail"] = cleanOwner
                 }
-                if (desiredUrl.isNotEmpty() && existingUrl != desiredUrl) {
+                val shouldUpgradeExistingUrl = desiredUrl.isNotEmpty() && (
+                    existingUrl != desiredUrl && (
+                        rawDesiredUrl.isNotEmpty() ||
+                            existingUrl.isBlank() ||
+                            (isMasterOwner && existingUrl in com.bukukredit.bukukredit.data.local.HybridMediaVault.LEGACY_DEFAULT_DRIVE_APPS_SCRIPT_URLS)
+                        )
+                    )
+                if (shouldUpgradeExistingUrl) {
                     updates["hybridDriveAppsScriptUrl"] = desiredUrl
                 }
-                if (desiredMode.isNotEmpty() && existingMode != desiredMode) {
+                if (desiredMode.isNotEmpty() && existingMode != desiredMode &&
+                    (rawDesiredMode.isNotEmpty() || existingMode.isBlank())
+                ) {
                     updates["hybridMediaMode"] = desiredMode
                     updates["hybridDriveSecretToken"] = desiredSecret
                     updates["hybridVectorSignatureEnabled"] = desiredVectorSig
@@ -1120,12 +1168,16 @@ class BukuKreditRepository(
         return try {
             requireSignedInUid()
             require(workspaceId.isNotBlank())
+            val resolvedFace = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(facePhotoBase64).take(250_000)
+            val resolvedKtp = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(ktpPhotoBase64).take(300_000)
             val updates = mutableMapOf<String, Any>(
                 "superUserPhone" to phone.trim().take(30),
                 "superUserKtpNumber" to ktpNumber.trim().take(32),
                 "superUserAddress" to address.trim().take(200),
-                "superUserFacePhotoBase64" to facePhotoBase64.take(250_000),
-                "superUserKtpPhotoBase64" to ktpPhotoBase64.take(300_000),
+                "superUserFacePhotoBase64" to resolvedFace,
+                "superUserKtpPhotoBase64" to resolvedKtp,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!newPasswordPlain.isNullOrBlank()) {
@@ -1328,8 +1380,10 @@ class BukuKreditRepository(
                 "phone" to phone.trim().take(30),
                 "ktpNumber" to ktpNumber.trim().take(32),
                 "address" to address.trim().take(200),
-                "facePhotoBase64" to facePhotoBase64.take(250_000),
-                "ktpPhotoBase64" to ktpPhotoBase64.take(300_000),
+                "facePhotoBase64" to com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(facePhotoBase64).take(250_000),
+                "ktpPhotoBase64" to com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(ktpPhotoBase64).take(300_000),
                 "active" to active,
                 "canCreateCustomer" to canCreateCustomer,
                 "canEditCustomer" to canEditCustomer,
@@ -1468,9 +1522,12 @@ class BukuKreditRepository(
             require(facePhotoBase64.isNotBlank() && ktpPhotoBase64.isNotBlank() && signatureBase64.isNotBlank()) {
                 "Berkas verifikasi (Foto Wajah, Foto KTP & Tanda Tangan) wajib dilengkapi."
             }
-            val safeFace = facePhotoBase64.take(250_000)
-            val safeKtp = ktpPhotoBase64.take(300_000)
-            val safeSig = signatureBase64.take(120_000)
+            val safeFace = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(facePhotoBase64).take(250_000)
+            val safeKtp = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(ktpPhotoBase64).take(300_000)
+            val safeSig = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(signatureBase64).take(120_000)
             val safeRegion = RegionCatalog.normalizeCode(regionCode)
             val col = db.collection("users").document(workspaceId).collection("customers")
             val docRef = if (customerId.isNullOrBlank()) col.document() else col.document(customerId)
@@ -1911,7 +1968,8 @@ class BukuKreditRepository(
             }
             require(cashPrice >= 0L && defaultCreditPrice >= 0L && stock >= 0L) { "Nominal tidak valid." }
             val safePct = creditMarginPercent.coerceIn(0.0, 1000.0)
-            val safePhoto = photoBase64.take(250_000)
+            val safePhoto = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(photoBase64).take(250_000)
             val safeRegion = RegionCatalog.normalizeCode(regionCode)
             val col = db.collection("users").document(workspaceId).collection("products")
             val docRef = if (productId.isNullOrBlank()) col.document() else col.document(productId)
@@ -2042,11 +2100,16 @@ class BukuKreditRepository(
             val resolvedFinalDueMillis = (finalDueDateMillis?.takeIf { it > 0L }
                 ?: computeDefaultFinalDueDateMillis(firstDueMillis, frequency, totalInstallments))
             val cleanAgreement = agreementText.trim().take(6000)
-            val safeSignature = customerSignatureBase64.take(120_000)
-            val safeFirstSig = firstPartySignatureBase64.take(120_000)
-            val safeW1Sig = witness1SignatureBase64.take(120_000)
-            val safeW2Sig = witness2SignatureBase64.take(120_000)
-            val safeHandover = handoverPhotoBase64.take(250_000)
+            val safeSignature = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(customerSignatureBase64).take(120_000)
+            val safeFirstSig = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(firstPartySignatureBase64).take(120_000)
+            val safeW1Sig = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(witness1SignatureBase64).take(120_000)
+            val safeW2Sig = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(witness2SignatureBase64).take(120_000)
+            val safeHandover = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(handoverPhotoBase64).take(250_000)
             val signedAt = if (safeSignature.isNotBlank()) System.currentTimeMillis() else 0L
 
             val userRef = db.collection("users").document(userId)
@@ -2587,7 +2650,8 @@ class BukuKreditRepository(
             val diff = amountSubmitted - safeExpected
             val cleanSenderName = senderName.trim().ifEmpty { senderRole.labelId }.take(80)
             val cleanNotes = notes.trim().take(300)
-            val safeProof = proofPhotoBase64.take(300_000)
+            val safeProof = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                .resolvePointerForCloudSave(proofPhotoBase64).take(300_000)
             val safeRegionCode = RegionCatalog.normalizeCode(regionCode)
             val nowMillis = System.currentTimeMillis()
             val safeRemitDate = if (remittanceDateMillis > 0L) remittanceDateMillis else nowMillis
@@ -3118,24 +3182,28 @@ class BukuKreditRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (customerSignatureBase64 != null) {
-                val safeSig = customerSignatureBase64.take(120_000)
+                val safeSig = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(customerSignatureBase64).take(120_000)
                 updates["customerSignatureBase64"] = safeSig
                 updates["agreementSignedAtMillis"] = if (safeSig.isNotBlank()) System.currentTimeMillis() else 0L
             }
             if (firstPartySignatureBase64 != null) {
-                updates["firstPartySignatureBase64"] = firstPartySignatureBase64.take(120_000)
+                updates["firstPartySignatureBase64"] = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(firstPartySignatureBase64).take(120_000)
             }
             if (witness1Name != null) {
                 updates["witness1Name"] = witness1Name.trim().take(80)
             }
             if (witness1SignatureBase64 != null) {
-                updates["witness1SignatureBase64"] = witness1SignatureBase64.take(120_000)
+                updates["witness1SignatureBase64"] = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(witness1SignatureBase64).take(120_000)
             }
             if (witness2Name != null) {
                 updates["witness2Name"] = witness2Name.trim().take(80)
             }
             if (witness2SignatureBase64 != null) {
-                updates["witness2SignatureBase64"] = witness2SignatureBase64.take(120_000)
+                updates["witness2SignatureBase64"] = com.bukukredit.bukukredit.data.local.HybridMediaVault
+                    .resolvePointerForCloudSave(witness2SignatureBase64).take(120_000)
             }
             db.collection("users").document(userId).collection("credits").document(creditId)
                 .update(updates)

@@ -59,6 +59,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,9 +76,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.bukukredit.bukukredit.data.local.HybridMediaVault
 import com.bukukredit.bukukredit.data.model.Customer
 import com.bukukredit.bukukredit.ui.theme.LedgerTokens
 import com.bukukredit.bukukredit.util.CustomerMediaUtils
@@ -178,17 +183,33 @@ fun CustomerKycFormSection(
     signatureBase64: String,
     onFaceChanged: (String) -> Unit,
     onKtpChanged: (String) -> Unit,
-    onSignatureChanged: (String) -> Unit
+    onSignatureChanged: (String) -> Unit,
+    customerNameHint: String = ""
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    var activeTarget by remember { mutableStateOf(ActivePhotoTarget.FACE) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var showSignaturePad by remember { mutableStateOf(false) }
+
+    val latestFaceRef by rememberUpdatedState(facePhotoBase64)
+    val latestKtpRef by rememberUpdatedState(ktpPhotoBase64)
+    val latestOnFaceChanged by rememberUpdatedState(onFaceChanged)
+    val latestOnKtpChanged by rememberUpdatedState(onKtpChanged)
+    val latestLabelHint by rememberUpdatedState(customerNameHint)
+
+    var pendingFaceCameraUriStr by rememberSaveable { mutableStateOf("") }
+    var pendingKtpCameraUriStr by rememberSaveable { mutableStateOf("") }
+    var pendingPermissionTargetName by rememberSaveable { mutableStateOf("") }
+    var isProcessingFace by remember { mutableStateOf(false) }
+    var isProcessingKtp by remember { mutableStateOf(false) }
+    var showSignaturePad by rememberSaveable { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     fun processUri(uri: Uri, target: ActivePhotoTarget) {
         scope.launch {
+            if (target == ActivePhotoTarget.FACE) isProcessingFace = true else isProcessingKtp = true
+            statusMessage = null
+            var initialPointerRef: String? = null
             val encoded = withContext(Dispatchers.IO) {
                 when (target) {
                     ActivePhotoTarget.FACE -> CustomerMediaUtils.encodeUriToCompressedBase64(
@@ -197,7 +218,15 @@ fun CustomerKycFormSection(
                         maxDimensionPx = 360,
                         initialQuality = 58,
                         maxBase64Chars = 32_000,
-                        driveFolderCategory = HybridDriveFolderCategory.CUSTOMER_FACE
+                        driveFolderCategory = HybridDriveFolderCategory.CUSTOMER_FACE,
+                        driveLabelHint = latestLabelHint,
+                        onDrivePointerUpgraded = { upgradedRef ->
+                            scope.launch {
+                                if (initialPointerRef != null && latestFaceRef == initialPointerRef) {
+                                    latestOnFaceChanged(upgradedRef)
+                                }
+                            }
+                        }
                     )
                     ActivePhotoTarget.KTP -> CustomerMediaUtils.encodeUriToCompressedBase64(
                         context = context,
@@ -205,45 +234,97 @@ fun CustomerKycFormSection(
                         maxDimensionPx = 520,
                         initialQuality = 62,
                         maxBase64Chars = 48_000,
-                        driveFolderCategory = HybridDriveFolderCategory.CUSTOMER_KTP
+                        driveFolderCategory = HybridDriveFolderCategory.CUSTOMER_KTP,
+                        driveLabelHint = latestLabelHint,
+                        onDrivePointerUpgraded = { upgradedRef ->
+                            scope.launch {
+                                if (initialPointerRef != null && latestKtpRef == initialPointerRef) {
+                                    latestOnKtpChanged(upgradedRef)
+                                }
+                            }
+                        }
                     )
                 }
             }
+            if (target == ActivePhotoTarget.FACE) isProcessingFace = false else isProcessingKtp = false
             if (encoded != null) {
+                initialPointerRef = encoded
                 statusMessage = null
                 when (target) {
-                    ActivePhotoTarget.FACE -> onFaceChanged(encoded)
-                    ActivePhotoTarget.KTP -> onKtpChanged(encoded)
+                    ActivePhotoTarget.FACE -> latestOnFaceChanged(encoded)
+                    ActivePhotoTarget.KTP -> latestOnKtpChanged(encoded)
                 }
             } else {
-                statusMessage = "Gagal memproses foto. Coba pilih foto lain."
+                statusMessage = "Gagal memproses foto. Coba ambil ulang atau pilih dari Galeri."
             }
         }
     }
 
-    val photoPickerLauncher = rememberLauncherForActivityResult(
+    val faceGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
-            processUri(uri, activeTarget)
-        }
+        if (uri != null) processUri(uri, ActivePhotoTarget.FACE)
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
+    val ktpGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) processUri(uri, ActivePhotoTarget.KTP)
+    }
+
+    val faceDocFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) processUri(uri, ActivePhotoTarget.FACE)
+    }
+
+    val ktpDocFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) processUri(uri, ActivePhotoTarget.KTP)
+    }
+
+    val faceCameraLauncher = rememberLauncherForActivityResult(
+        contract = CustomerMediaUtils.SafeTakePictureContract()
     ) { success ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
-        if (success && uri != null) {
-            processUri(uri, activeTarget)
+        val restored = pendingFaceCameraUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: CustomerMediaUtils.consumePendingCameraUri(context, "kyc_face")
+        pendingFaceCameraUriStr = ""
+        CustomerMediaUtils.savePendingCameraUri(context, "kyc_face", null)
+        if (restored != null && (success || CustomerMediaUtils.hasUsableCapturedImage(context, restored))) {
+            processUri(restored, ActivePhotoTarget.FACE)
         }
     }
 
-    fun openCameraNow() {
+    val ktpCameraLauncher = rememberLauncherForActivityResult(
+        contract = CustomerMediaUtils.SafeTakePictureContract()
+    ) { success ->
+        val restored = pendingKtpCameraUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: CustomerMediaUtils.consumePendingCameraUri(context, "kyc_ktp")
+        pendingKtpCameraUriStr = ""
+        CustomerMediaUtils.savePendingCameraUri(context, "kyc_ktp", null)
+        if (restored != null && (success || CustomerMediaUtils.hasUsableCapturedImage(context, restored))) {
+            processUri(restored, ActivePhotoTarget.KTP)
+        }
+    }
+
+    fun openCameraNow(target: ActivePhotoTarget) {
         try {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             val uri = CustomerMediaUtils.createCameraTempImageUri(context)
-            pendingCameraUri = uri
-            cameraLauncher.launch(uri)
+            when (target) {
+                ActivePhotoTarget.FACE -> {
+                    pendingFaceCameraUriStr = uri.toString()
+                    CustomerMediaUtils.savePendingCameraUri(context, "kyc_face", uri)
+                    faceCameraLauncher.launch(uri)
+                }
+                ActivePhotoTarget.KTP -> {
+                    pendingKtpCameraUriStr = uri.toString()
+                    CustomerMediaUtils.savePendingCameraUri(context, "kyc_ktp", uri)
+                    ktpCameraLauncher.launch(uri)
+                }
+            }
         } catch (_: ActivityNotFoundException) {
             statusMessage = "Kamera tidak tersedia; gunakan tombol Galeri."
         } catch (_: Exception) {
@@ -254,28 +335,52 @@ fun CustomerKycFormSection(
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val pendingTarget = if (pendingPermissionTargetName == ActivePhotoTarget.KTP.name) {
+            ActivePhotoTarget.KTP
+        } else {
+            ActivePhotoTarget.FACE
+        }
+        pendingPermissionTargetName = ""
         if (granted) {
             statusMessage = null
-            openCameraNow()
+            openCameraNow(pendingTarget)
         } else {
             statusMessage = "Izin Kamera diperlukan untuk mengambil foto langsung. Anda tetap bisa memilih dari Galeri."
         }
     }
 
     fun launchCamera(target: ActivePhotoTarget) {
-        activeTarget = target
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        statusMessage = null
         if (DevicePermissionHelper.hasCameraPermission(context)) {
-            openCameraNow()
+            openCameraNow(target)
         } else {
+            pendingPermissionTargetName = target.name
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
     fun launchGallery(target: ActivePhotoTarget) {
-        activeTarget = target
-        photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        statusMessage = null
+        runCatching {
+            val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            when (target) {
+                ActivePhotoTarget.FACE -> faceGalleryLauncher.launch(req)
+                ActivePhotoTarget.KTP -> ktpGalleryLauncher.launch(req)
+            }
+        }.onFailure {
+            runCatching {
+                when (target) {
+                    ActivePhotoTarget.FACE -> faceDocFallbackLauncher.launch(arrayOf("image/*"))
+                    ActivePhotoTarget.KTP -> ktpDocFallbackLauncher.launch(arrayOf("image/*"))
+                }
+            }.onFailure {
+                statusMessage = "Gagal membuka Galeri di perangkat ini."
+            }
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -297,6 +402,7 @@ fun CustomerKycFormSection(
             icon = Icons.Rounded.Face,
             base64 = facePhotoBase64,
             testTagPrefix = "face_photo",
+            isProcessing = isProcessingFace,
             onTakePhoto = { launchCamera(ActivePhotoTarget.FACE) },
             onPickGallery = { launchGallery(ActivePhotoTarget.FACE) },
             onClear = { onFaceChanged("") }
@@ -307,6 +413,7 @@ fun CustomerKycFormSection(
             icon = Icons.Rounded.Badge,
             base64 = ktpPhotoBase64,
             testTagPrefix = "ktp_photo",
+            isProcessing = isProcessingKtp,
             onTakePhoto = { launchCamera(ActivePhotoTarget.KTP) },
             onPickGallery = { launchGallery(ActivePhotoTarget.KTP) },
             onClear = { onKtpChanged("") }
@@ -405,15 +512,28 @@ fun StandalonePhotoPickerCard(
     requiredHint: String? = null,
     driveFolderCategory: HybridDriveFolderCategory = HybridDriveFolderCategory.inferFromTagPrefix(testTagPrefix),
     driveLabelHint: String = "",
+    forceCloudInlineForCrossTenant: Boolean = false,
     onPhotoChanged: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+    val latestBase64 by rememberUpdatedState(base64)
+    val latestOnPhotoChanged by rememberUpdatedState(onPhotoChanged)
+    val latestLabelHint by rememberUpdatedState(driveLabelHint)
+
+    val pendingSlotKey = remember(testTagPrefix) { "standalone_$testTagPrefix" }
+    var pendingCameraUriStr by rememberSaveable(testTagPrefix) { mutableStateOf("") }
+    var isProcessing by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     fun processUri(uri: Uri) {
         scope.launch {
+            isProcessing = true
+            statusMessage = null
+            var initialPointerRef: String? = null
             val encoded = withContext(Dispatchers.IO) {
                 CustomerMediaUtils.encodeUriToCompressedBase64(
                     context = context,
@@ -422,14 +542,24 @@ fun StandalonePhotoPickerCard(
                     initialQuality = 76,
                     maxBase64Chars = maxBase64Chars,
                     driveFolderCategory = driveFolderCategory,
-                    driveLabelHint = driveLabelHint
+                    driveLabelHint = latestLabelHint,
+                    forceCloudInlineForCrossTenant = forceCloudInlineForCrossTenant,
+                    onDrivePointerUpgraded = { upgradedRef ->
+                        scope.launch {
+                            if (initialPointerRef != null && latestBase64 == initialPointerRef) {
+                                latestOnPhotoChanged(upgradedRef)
+                            }
+                        }
+                    }
                 )
             }
+            isProcessing = false
             if (encoded != null) {
+                initialPointerRef = encoded
                 statusMessage = null
-                onPhotoChanged(encoded)
+                latestOnPhotoChanged(encoded)
             } else {
-                statusMessage = "Gagal memproses foto. Coba pilih foto lain."
+                statusMessage = "Gagal memproses foto. Coba ambil ulang atau pilih dari Galeri."
             }
         }
     }
@@ -440,18 +570,31 @@ fun StandalonePhotoPickerCard(
         if (uri != null) processUri(uri)
     }
 
+    val openDocFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) processUri(uri)
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
+        contract = CustomerMediaUtils.SafeTakePictureContract()
     ) { success ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
-        if (success && uri != null) processUri(uri)
+        val restored = pendingCameraUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: CustomerMediaUtils.consumePendingCameraUri(context, pendingSlotKey)
+        pendingCameraUriStr = ""
+        CustomerMediaUtils.savePendingCameraUri(context, pendingSlotKey, null)
+        if (restored != null && (success || CustomerMediaUtils.hasUsableCapturedImage(context, restored))) {
+            processUri(restored)
+        }
     }
 
     fun openStandaloneCameraNow() {
         try {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             val uri = CustomerMediaUtils.createCameraTempImageUri(context)
-            pendingCameraUri = uri
+            pendingCameraUriStr = uri.toString()
+            CustomerMediaUtils.savePendingCameraUri(context, pendingSlotKey, uri)
             cameraLauncher.launch(uri)
         } catch (_: ActivityNotFoundException) {
             statusMessage = "Kamera tidak tersedia; gunakan tombol Galeri."
@@ -477,7 +620,11 @@ fun StandalonePhotoPickerCard(
             icon = icon,
             base64 = base64,
             testTagPrefix = testTagPrefix,
+            isProcessing = isProcessing,
             onTakePhoto = {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                statusMessage = null
                 if (DevicePermissionHelper.hasCameraPermission(context)) {
                     openStandaloneCameraNow()
                 } else {
@@ -485,9 +632,20 @@ fun StandalonePhotoPickerCard(
                 }
             },
             onPickGallery = {
-                photoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                statusMessage = null
+                runCatching {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }.onFailure {
+                    runCatching {
+                        openDocFallbackLauncher.launch(arrayOf("image/*"))
+                    }.onFailure {
+                        statusMessage = "Gagal membuka Galeri di perangkat ini."
+                    }
+                }
             },
             onClear = { onPhotoChanged("") }
         )
@@ -516,9 +674,19 @@ fun PhotoCaptureCard(
     onTakePhoto: () -> Unit,
     onPickGallery: () -> Unit,
     onClear: () -> Unit,
-    badgeText: String? = null
+    badgeText: String? = null,
+    isProcessing: Boolean = false
 ) {
     val bmp = rememberDecodedImageBitmap(base64)
+    val resolvedBadge = remember(badgeText, base64, isProcessing) {
+        when {
+            !badgeText.isNullOrBlank() -> badgeText
+            isProcessing -> "Memproses..."
+            HybridMediaVault.isGoogleDriveMediaRef(base64) -> "Drive ✓"
+            HybridMediaVault.isLocalMediaRef(base64) -> "Hybrid"
+            else -> null
+        }
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = RoundedCornerShape(14.dp),
@@ -546,13 +714,13 @@ fun PhotoCaptureCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(title, style = MaterialTheme.typography.labelLarge)
-                    if (!badgeText.isNullOrBlank()) {
+                    if (!resolvedBadge.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = badgeText,
+                                text = resolvedBadge,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -561,7 +729,7 @@ fun PhotoCaptureCard(
                         }
                     }
                 }
-                if (bmp != null) {
+                if (bmp != null && !isProcessing) {
                     IconButton(
                         onClick = onClear,
                         modifier = Modifier.size(48.dp)
@@ -575,7 +743,24 @@ fun PhotoCaptureCard(
                 }
             }
 
-            if (bmp != null) {
+            if (isProcessing) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Memproses & menyimpan foto...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (bmp != null) {
                 Image(
                     bitmap = bmp,
                     contentDescription = "Pratinjau $title",
@@ -593,6 +778,7 @@ fun PhotoCaptureCard(
             ) {
                 OutlinedButton(
                     onClick = onTakePhoto,
+                    enabled = !isProcessing,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
@@ -606,6 +792,7 @@ fun PhotoCaptureCard(
                 }
                 OutlinedButton(
                     onClick = onPickGallery,
+                    enabled = !isProcessing,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
@@ -629,14 +816,16 @@ fun SignaturePadDialog(
     onSave: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val sigScope = rememberCoroutineScope()
     val strokes = remember { mutableStateListOf<List<Offset>>() }
     var activeStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var canvasWidthPx by remember { mutableFloatStateOf(0f) }
     var canvasHeightPx by remember { mutableFloatStateOf(0f) }
-    var isPhotoMode by remember { mutableStateOf(false) }
-    var photoBase64 by remember { mutableStateOf("") }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var isPhotoMode by rememberSaveable { mutableStateOf(false) }
+    var photoBase64 by rememberSaveable { mutableStateOf("") }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf("") }
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var isEncodingSig by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -646,6 +835,7 @@ fun SignaturePadDialog(
         sigScope.launch {
             isProcessingPhoto = true
             errorMsg = null
+            var initialPointerRef: String? = null
             val encoded = withContext(Dispatchers.IO) {
                 CustomerMediaUtils.encodeUriToCompressedBase64(
                     context = context,
@@ -653,14 +843,22 @@ fun SignaturePadDialog(
                     maxDimensionPx = 400,
                     initialQuality = 58,
                     maxBase64Chars = 36_000,
-                    driveFolderCategory = HybridDriveFolderCategory.SIGNATURE
+                    driveFolderCategory = HybridDriveFolderCategory.SIGNATURE,
+                    onDrivePointerUpgraded = { upgradedRef ->
+                        sigScope.launch {
+                            if (initialPointerRef != null && photoBase64 == initialPointerRef) {
+                                photoBase64 = upgradedRef
+                            }
+                        }
+                    }
                 )
             }
             isProcessingPhoto = false
             if (encoded != null) {
+                initialPointerRef = encoded
                 photoBase64 = encoded
             } else {
-                errorMsg = "Gagal memproses foto tanda tangan. Coba pilih foto lain."
+                errorMsg = "Gagal memproses foto tanda tangan. Coba ambil ulang atau pilih dari Galeri."
             }
         }
     }
@@ -671,18 +869,31 @@ fun SignaturePadDialog(
         if (uri != null) processSignaturePhotoUri(uri)
     }
 
+    val openDocFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) processSignaturePhotoUri(uri)
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
+        contract = CustomerMediaUtils.SafeTakePictureContract()
     ) { success ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
-        if (success && uri != null) processSignaturePhotoUri(uri)
+        val restored = pendingCameraUriStr.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: CustomerMediaUtils.consumePendingCameraUri(context, "signature_photo")
+        pendingCameraUriStr = ""
+        CustomerMediaUtils.savePendingCameraUri(context, "signature_photo", null)
+        if (restored != null && (success || CustomerMediaUtils.hasUsableCapturedImage(context, restored))) {
+            processSignaturePhotoUri(restored)
+        }
     }
 
     fun openSignatureCameraNow() {
         try {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
             val uri = CustomerMediaUtils.createCameraTempImageUri(context)
-            pendingCameraUri = uri
+            pendingCameraUriStr = uri.toString()
+            CustomerMediaUtils.savePendingCameraUri(context, "signature_photo", uri)
             cameraLauncher.launch(uri)
         } catch (_: ActivityNotFoundException) {
             errorMsg = "Kamera tidak tersedia; gunakan tombol Galeri."
@@ -954,9 +1165,19 @@ fun SignaturePadDialog(
                         }
                         OutlinedButton(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                runCatching {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        openDocFallbackLauncher.launch(arrayOf("image/*"))
+                                    }.onFailure {
+                                        errorMsg = "Gagal membuka Galeri di perangkat ini."
+                                    }
+                                }
                             },
                             enabled = !isProcessingPhoto,
                             modifier = Modifier

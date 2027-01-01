@@ -459,7 +459,7 @@ fun DashboardScreen(
             // 1. TOPMOST ITEM: Compact balance pill — merges Masa Aktif seamlessly on non-master Super User client accounts
             val heroBorder = if (hasCrystalBlur) null else cardBorderForAppearance(appearance)
             val heroPillShape = RoundedCornerShape(999.dp)
-            val showIntegratedLicense = !data.isMasterGoogleOwner && ownLicense != null
+            val integratedLicense = ownLicense?.takeIf { !data.isMasterGoogleOwner }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -489,13 +489,13 @@ fun DashboardScreen(
                 contentAlignment = Alignment.Center
             ) {
                 HeroShimmerOverlay(modifier = Modifier.matchParentSize())
-                if (showIntegratedLicense && ownLicense != null) {
+                if (integratedLicense != null) {
                     val nowMillis = System.currentTimeMillis()
-                    val isExpired = ownLicense.isExpired(nowMillis)
-                    val remainingDays = ownLicense.remainingDaysCeil(nowMillis)
+                    val isExpired = integratedLicense.isExpired(nowMillis)
+                    val remainingDays = integratedLicense.remainingDaysCeil(nowMillis)
                     val safeWarningDays = (data.superUserBillingConfig?.expiryWarningDays ?: 3).coerceIn(1, 30)
                     val (statusText, statusTint, statusIcon) = when {
-                        !ownLicense.active -> Triple("Nonaktif", LedgerTokens.OutflowRed, Icons.Rounded.Block)
+                        !integratedLicense.active -> Triple("Nonaktif", LedgerTokens.OutflowRed, Icons.Rounded.Block)
                         isExpired -> Triple("Habis", LedgerTokens.OutflowRed, Icons.Rounded.TimerOff)
                         remainingDays <= safeWarningDays -> Triple("Sisa ${remainingDays}h", LedgerTokens.DueSoonAmber, Icons.Rounded.Schedule)
                         else -> Triple("$remainingDays Hari", LedgerTokens.InflowGreen, Icons.Rounded.CheckCircle)

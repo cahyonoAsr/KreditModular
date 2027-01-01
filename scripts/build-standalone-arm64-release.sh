@@ -110,7 +110,7 @@ if [[ -n "$BT_DIR" && -x "$BT_DIR/zipalign" ]]; then
   elif "$BT_DIR/zipalign" -c -p 4 "$OUT_APK" >/dev/null 2>&1; then
     echo "==> zipalign 4-byte page alignment: OK"
   else
-    echo "ERROR: Verifikasi zipalign gagal untuk $OUT_APK!" >&2
+    echo "::error::Verifikasi zipalign gagal untuk $OUT_APK!" >&2
     exit 1
   fi
 fi
@@ -119,32 +119,32 @@ fi
 if [[ -n "$BT_DIR" && -x "$BT_DIR/aapt2" ]]; then
   echo "==> Verifikasi metadata APK ($BT_DIR/aapt2)"
   BADGING="$("$BT_DIR/aapt2" dump badging "$OUT_APK")"
-  echo "$BADGING" | head -n 3
-  if ! echo "$BADGING" | grep -q "package: name='com.bukukredit.bukukredit'"; then
-    echo "ERROR: Package name APK tidak cocok dengan com.bukukredit.bukukredit!" >&2
+  head -n 3 <<< "$BADGING"
+  if ! grep -Fq "package: name='com.bukukredit.bukukredit'" <<< "$BADGING"; then
+    echo "::error::Package name APK tidak cocok dengan com.bukukredit.bukukredit!" >&2
     exit 1
   fi
-  if ! echo "$BADGING" | grep -q "versionCode='${VERSION_CODE}'"; then
-    echo "ERROR: versionCode APK tidak cocok dengan ${VERSION_CODE}!" >&2
+  if ! grep -Fq "versionCode='${VERSION_CODE}'" <<< "$BADGING"; then
+    echo "::error::versionCode APK tidak cocok dengan ${VERSION_CODE}!" >&2
     exit 1
   fi
-  if ! echo "$BADGING" | grep -q "versionName='${VERSION_NAME}'"; then
-    echo "ERROR: versionName APK tidak cocok dengan ${VERSION_NAME}!" >&2
+  if ! grep -Fq "versionName='${VERSION_NAME}'" <<< "$BADGING"; then
+    echo "::error::versionName APK tidak cocok dengan ${VERSION_NAME}!" >&2
     exit 1
   fi
-  if echo "$BADGING" | grep -q "application-debuggable"; then
-    echo "ERROR: APK Release masih memiliki flag application-debuggable!" >&2
+  if grep -Fq "application-debuggable" <<< "$BADGING"; then
+    echo "::error::APK Release masih memiliki flag application-debuggable!" >&2
     exit 1
   fi
-  MANIFEST_TREE="$("$BT_DIR/aapt2" dump xmltree --file AndroidManifest.xml "$OUT_APK")"
-  if ! echo "$MANIFEST_TREE" | grep -q 'package="com.bukukredit.bukukredit"' || ! echo "$MANIFEST_TREE" | grep -q 'MainActivity'; then
-    echo "ERROR: Binary AndroidManifest.xml di dalam APK Release gagal di-parse atau kehilangan MainActivity!" >&2
+  MANIFEST_TREE="$("$BT_DIR/aapt2" dump xmltree "$OUT_APK" --file AndroidManifest.xml 2>/dev/null || "$BT_DIR/aapt2" dump xmltree --file AndroidManifest.xml "$OUT_APK")"
+  if ! grep -Fq 'com.bukukredit.bukukredit' <<< "$MANIFEST_TREE" || ! grep -Fq 'MainActivity' <<< "$MANIFEST_TREE"; then
+    echo "::error::Binary AndroidManifest.xml di dalam APK Release gagal di-parse atau kehilangan MainActivity!" >&2
     exit 1
   fi
   echo "==> APK Release terkonfirmasi v${VERSION_NAME} (Build ${VERSION_CODE}), non-debuggable, binary AndroidManifest.xml valid."
 fi
 
-# 3b. Verify resources.arsc is stored uncompressed (mandatory for Android 11-16 PackageInstaller)
+# 3b. Verify AndroidManifest.xml is non-empty and resources.arsc is stored uncompressed (mandatory for Android 11-16)
 python3 - "$OUT_APK" <<'PY'
 import sys, zipfile
 apk = sys.argv[1]
@@ -152,20 +152,22 @@ with zipfile.ZipFile(apk, "r") as zf:
     info_manifest = zf.getinfo("AndroidManifest.xml")
     info_arsc = zf.getinfo("resources.arsc")
     if info_manifest.file_size <= 0:
-        raise SystemExit("ERROR: AndroidManifest.xml di dalam APK berukuran 0 byte!")
+        print("::error::AndroidManifest.xml di dalam APK berukuran 0 byte!", file=sys.stderr)
+        raise SystemExit(1)
     if info_arsc.compress_type != zipfile.ZIP_STORED:
-        raise SystemExit(f"ERROR: resources.arsc terkompresi (compress_type={info_arsc.compress_type}); wajib STORED untuk Android 11+!")
+        print(f"::error::resources.arsc terkompresi (compress_type={info_arsc.compress_type}); wajib STORED untuk Android 11+!", file=sys.stderr)
+        raise SystemExit(1)
     print(f"==> Verifikasi struktur APK: AndroidManifest.xml ({info_manifest.file_size} B) & resources.arsc (STORED, {info_arsc.file_size} B) OK.")
 PY
 
 # 4. Verify merged manifest stays clean (non-debuggable, no prohibited foreground service)
 if [[ -f "$MERGED_MANIFEST" ]]; then
   if grep -nE "SuperUserRealtimeAlertService|FOREGROUND_SERVICE" "$MERGED_MANIFEST"; then
-    echo "ERROR: Ditemukan referensi Foreground Service yang dilarang pada merged manifest Release!" >&2
+    echo "::error::Ditemukan referensi Foreground Service yang dilarang pada merged manifest Release!" >&2
     exit 1
   fi
   if grep -nE 'android:debuggable="true"' "$MERGED_MANIFEST"; then
-    echo "ERROR: Ditemukan android:debuggable=\"true\" pada merged manifest Release!" >&2
+    echo "::error::Ditemukan android:debuggable=\"true\" pada merged manifest Release!" >&2
     exit 1
   fi
   echo "==> Merged manifest Release bersih (non-debuggable, tanpa FOREGROUND_SERVICE)."
@@ -173,29 +175,29 @@ fi
 
 # 5. Strictly verify ABI Split purity & hygiene: ONLY arm64-v8a native libs allowed!
 APK_LISTING="$(unzip -l "$OUT_APK")"
-if echo "$APK_LISTING" | grep -E "lib/(armeabi-v7a|armeabi|x86|x86_64|mips)/" >/dev/null; then
-  echo "ERROR: Ditemukan native library non-arm64-v8a di dalam Standalone arm64-v8a APK!" >&2
-  echo "$APK_LISTING" | grep -E "lib/.*\.so$" || true
+if grep -qE "lib/(armeabi-v7a|armeabi|x86|x86_64|mips)/" <<< "$APK_LISTING"; then
+  echo "::error::Ditemukan native library non-arm64-v8a di dalam Standalone arm64-v8a APK!" >&2
+  grep -E "lib/.*\.so$" <<< "$APK_LISTING" || true
   exit 1
 fi
-if echo "$APK_LISTING" | grep -E "META-INF/version-control-info\.textproto|DebugProbesKt\.bin" >/dev/null; then
-  echo "ERROR: Ditemukan metadata VCS atau DebugProbesKt.bin pada Release APK!" >&2
+if grep -qE "META-INF/version-control-info\.textproto|DebugProbesKt\.bin" <<< "$APK_LISTING"; then
+  echo "::error::Ditemukan metadata VCS atau DebugProbesKt.bin pada Release APK!" >&2
   exit 1
 fi
-if ! echo "$APK_LISTING" | grep -q "assets/tenant_firestore\.rules"; then
-  echo "ERROR: Asset BYOB assets/tenant_firestore.rules tidak ditemukan di dalam Standalone Release APK!" >&2
+if ! grep -Fq "assets/tenant_firestore.rules" <<< "$APK_LISTING"; then
+  echo "::error::Asset BYOB assets/tenant_firestore.rules tidak ditemukan di dalam Standalone Release APK!" >&2
   exit 1
 fi
 echo "==> Verifikasi ABI Split arm64-v8a & asset BYOB: OK (bebas armeabi-v7a, x86, x86_64)."
 
 # 6. Verify R8 shrinking mapping.txt was generated and archive mapping files
 if [[ ! -s "$MAPPING_TXT" ]]; then
-  echo "ERROR: R8 mapping.txt tidak ditemukan atau kosong di $MAPPING_TXT!" >&2
+  echo "::error::R8 mapping.txt tidak ditemukan atau kosong di $MAPPING_TXT!" >&2
   exit 1
 fi
 MAPPING_LINES="$(wc -l < "$MAPPING_TXT" | tr -d ' ')"
 if [[ "$MAPPING_LINES" -lt 100 ]]; then
-  echo "ERROR: R8 mapping.txt terlalu kecil (${MAPPING_LINES} baris) — pastikan R8 obfuscation aktif!" >&2
+  echo "::error::R8 mapping.txt terlalu kecil (${MAPPING_LINES} baris) — pastikan R8 obfuscation aktif!" >&2
   exit 1
 fi
 
@@ -216,11 +218,11 @@ sha256sum "$OUT_APK" | tee "$SHA_FILE"
 
 echo "==> Ringkasan Isi & Ukuran Standalone Release APK (arm64-v8a)"
 APK_BYTES="$(wc -c < "$OUT_APK" | tr -d ' ')"
-DEX_COUNT="$(echo "$APK_LISTING" | grep -cE 'classes[0-9]*\.dex$' || true)"
+DEX_COUNT="$(grep -cE 'classes[0-9]*\.dex$' <<< "$APK_LISTING" || true)"
 if [[ "$DEX_COUNT" -lt 1 ]]; then
-  echo "ERROR: Tidak ditemukan file classes.dex di dalam Standalone Release APK!" >&2
+  echo "::error::Tidak ditemukan file classes.dex di dalam Standalone Release APK!" >&2
   exit 1
 fi
 echo "APK: $OUT_APK (${APK_BYTES} bytes / $(du -h "$OUT_APK" | cut -f1), DEX files: ${DEX_COUNT}, R8 mapping lines: ${MAPPING_LINES})"
-echo "$APK_LISTING" | grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof" || true
+grep -E "classes.*\.dex|lib/.*\.so$|resources\.arsc|baseline\.prof" <<< "$APK_LISTING" || true
 echo "==> Selesai: BukuKredit v${VERSION_NAME} (Build ${VERSION_CODE}) — Standalone arm64-v8a Release"
