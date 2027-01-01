@@ -40,11 +40,13 @@ import com.bukukredit.bukukredit.data.model.computeDefaultFinalDueDateMillis
 import com.bukukredit.bukukredit.data.model.computeNextDueDateMillis
 import com.bukukredit.bukukredit.data.model.generateInstallmentSchedule
 import com.bukukredit.bukukredit.data.model.EffectivePermissions
+import com.bukukredit.bukukredit.data.model.SuperUserChatMessage
 import com.bukukredit.bukukredit.data.preferences.CalculatorRatePreferences
 import com.bukukredit.bukukredit.data.preferences.CreditMarginBasis
 import com.bukukredit.bukukredit.data.preferences.StaffSessionPreferences
 import com.bukukredit.bukukredit.service.GlobalCrashRecoveryManager
 import com.bukukredit.bukukredit.service.RemoteConfigSduiEngine
+import com.bukukredit.bukukredit.service.SuperUserBackgroundNotificationEngine
 import com.bukukredit.bukukredit.service.ThermalReceiptFormatter
 import com.bukukredit.bukukredit.ui.LedgerWorkspaceData
 import com.bukukredit.bukukredit.ui.screens.DashboardPaymentWidgetMemory
@@ -63,6 +65,7 @@ import com.bukukredit.bukukredit.widget.HomePaymentWidgetProvider
 import com.bukukredit.bukukredit.widget.HomePaymentWidgetStore
 import com.bukukredit.bukukredit.widget.WidgetInteractiveState
 import com.bukukredit.bukukredit.widget.WidgetStage
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -677,23 +680,23 @@ class CompleteFeatureBusinessLogicTest {
     // =========================================================================
 
     @Test
-    fun appVersion_matchesV246AndHidesSameInstalledRelease() {
-        assertEquals(62, BuildConfig.VERSION_CODE)
-        assertEquals("2.46.0-hybrid", BuildConfig.VERSION_NAME)
+    fun appVersion_matchesV247AndHidesSameInstalledRelease() {
+        assertEquals(63, BuildConfig.VERSION_CODE)
+        assertEquals("2.47.0-hybrid", BuildConfig.VERSION_NAME)
 
         val sameRelease = AppUpdateRelease(
-            id = "rel_246",
-            versionName = "2.46.0-hybrid",
-            versionCode = 62,
+            id = "rel_247",
+            versionName = "2.47.0-hybrid",
+            versionCode = 63,
             active = true
         )
         assertTrue(sameRelease.isSameInstalledVersion(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME))
         assertFalse(sameRelease.isNewerThan(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME))
 
         val newerRelease = AppUpdateRelease(
-            id = "rel_247",
-            versionName = "2.47.0-hybrid",
-            versionCode = 63,
+            id = "rel_248",
+            versionName = "2.48.0-hybrid",
+            versionCode = 64,
             active = true
         )
         assertFalse(newerRelease.isSameInstalledVersion(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME))
@@ -964,5 +967,95 @@ class CompleteFeatureBusinessLogicTest {
         assertTrue(json.contains("\"operationType\":\"list\""))
         assertTrue(json.contains("workspaces\\/ws_1\\/credits") || json.contains("workspaces/ws_1/credits"))
         assertTrue(json.contains("Unable to resolve host"))
+    }
+
+    // =========================================================================
+    // 17. REAL-TIME CHAT NOTIFICATIONS & ZERO DEVICE ACCESSIBILITY COMPLIANCE
+    // =========================================================================
+
+    @Test
+    fun realtimeChatNotifications_neverRegisterAccessibilityServiceAndAlertLiveIncomingMessages() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+
+        // 1. Strict verification: app declares ZERO Accessibility Services & ZERO BIND_ACCESSIBILITY_SERVICE permission
+        val pkgInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            android.content.pm.PackageManager.GET_SERVICES or android.content.pm.PackageManager.GET_PERMISSIONS
+        )
+        val requestedPerms = pkgInfo.requestedPermissions?.toList().orEmpty()
+        assertFalse(requestedPerms.contains("android.permission.BIND_ACCESSIBILITY_SERVICE"))
+        assertFalse(requestedPerms.contains("android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"))
+        val declaredServices = pkgInfo.services?.toList().orEmpty()
+        assertTrue(
+            declaredServices.none {
+                it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE" ||
+                    it.name.contains("Accessibility", ignoreCase = true)
+            }
+        )
+
+        // 2. Real-time chat notification engine: historical seed does not spam, live new message triggers alert immediately
+        val uid = "uid_rt_chat_${System.currentTimeMillis()}"
+        val selfEmail = "branch_rt@gmail.com"
+        val now = System.currentTimeMillis()
+        val oldMsg = SuperUserChatMessage(
+            id = "old_chat_1",
+            senderEmail = StaffAuthConstants.SUPER_USER_ID,
+            senderName = "Admin Utama",
+            targetEmail = selfEmail,
+            messageText = "Pesan lama minggu lalu",
+            sentAtMillis = now - 24L * 60L * 60L * 1000L
+        )
+        SuperUserBackgroundNotificationEngine.isAppInForeground = true
+        SuperUserBackgroundNotificationEngine.isSuperUserChatSheetOpen = false
+
+        val receivedAlerts = mutableListOf<String>()
+        val collectJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
+            SuperUserBackgroundNotificationEngine.inAppAlerts.collect { alert ->
+                receivedAlerts.add(alert.id)
+            }
+        }
+        try {
+            // Initial historical seed -> must NOT alert old message
+            SuperUserBackgroundNotificationEngine.handleIncomingChats(
+                context = context,
+                uid = uid,
+                cleanSelfEmail = selfEmail,
+                messages = listOf(oldMsg),
+                isInitialSnapshot = true
+            )
+            assertTrue(receivedAlerts.isEmpty())
+
+            // Second listener initial snapshot with another old message -> still must NOT spam
+            val oldDirect = oldMsg.copy(id = "old_chat_2", sentAtMillis = now - 2L * 60L * 60L * 1000L)
+            SuperUserBackgroundNotificationEngine.handleIncomingChats(
+                context = context,
+                uid = uid,
+                cleanSelfEmail = selfEmail,
+                messages = listOf(oldMsg, oldDirect),
+                isInitialSnapshot = true
+            )
+            assertTrue(receivedAlerts.isEmpty())
+
+            // Real-time new message arrives -> MUST immediately emit live in-app alert!
+            val liveMsg = SuperUserChatMessage(
+                id = "live_chat_now",
+                senderEmail = StaffAuthConstants.SUPER_USER_ID,
+                senderName = "Admin Utama",
+                targetEmail = selfEmail,
+                messageText = "Halo, chat real-time aktif!",
+                sentAtMillis = now
+            )
+            SuperUserBackgroundNotificationEngine.handleIncomingChats(
+                context = context,
+                uid = uid,
+                cleanSelfEmail = selfEmail,
+                messages = listOf(oldMsg, oldDirect, liveMsg),
+                isInitialSnapshot = false
+            )
+            assertTrue(receivedAlerts.contains("chat_live_chat_now"))
+        } finally {
+            collectJob.cancel()
+            SuperUserBackgroundNotificationEngine.isAppInForeground = false
+        }
     }
 }

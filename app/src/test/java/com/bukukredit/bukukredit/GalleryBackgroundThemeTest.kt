@@ -302,10 +302,10 @@ class GalleryBackgroundThemeTest {
     }
 
     @Test
-    fun `app version 2_46_0_hybrid and upgraded security, stability, anti-flicker, and health engines work cleanly`() {
+    fun `app version 2_47_0_hybrid and upgraded security, stability, anti-flicker, and health engines work cleanly`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals(62, BuildConfig.VERSION_CODE)
-        assertEquals("2.46.0-hybrid", BuildConfig.VERSION_NAME)
+        assertEquals(63, BuildConfig.VERSION_CODE)
+        assertEquals("2.47.0-hybrid", BuildConfig.VERSION_NAME)
 
         AppIntelligenceGuardian.init(context)
         val sanitized = AppIntelligenceGuardian.sanitizeUserInput(

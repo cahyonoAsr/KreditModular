@@ -697,18 +697,43 @@ class MainViewModel(
     private val allSuperUserRequestsFlow = accessRepository.observeAllSuperUserRequests(isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val ownSuperUserRequestsFlow = accessRepository.observeOwnSuperUserRequests(masterUserId, isMasterGoogleOwner).onStart { emit(emptyList()) }
     private val _superUserChatsRefreshTrigger = MutableStateFlow(0L)
-    private val _superUserChatsOverride = MutableStateFlow<List<SuperUserChatMessage>?>(null)
+    private val _superUserChatsServerSnapshot = MutableStateFlow<List<SuperUserChatMessage>>(emptyList())
+    private val _optimisticSentChats = MutableStateFlow<List<SuperUserChatMessage>>(emptyList())
     private val superUserChatsFlow = _superUserChatsRefreshTrigger
         .flatMapLatest {
             accessRepository.observeSuperUserChats(isMasterGoogleOwner, currentUserEmail)
                 .onEach { liveList ->
-                    if (liveList.isNotEmpty() || _superUserChatsOverride.value != null) {
-                        _superUserChatsOverride.value = null
+                    if (liveList.isNotEmpty()) {
+                        val liveIds = liveList.mapTo(HashSet(liveList.size)) { it.id }
+                        if (_optimisticSentChats.value.isNotEmpty()) {
+                            _optimisticSentChats.value = _optimisticSentChats.value.filterNot { it.id in liveIds }
+                        }
+                        if (_superUserChatsServerSnapshot.value.isNotEmpty()) {
+                            _superUserChatsServerSnapshot.value = emptyList()
+                        }
                     }
                 }
         }
-        .combine(_superUserChatsOverride) { live, override ->
-            override ?: live
+        .combine(_superUserChatsServerSnapshot) { live, snapshot ->
+            if (snapshot.isEmpty()) {
+                live
+            } else {
+                val merged = LinkedHashMap<String, SuperUserChatMessage>(live.size + snapshot.size)
+                snapshot.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                // Live stream always wins for matching IDs (e.g. instant read receipts)
+                live.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                merged.values.sortedBy { it.effectiveTimestampMillis() }
+            }
+        }
+        .combine(_optimisticSentChats) { synced, optimistic ->
+            if (optimistic.isEmpty()) {
+                synced
+            } else {
+                val merged = LinkedHashMap<String, SuperUserChatMessage>(synced.size + optimistic.size)
+                optimistic.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                synced.forEach { if (it.id.isNotBlank()) merged[it.id] = it }
+                merged.values.sortedBy { it.effectiveTimestampMillis() }
+            }
         }
         .onStart { emit(emptyList()) }
     private val superUserBillingConfigFlow = accessRepository.observeSuperUserBillingConfig().onStart { emit(null) }
@@ -5547,14 +5572,17 @@ class MainViewModel(
 
     fun refreshSuperUserChats(silent: Boolean = false) {
         if (currentRole() != WorkspaceRole.SUPER_USER) return
-        _superUserChatsRefreshTrigger.value = _superUserChatsRefreshTrigger.value + 1L
+        // Only recreate the live listener on explicit manual refresh; silent opens keep the active stream intact
+        if (!silent) {
+            _superUserChatsRefreshTrigger.value = _superUserChatsRefreshTrigger.value + 1L
+        }
         viewModelScope.launch {
             val res = accessRepository.fetchSuperUserChatsFromServer(
                 isMasterOwner = isMasterGoogleOwner,
                 currentEmail = currentUserEmail
             )
             res.onSuccess { list ->
-                _superUserChatsOverride.value = list
+                _superUserChatsServerSnapshot.value = list
                 if (!silent) {
                     _snackbarMessage.value = "Chat diperbarui (${list.size} pesan)"
                 }
@@ -5631,8 +5659,37 @@ class MainViewModel(
                 ?: currentUserEmail.substringBefore("@").ifBlank { "Super User" }
         }
 
+        val optimisticId = "chat_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}"
+        val nowMillis = System.currentTimeMillis()
+        val optimisticVisibleTo = if (isMasterGoogleOwner) {
+            if (resolvedTargetEmail == StaffAuthConstants.SUPER_USER_CHAT_ALL) {
+                listOf(StaffAuthConstants.SUPER_USER_ID, StaffAuthConstants.SUPER_USER_CHAT_ALL)
+            } else {
+                listOf(StaffAuthConstants.SUPER_USER_ID, resolvedTargetEmail)
+            }
+        } else {
+            listOf(StaffAuthConstants.SUPER_USER_ID, currentUserEmail.trim().lowercase())
+        }
+        val optimisticMsg = SuperUserChatMessage(
+            id = optimisticId,
+            senderUid = currentUserId,
+            senderEmail = currentUserEmail.trim().lowercase(),
+            senderName = senderName,
+            targetEmail = resolvedTargetEmail,
+            targetName = resolvedTargetName,
+            visibleToEmails = optimisticVisibleTo,
+            messageText = cleanText,
+            mediaType = if (hasMedia) mediaType.name else ChatMediaType.NONE.name,
+            mediaBase64 = if (hasMedia) mediaBase64 else "",
+            videoThumbBase64 = if (mediaType == ChatMediaType.VIDEO) videoThumbBase64 else "",
+            mediaFileName = if (hasMedia) safeMediaFileName else "",
+            mediaDurationMs = if (mediaType == ChatMediaType.VIDEO) mediaDurationMs else 0L,
+            sentAtMillis = nowMillis
+        )
+
         viewModelScope.launch {
             _isMutating.value = true
+            _optimisticSentChats.value = _optimisticSentChats.value + optimisticMsg
             val res = accessRepository.sendSuperUserChat(
                 targetEmail = resolvedTargetEmail,
                 targetName = resolvedTargetName,
@@ -5642,14 +5699,15 @@ class MainViewModel(
                 mediaBase64 = mediaBase64,
                 videoThumbBase64 = videoThumbBase64,
                 mediaFileName = safeMediaFileName,
-                mediaDurationMs = mediaDurationMs
+                mediaDurationMs = mediaDurationMs,
+                messageIdOverride = optimisticId
             )
             _isMutating.value = false
             res.onSuccess {
                 onSent()
                 onResult(true)
-                refreshSuperUserChats(silent = true)
             }.onFailure { err ->
+                _optimisticSentChats.value = _optimisticSentChats.value.filterNot { it.id == optimisticId }
                 onResult(false)
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal mengirim pesan chat"
             }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -371,11 +372,11 @@ class CompleteFeatureComposeUiTest {
         )
         val newerRelease = AppUpdateRelease(
             id = "rel_newer",
-            versionName = "2.47.0-hybrid",
+            versionName = "2.48.0-hybrid",
             versionCode = BuildConfig.VERSION_CODE + 1,
-            apkFileName = "BukuKredit-v2.47.0-hybrid-r8.apk",
+            apkFileName = "BukuKredit-v2.48.0-hybrid-r8.apk",
             downloadUrl = "https://example.com/newer.apk",
-            releaseNotes = "Fitur baru v2.47",
+            releaseNotes = "Fitur baru v2.48",
             active = true,
             publishedAtMillis = 1_768_000_000_000L
         )
@@ -507,5 +508,90 @@ class CompleteFeatureComposeUiTest {
         composeTestRule.waitForIdle()
         assertTrue(dismissed)
         assertFalse(composeTestRule.onAllNodesWithTag("super_user_chat_sheet").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun realtimeChart_updatesUiImmediatelyWhenNewPaymentArrives() {
+        val now = System.currentTimeMillis()
+        val livePaymentsState = mutableStateOf<List<CashflowEntry>>(emptyList())
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    ReportsCashflowChartCard(
+                        payments = livePaymentsState.value,
+                        fallbackMonthlyChart = emptyList(),
+                        reportMode = 0,
+                        selectedYear = 2027,
+                        selectedMonth = Calendar.JANUARY,
+                        installmentSum = livePaymentsState.value.sumOf { it.amount },
+                        dpSum = 0L,
+                        otherInSum = 0L,
+                        expenseSum = 0L,
+                        isHutangMode = false,
+                        periodLabel = "Hari Ini"
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("reports_chart_realtime_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("reports_chart_empty_state").assertIsDisplayed()
+
+        // New payment arrives in real time -> chart switches immediately from empty state to live bar chart!
+        composeTestRule.runOnIdle {
+            livePaymentsState.value = listOf(
+                CashflowEntry(
+                    id = "rt_pay_1",
+                    direction = CashDirection.IN.name,
+                    entryType = EntryType.INSTALLMENT.name,
+                    amount = 350_000L,
+                    paidAtMillis = now
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("reports_monthly_bar_canvas").assertIsDisplayed()
+    }
+
+    @Test
+    fun realtimeChat_updatesUiImmediatelyWhenNewMessageArrives() {
+        val now = System.currentTimeMillis()
+        val liveChatsState = mutableStateOf<List<SuperUserChatMessage>>(emptyList())
+
+        composeTestRule.setContent {
+            MaterialTheme {
+                SuperUserChatSheet(
+                    data = sampleWorkspaceData(
+                        currentRole = WorkspaceRole.SUPER_USER,
+                        isMaster = false,
+                        chats = liveChatsState.value
+                    ),
+                    currentGoogleEmail = "branch_rt@gmail.com",
+                    onSendMessage = { _, _, _, _, cb -> cb(true) },
+                    onMarkMessagesRead = {},
+                    onDeleteMessage = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("chat_realtime_live_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Pesan masuk real-time sekarang!").assertDoesNotExist()
+
+        composeTestRule.runOnIdle {
+            liveChatsState.value = listOf(
+                SuperUserChatMessage(
+                    id = "rt_msg_1",
+                    senderEmail = StaffAuthConstants.SUPER_USER_ID,
+                    senderName = "Admin Utama",
+                    targetEmail = "branch_rt@gmail.com",
+                    messageText = "Pesan masuk real-time sekarang!",
+                    sentAtMillis = now
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Pesan masuk real-time sekarang!").assertExists()
     }
 }

@@ -2551,55 +2551,29 @@ class WorkspaceAccessRepository(
                     list.sortedBy { it.effectiveTimestampMillis() }
                 }
                 emitAll(
-                    query.snapshots()
-                        .map { snap ->
-                            snap.toObjects(
-                                SuperUserChatMessage::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            ).let(sortChats)
-                        }
-                        .catchListWithLocalFallback(
-                            uid = uid,
-                            path = path,
-                            query = query,
-                            modelClass = SuperUserChatMessage::class.java,
-                            postProcess = sortChats
-                        )
+                    observeRealtimeChatQuery(
+                        uid = uid,
+                        path = path,
+                        query = query,
+                        postProcess = sortChats
+                    )
                 )
             } else {
                 val broadcastQuery = db.collection("superUserChats")
                     .whereArrayContains("visibleToEmails", StaffAuthConstants.SUPER_USER_CHAT_ALL)
-                val broadcastFlow = broadcastQuery
-                    .snapshots()
-                    .map { snap ->
-                        snap.toObjects(
-                            SuperUserChatMessage::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    }
-                    .catchListWithLocalFallback(
-                        uid = uid,
-                        path = path,
-                        query = broadcastQuery,
-                        modelClass = SuperUserChatMessage::class.java
-                    )
+                val broadcastFlow = observeRealtimeChatQuery(
+                    uid = uid,
+                    path = path,
+                    query = broadcastQuery
+                )
 
                 val directQuery = db.collection("superUserChats")
                     .whereArrayContains("visibleToEmails", cleanEmail)
-                val directFlow = directQuery
-                    .snapshots()
-                    .map { snap ->
-                        snap.toObjects(
-                            SuperUserChatMessage::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    }
-                    .catchListWithLocalFallback(
-                        uid = uid,
-                        path = path,
-                        query = directQuery,
-                        modelClass = SuperUserChatMessage::class.java
-                    )
+                val directFlow = observeRealtimeChatQuery(
+                    uid = uid,
+                    path = path,
+                    query = directQuery
+                )
 
                 emitAll(
                     combine(broadcastFlow, directFlow) { broadcasts, directs ->
@@ -2610,6 +2584,73 @@ class WorkspaceAccessRepository(
                     }
                 )
             }
+        }
+    }
+
+    /**
+     * Self-healing real-time Firestore snapshot stream for Super User Chat:
+     * - Emits local persistent cache immediately if available for instant first paint.
+     * - Streams live server snapshots continuously without terminating on transient network blips.
+     * - Automatically reconnects with capped exponential backoff on recoverable errors.
+     */
+    private fun observeRealtimeChatQuery(
+        uid: String,
+        path: String,
+        query: Query,
+        postProcess: ((List<SuperUserChatMessage>) -> List<SuperUserChatMessage>)? = null
+    ): Flow<List<SuperUserChatMessage>> = flow {
+        var attempt = 0
+        while (true) {
+            var shouldRetry = false
+            var shouldFallbackAndStop = false
+            query.snapshots()
+                .map { snap ->
+                    attempt = 0
+                    val items = snap.toObjects(
+                        SuperUserChatMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                    if (postProcess != null) postProcess(items) else items
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (com.bukukredit.bukukredit.service.OfflineAiConnectivity.isQuotaExhaustedError(error)) {
+                        com.bukukredit.bukukredit.service.OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
+                        shouldFallbackAndStop = true
+                    } else if (firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        shouldFallbackAndStop = true
+                    } else {
+                        val exceptionToLog = firestoreError ?: (error as? Exception)
+                        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                        }
+                        shouldRetry = auth.currentUser?.uid == uid
+                    }
+                    val cached = withTimeoutOrNull(250L) {
+                        runCatching {
+                            query.get(Source.CACHE).await()
+                                .toObjects(
+                                    SuperUserChatMessage::class.java,
+                                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                )
+                        }.getOrNull()
+                    }.orEmpty()
+                    emit(if (postProcess != null) postProcess(cached) else cached)
+                }
+                .collect { emit(it) }
+
+            if (!shouldRetry || shouldFallbackAndStop) break
+            attempt += 1
+            val delayMs = when (attempt) {
+                1 -> 1_500L
+                2 -> 3_000L
+                3 -> 6_000L
+                else -> 12_000L
+            }
+            kotlinx.coroutines.delay(delayMs)
         }
     }
 
@@ -2676,7 +2717,8 @@ class WorkspaceAccessRepository(
         videoThumbBase64: String = "",
         mediaFileName: String = "",
         mediaDurationMs: Long = 0L,
-        isAutoReply: Boolean = false
+        isAutoReply: Boolean = false,
+        messageIdOverride: String? = null
     ): Result<Unit> {
         val path = "superUserChats"
         return try {
@@ -2738,7 +2780,9 @@ class WorkspaceAccessRepository(
                 .take(80)
             val now = System.currentTimeMillis().coerceAtLeast(1L)
 
-            val docRef = db.collection("superUserChats").document()
+            val docRef = messageIdOverride?.trim()?.takeIf { it.isNotBlank() }?.let { customId ->
+                db.collection("superUserChats").document(customId)
+            } ?: db.collection("superUserChats").document()
             docRef.set(
                 mapOf(
                     "senderUid" to uid,
@@ -3489,7 +3533,7 @@ class WorkspaceAccessRepository(
                 rawVersion = rawVersion.substring(1).trimStart()
             }
             val cleanVersion = rawVersion.take(40)
-            require(cleanVersion.isNotEmpty()) { "Nama versi (mis. 2.46.0-hybrid) wajib diisi." }
+            require(cleanVersion.isNotEmpty()) { "Nama versi (mis. 2.47.0-hybrid) wajib diisi." }
             val safeVersionCode = versionCode.coerceIn(1, 1_000_000)
             val cleanFileName = apkFileName.trim().ifEmpty { "BukuKredit-v$cleanVersion.apk" }.take(160)
             val safeSize = apkFileSizeBytes.coerceIn(0L, Int.MAX_VALUE.toLong())

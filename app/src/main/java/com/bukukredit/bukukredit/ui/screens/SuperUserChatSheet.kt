@@ -408,6 +408,30 @@ fun SuperUserChatSheet(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                                Surface(
+                                    color = LedgerTokens.InflowGreen.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.testTag("chat_realtime_live_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(LedgerTokens.InflowGreen)
+                                        )
+                                        Text(
+                                            text = "Real-Time",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LedgerTokens.InflowGreen
+                                        )
+                                    }
+                                }
                                 if (isMaster && data.superUserBillingConfig?.autoReplyEnabled == true) {
                                     Surface(
                                         color = LedgerTokens.InflowGreen.copy(alpha = 0.16f),

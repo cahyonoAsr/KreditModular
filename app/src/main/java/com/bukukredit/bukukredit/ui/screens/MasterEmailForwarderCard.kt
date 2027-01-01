@@ -472,7 +472,7 @@ fun AlwaysOnBackgroundMonitorControls(
     ) {
         HorizontalDivider()
         Text(
-            text = "Notifikasi latar belakang berjalan senyap lewat FCM & sinkronisasi berkala tanpa muncul di daftar \"Aplikasi aktif\" Android.",
+            text = "Chat & notifikasi berjalan real-time otomatis lewat sinkronisasi langsung, FCM & jadwal latar tanpa mengaktifkan Layanan Aksesibilitas perangkat maupun muncul di daftar \"Aplikasi aktif\".",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

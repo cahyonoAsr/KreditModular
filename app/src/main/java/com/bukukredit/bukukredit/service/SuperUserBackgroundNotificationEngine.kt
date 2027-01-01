@@ -1,6 +1,10 @@
 package com.bukukredit.bukukredit.service
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import com.bukukredit.bukukredit.BuildConfig
 import com.bukukredit.bukukredit.R
@@ -26,7 +30,9 @@ import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -85,9 +91,14 @@ object SuperUserBackgroundNotificationEngine {
 
     private var appContext: Context? = null
     private var authListenerRegistered = false
+    private var networkCallbackRegistered = false
     private var attachedUid: String? = null
     private var attachedEmail: String? = null
-    private val activeRegistrations = mutableListOf<ListenerRegistration>()
+    private var secondaryAttachedForForeground = false
+    private val chatRegistrations = mutableListOf<ListenerRegistration>()
+    private val secondaryRegistrations = mutableListOf<ListenerRegistration>()
+    private var reconnectJob: Job? = null
+    private var reconnectAttempts = 0
 
     private fun firestore(context: Context): FirebaseFirestore {
         return com.bukukredit.bukukredit.data.firebase.FirestoreProvider.getDatabase(context)
@@ -104,10 +115,35 @@ object SuperUserBackgroundNotificationEngine {
                 authListenerRegistered = true
                 Firebase.auth.addAuthStateListener(authStateListener)
             }
+            registerNetworkRecoveryLocked(appCtx)
         }
         engineScope.launch {
             ReminderNotificationHelper.ensureChannel(appCtx)
             refreshRealtimeListeners(appCtx)
+        }
+    }
+
+    private fun registerNetworkRecoveryLocked(appCtx: Context) {
+        if (networkCallbackRegistered) return
+        val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val registered = runCatching {
+            cm.registerNetworkCallback(request, networkCallback)
+            true
+        }.getOrDefault(false)
+        if (registered) {
+            networkCallbackRegistered = true
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val ctx = appContext ?: return
+            engineScope.launch {
+                refreshRealtimeListeners(ctx)
+            }
         }
     }
 
@@ -118,10 +154,16 @@ object SuperUserBackgroundNotificationEngine {
         }
     }
 
-    fun hasActiveListeners(): Boolean = synchronized(lock) { activeRegistrations.isNotEmpty() }
+    fun hasActiveListeners(): Boolean = synchronized(lock) {
+        chatRegistrations.isNotEmpty() || secondaryRegistrations.isNotEmpty()
+    }
+
+    fun hasActiveChatListeners(): Boolean = synchronized(lock) {
+        chatRegistrations.isNotEmpty()
+    }
 
     /**
-     * Called from MainActivity.onStart() so foreground users immediately have live listeners.
+     * Called from MainActivity.onStart() so foreground users immediately have full real-time listeners.
      */
     fun onAppForegrounded(context: Context) {
         isAppInForeground = true
@@ -130,15 +172,21 @@ object SuperUserBackgroundNotificationEngine {
 
     /**
      * Called from MainActivity.onStop().
-     * Cleanly detaches live Firestore listeners so no persistent foreground service stays running
-     * in Android's "Aplikasi aktif" list; background alerts arrive silently via FCM and JobScheduler.
+     * Detaches heavy secondary admin listeners to save battery while keeping the lightweight
+     * real-time `superUserChats` snapshot listener connected while the app process remains warm
+     * — delivering instant chat notifications with ZERO Accessibility Service and ZERO persistent
+     * Foreground Service in Android's "Aplikasi aktif" list. Cold-process delivery is backed by FCM
+     * and JobScheduler.
      */
     fun onAppBackgrounded(context: Context) {
         isAppInForeground = false
+        val appCtx = context.applicationContext
         synchronized(lock) {
-            clearRegistrationsLocked()
-            attachedUid = null
-            attachedEmail = null
+            clearSecondaryRegistrationsLocked()
+            secondaryAttachedForForeground = false
+        }
+        engineScope.launch {
+            refreshRealtimeListeners(appCtx)
         }
     }
 
@@ -151,63 +199,133 @@ object SuperUserBackgroundNotificationEngine {
         val isMaster = StaffAuthConstants.isMasterGoogleAccount(email)
         val alertsEnabled = SuperUserNotificationStateStore.isBackgroundAlertsEnabled(appCtx)
 
-        // Attach live listeners only while the app is open in foreground; background uses FCM & JobScheduler
+        // Lightweight chat real-time listeners stay connected while the process is alive (foreground
+        // or warm background) with zero Accessibility Service & zero Foreground Service.
         val roleEligible = isMaster || SuperUserNotificationStateStore.isActiveRoleSuperUser(appCtx)
-        val processEligible = isAppInForeground
         val isOfflineOrQuotaProtected = OfflineAiConnectivity.isManualOffline() || OfflineAiConnectivity.isQuotaExhausted()
-        val shouldRun = uid.isNotBlank() && alertsEnabled && roleEligible && processEligible && !isOfflineOrQuotaProtected
+        val shouldRunChat = uid.isNotBlank() && alertsEnabled && roleEligible && !isOfflineOrQuotaProtected
+        val shouldRunSecondary = shouldRunChat && isAppInForeground
 
         synchronized(lock) {
-            if (!shouldRun) {
-                clearRegistrationsLocked()
+            appContext = appCtx
+            if (!shouldRunChat) {
+                clearAllRegistrationsLocked()
                 attachedUid = null
                 attachedEmail = null
+                secondaryAttachedForForeground = false
+                reconnectJob?.cancel()
+                reconnectJob = null
                 return
             }
-            if (attachedUid == uid && attachedEmail == email && activeRegistrations.isNotEmpty()) {
-                return
+
+            val identityChanged = attachedUid != uid || attachedEmail != email
+            if (identityChanged) {
+                clearAllRegistrationsLocked()
+                attachedUid = uid
+                attachedEmail = email
+                secondaryAttachedForForeground = false
             }
-            clearRegistrationsLocked()
-            attachedUid = uid
-            attachedEmail = email
-            attachListenersLocked(appCtx, uid, email)
+
+            if (chatRegistrations.isEmpty()) {
+                attachChatListenersLocked(appCtx, uid, email)
+            }
+
+            if (shouldRunSecondary) {
+                if (!secondaryAttachedForForeground || secondaryRegistrations.isEmpty()) {
+                    clearSecondaryRegistrationsLocked()
+                    attachSecondaryListenersLocked(appCtx, uid, email)
+                    secondaryAttachedForForeground = true
+                }
+            } else {
+                if (secondaryRegistrations.isNotEmpty() || secondaryAttachedForForeground) {
+                    clearSecondaryRegistrationsLocked()
+                    secondaryAttachedForForeground = false
+                }
+            }
         }
 
         ReminderNotificationHelper.scheduleSuperUserBackgroundSync(appCtx, true)
     }
 
-    private fun clearRegistrationsLocked() {
-        activeRegistrations.forEach { reg ->
+    private fun clearChatRegistrationsLocked() {
+        chatRegistrations.forEach { reg ->
             runCatching { reg.remove() }
         }
-        activeRegistrations.clear()
+        chatRegistrations.clear()
     }
 
-    private fun attachListenersLocked(context: Context, uid: String, cleanEmail: String) {
-        val db = runCatching { firestore(context) }.getOrNull() ?: return
-        val isMaster = StaffAuthConstants.isMasterGoogleAccount(cleanEmail)
+    private fun clearSecondaryRegistrationsLocked() {
+        secondaryRegistrations.forEach { reg ->
+            runCatching { reg.remove() }
+        }
+        secondaryRegistrations.clear()
+    }
 
-        fun handleListenerError(error: Throwable?): Boolean {
-            if (error == null) return false
-            if (OfflineAiConnectivity.isQuotaExhaustedError(error)) {
-                OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
-                synchronized(lock) {
-                    clearRegistrationsLocked()
-                    attachedUid = null
-                    attachedEmail = null
-                }
+    private fun clearAllRegistrationsLocked() {
+        clearChatRegistrationsLocked()
+        clearSecondaryRegistrationsLocked()
+    }
+
+    private fun scheduleChatReconnect(context: Context) {
+        val appCtx = context.applicationContext
+        synchronized(lock) {
+            if (reconnectJob?.isActive == true) return
+            reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(5)
+            val delayMs = when (reconnectAttempts) {
+                1 -> 2_500L
+                2 -> 6_000L
+                3 -> 12_000L
+                else -> 25_000L
+            }
+            reconnectJob = engineScope.launch {
+                delay(delayMs)
+                refreshRealtimeListeners(appCtx)
+            }
+        }
+    }
+
+    private fun handleListenerErrorCommon(
+        context: Context,
+        db: FirebaseFirestore,
+        error: Throwable?,
+        isChatListener: Boolean
+    ): Boolean {
+        if (error == null) return false
+        if (OfflineAiConnectivity.isQuotaExhaustedError(error)) {
+            OfflineAiConnectivity.onFirestoreQuotaExhausted(db)
+            synchronized(lock) {
+                clearAllRegistrationsLocked()
+                attachedUid = null
+                attachedEmail = null
+                secondaryAttachedForForeground = false
             }
             return true
         }
+        if (isChatListener) {
+            synchronized(lock) {
+                clearChatRegistrationsLocked()
+            }
+            scheduleChatReconnect(context)
+        }
+        return true
+    }
 
-        // 1. Super User Chats (Broadcasts + Direct Messages from other Super Users)
+    private fun attachChatListenersLocked(context: Context, uid: String, cleanEmail: String) {
+        val db = runCatching { firestore(context) }.getOrNull() ?: return
+        val isMaster = StaffAuthConstants.isMasterGoogleAccount(cleanEmail)
+
+        // 1. Super User Chats (Broadcasts + Direct Messages) — Always Real-Time
         if (isMaster) {
             var seededMasterChats = false
-            activeRegistrations += db.collection("superUserChats")
+            chatRegistrations += db.collection("superUserChats")
                 .orderBy("sentAtMillis", Query.Direction.DESCENDING)
                 .limit(MASTER_CHAT_LIMIT)
                 .addSnapshotListener { snap, error ->
-                    if (handleListenerError(error) || snap == null) return@addSnapshotListener
+                    if (handleListenerErrorCommon(context, db, error, isChatListener = true) || snap == null) {
+                        return@addSnapshotListener
+                    }
+                    reconnectAttempts = 0
+                    val isInitialSnap = !seededMasterChats
                     if (seededMasterChats && snap.documentChanges.isEmpty()) return@addSnapshotListener
                     seededMasterChats = true
                     engineScope.launch(Dispatchers.Default) {
@@ -215,15 +333,19 @@ object SuperUserBackgroundNotificationEngine {
                             SuperUserChatMessage::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ).sortedBy { it.effectiveTimestampMillis() }
-                        handleIncomingChats(context, uid, cleanEmail, messages)
+                        handleIncomingChats(context, uid, cleanEmail, messages, isInitialSnapshot = isInitialSnap)
                     }
                 }
         } else if (cleanEmail.contains("@") && cleanEmail.length >= 3) {
             var seededBroadcastChats = false
-            activeRegistrations += db.collection("superUserChats")
+            chatRegistrations += db.collection("superUserChats")
                 .whereArrayContains("visibleToEmails", StaffAuthConstants.SUPER_USER_CHAT_ALL)
                 .addSnapshotListener { snap, error ->
-                    if (handleListenerError(error) || snap == null) return@addSnapshotListener
+                    if (handleListenerErrorCommon(context, db, error, isChatListener = true) || snap == null) {
+                        return@addSnapshotListener
+                    }
+                    reconnectAttempts = 0
+                    val isInitialSnap = !seededBroadcastChats
                     if (seededBroadcastChats && snap.documentChanges.isEmpty()) return@addSnapshotListener
                     seededBroadcastChats = true
                     engineScope.launch(Dispatchers.Default) {
@@ -231,14 +353,18 @@ object SuperUserBackgroundNotificationEngine {
                             SuperUserChatMessage::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ).sortedBy { it.effectiveTimestampMillis() }
-                        handleIncomingChats(context, uid, cleanEmail, messages)
+                        handleIncomingChats(context, uid, cleanEmail, messages, isInitialSnapshot = isInitialSnap)
                     }
                 }
             var seededDirectChats = false
-            activeRegistrations += db.collection("superUserChats")
+            chatRegistrations += db.collection("superUserChats")
                 .whereArrayContains("visibleToEmails", cleanEmail)
                 .addSnapshotListener { snap, error ->
-                    if (handleListenerError(error) || snap == null) return@addSnapshotListener
+                    if (handleListenerErrorCommon(context, db, error, isChatListener = true) || snap == null) {
+                        return@addSnapshotListener
+                    }
+                    reconnectAttempts = 0
+                    val isInitialSnap = !seededDirectChats
                     if (seededDirectChats && snap.documentChanges.isEmpty()) return@addSnapshotListener
                     seededDirectChats = true
                     engineScope.launch(Dispatchers.Default) {
@@ -246,10 +372,19 @@ object SuperUserBackgroundNotificationEngine {
                             SuperUserChatMessage::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                         ).sortedBy { it.effectiveTimestampMillis() }
-                        handleIncomingChats(context, uid, cleanEmail, messages)
+                        handleIncomingChats(context, uid, cleanEmail, messages, isInitialSnapshot = isInitialSnap)
                     }
                 }
         }
+    }
+
+    private fun attachSecondaryListenersLocked(context: Context, uid: String, cleanEmail: String) {
+        val db = runCatching { firestore(context) }.getOrNull() ?: return
+        val isMaster = StaffAuthConstants.isMasterGoogleAccount(cleanEmail)
+        val activeRegistrations = secondaryRegistrations
+
+        fun handleListenerError(error: Throwable?): Boolean =
+            handleListenerErrorCommon(context, db, error, isChatListener = false)
 
         // 2. Super User Registrations (7-day auto-active informative alerts for Master Owner)
         if (isMaster) {
@@ -620,11 +755,12 @@ object SuperUserBackgroundNotificationEngine {
         return postedCount
     }
 
-    private fun handleIncomingChats(
+    internal fun handleIncomingChats(
         context: Context,
         uid: String,
         cleanSelfEmail: String,
-        messages: List<SuperUserChatMessage>
+        messages: List<SuperUserChatMessage>,
+        isInitialSnapshot: Boolean = false
     ): Boolean {
         val ids = messages.map { it.id }.filter { it.isNotBlank() }
         if (ids.isEmpty()) return false
@@ -642,6 +778,14 @@ object SuperUserBackgroundNotificationEngine {
             // On very first seed, still surface very recent incoming messages (last 5 minutes)
             messages.filter { msg ->
                 !msg.senderEmail.equals(cleanSelfEmail, ignoreCase = true) &&
+                    (now - msg.effectiveTimestampMillis()) in 0L..RECENT_CHAT_GRACE_MS
+            }
+        } else if (isInitialSnapshot) {
+            // On a fresh secondary listener's initial snapshot, only alert unseen messages that are recent
+            // so reconnecting or dual broadcast/direct listener startup never spams old history.
+            messages.filter { msg ->
+                msg.id in unseenIds &&
+                    !msg.senderEmail.equals(cleanSelfEmail, ignoreCase = true) &&
                     (now - msg.effectiveTimestampMillis()) in 0L..RECENT_CHAT_GRACE_MS
             }
         } else {

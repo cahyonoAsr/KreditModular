@@ -21,9 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DonutSmall
-import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -173,6 +173,9 @@ fun ReportsCashflowChartCard(
     val monthlyPoints = remember(payments, fallbackMonthlyChart, reportMode, selectedYear, selectedMonth) {
         if (reportMode == 1) {
             buildSixMonthChartSeries(payments, selectedYear, selectedMonth)
+        } else if (payments.isNotEmpty()) {
+            val now = Calendar.getInstance()
+            buildSixMonthChartSeries(payments, now.get(Calendar.YEAR), now.get(Calendar.MONTH))
         } else if (fallbackMonthlyChart.isNotEmpty()) {
             fallbackMonthlyChart
         } else {
@@ -244,6 +247,31 @@ fun ReportsCashflowChartCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    color = LedgerTokens.InflowGreen.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.testTag("reports_chart_realtime_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(LedgerTokens.InflowGreen)
+                        )
+                        Text(
+                            text = "Real-Time",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = LedgerTokens.InflowGreen,
+                            maxLines = 1
                         )
                     }
                 }
@@ -365,7 +393,7 @@ private fun SixMonthBarChartContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ShowChart,
+                    imageVector = Icons.AutoMirrored.Rounded.ShowChart,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.size(30.dp)
