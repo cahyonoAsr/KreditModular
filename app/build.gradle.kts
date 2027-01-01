@@ -63,6 +63,9 @@ android {
     }
     create("r8") {
       initWith(getByName("release"))
+      vcsInfo {
+        include = false
+      }
       signingConfig = signingConfigs.getByName("debugConfig")
       matchingFallbacks += listOf("release", "debug")
       // Trim emulator x86/x86_64 native libs for phone-targeted R8 APK (release AAB retains all ABIs)
@@ -106,6 +109,7 @@ android {
         "META-INF/proguard/**",
         "META-INF/maven/**",
         "META-INF/*.version",
+        "META-INF/version-control-info.textproto",
         "**/*.proto",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json"

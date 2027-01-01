@@ -858,14 +858,28 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                 }
+                var stableRootWidth by remember { mutableIntStateOf(0) }
+                var stableRootHeight by remember { mutableIntStateOf(0) }
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val rootW = constraints.maxWidth.coerceAtLeast(1)
                     val rootH = constraints.maxHeight.coerceAtLeast(1)
-                    val syncedCrystalState = remember(crystalBackdropState, rootW, rootH) {
-                        if (crystalBackdropState.rootWidthPx == rootW && crystalBackdropState.rootHeightPx == rootH) {
+                    // Keep backdrop mapped to the full viewport height per orientation width so soft
+                    // keyboard (IME) open/close animations never squash or flicker wallpaper & glass blur.
+                    val effectiveRootH = if (stableRootWidth != rootW) {
+                        stableRootWidth = rootW
+                        stableRootHeight = rootH
+                        rootH
+                    } else if (rootH > stableRootHeight) {
+                        stableRootHeight = rootH
+                        rootH
+                    } else {
+                        stableRootHeight.coerceAtLeast(rootH)
+                    }
+                    val syncedCrystalState = remember(crystalBackdropState, rootW, effectiveRootH) {
+                        if (crystalBackdropState.rootWidthPx == rootW && crystalBackdropState.rootHeightPx == effectiveRootH) {
                             crystalBackdropState
                         } else {
-                            crystalBackdropState.copy(rootWidthPx = rootW, rootHeightPx = rootH)
+                            crystalBackdropState.copy(rootWidthPx = rootW, rootHeightPx = effectiveRootH)
                         }
                     }
                     CompositionLocalProvider(

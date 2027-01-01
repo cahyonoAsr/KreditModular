@@ -336,4 +336,71 @@ class GalleryBackgroundThemeTest {
         assertEquals(null, StudioWallpaperManager.peekCachedBackdropState("", false))
         StudioWallpaperManager.trimMemoryCache()
     }
+
+    @Test
+    fun `swipe engine placement anchor stays frozen during single swipe and syncs immediately on tap and wrap`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val controller = SwipeNavigationEngineController(
+                initialIndex = 0,
+                tabCount = 5,
+                scope = scope,
+                onRequestNeighborMount = {},
+                onCommitTabIndex = {}
+            )
+            controller.updateContainerMetrics(widthPx = 1080, gapPx = 48f)
+
+            val config = SwipeEngineConfig(
+                preset = AnimationPreset.NONE,
+                snapSpring = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 680f, visibilityThreshold = 1.5f),
+                tapArrivalDurationMs = 0,
+                tapMicroShiftPx = 0f,
+                positionalSnapThreshold = 0.22f,
+                midpointLiveCommitRatio = 0.995f,
+                verticalLockSlopFactor = 0.72f,
+                horizontalAllowSlopFactor = 0.85f,
+                postScrollHorizontalSlopFactor = 1.25f,
+                minHorizontalSlopPx = 18f,
+                baseDirectionalRatio = 1.25f,
+                postScrollDirectionalRatio = 1.65f,
+                verticalScrollCooldownMs = 150L,
+                horizontalSettleShieldMs = 30L,
+                seedCatchupFraction = 1.0f,
+                activeCatchOffsetThreshold = 0.16f,
+                catchActiveGlideEnabled = true,
+                instantTapZeroDelay = true,
+                minFlickTriggerPx = 720f,
+                minCommitDragPx = 60f,
+                minCancelReverseVelocityPx = 450f,
+                minSnapVelocityPx = 0f,
+                subtleLiftPx = 0f,
+                pageGapPx = 48f
+            )
+
+            // Instant tap to non-adjacent tab 3 updates placementAnchorIndex immediately in 0ms
+            controller.syncToExternalTab(targetIndex = 3, config = config)
+            assertEquals(3, controller.activeIndex)
+            assertEquals(3, controller.placementAnchorIndex)
+
+            // Partial single-page drag keeps placementAnchorIndex frozen on 3 (zero mid-drag re-layout)
+            controller.startHorizontalSession(initialLogicalDeltaPx = -200f)
+            assertEquals(3, controller.placementAnchorIndex)
+
+            // Continuous multi-page wrap past full stride shifts anchor to new center (4)
+            controller.dispatchLogicalDragDelta(-1000f)
+            assertEquals(4, controller.activeIndex)
+            assertEquals(4, controller.placementAnchorIndex)
+
+            // Finishing settles cleanly and locks anchor on activeIndex
+            controller.finishHorizontalSession(
+                logicalVelocityPxPerSec = 0f,
+                totalLogicalDisplacementPx = -1200f,
+                config = config
+            )
+            assertEquals(controller.activeIndex, controller.placementAnchorIndex)
+            assertEquals(0f, controller.offsetPx)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

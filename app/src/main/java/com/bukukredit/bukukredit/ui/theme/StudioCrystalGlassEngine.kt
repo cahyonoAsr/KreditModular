@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
@@ -99,12 +100,19 @@ data class CrystalBackdropState(
  */
 val LocalCrystalBackdropState = compositionLocalOf { CrystalBackdropState() }
 
+/**
+ * Provides the active horizontal GPU `translationX` of the enclosing swipe page (0f outside swipe pages).
+ * Lambda-backed so reading it inside [CrystalGlassBlurNode.onPlaced] causes zero recomposition while
+ * normalizing pre-warmed offscreen neighbor pages to their exact resting screen coordinates before swipe.
+ */
+val LocalSwipePageTranslationX = compositionLocalOf<() -> Float> { { 0f } }
+
 object StudioWallpaperManager {
     private const val BG_DIR_NAME = "custom_bg"
     private const val STAGE_DIR_NAME = "custom_bg_stage"
     private const val MAX_SHARP_SIDE_PX = 1440
-    private const val BLUR_TARGET_WIDTH = 180
-    private const val BLUR_RADIUS = 16
+    private const val BLUR_TARGET_WIDTH = 240
+    private const val BLUR_RADIUS = 18
 
     private const val MAX_CACHED_BACKDROPS = 3
     private val backdropCacheLock = Any()
@@ -1132,7 +1140,8 @@ object StudioWallpaperManager {
     }
 
     /**
-     * 2-pass separable box blur approximating a true Gaussian frosted-glass blur in O(W*H) time.
+     * 3-pass separable box blur closely approximating a true Gaussian frosted-glass kernel in O(W*H)
+     * time, eliminating banding and pixel-crawl shimmer on high-DPI OLED displays.
      */
     private fun applyFastBoxBlurInPlace(bitmap: Bitmap, radius: Int) {
         val w = bitmap.width
@@ -1144,7 +1153,7 @@ object StudioWallpaperManager {
 
         val r = radius.coerceIn(1, 24)
         val div = r * 2 + 1
-        repeat(2) {
+        repeat(3) {
             // Horizontal pass
             for (y in 0 until h) {
                 val rowOff = y * w
@@ -1218,21 +1227,26 @@ fun StudioCrystalWallpaperBackdrop(
         if (dstW <= 0f || dstH <= 0f) return@Canvas
         val srcW = sharp.width.toFloat().coerceAtLeast(1f)
         val srcH = sharp.height.toFloat().coerceAtLeast(1f)
-        // Center-crop calculation matching ContentScale.Crop
-        val scale = max(dstW / srcW, dstH / srcH)
-        val cropW = (dstW / scale).roundToInt().coerceIn(1, sharp.width)
-        val cropH = (dstH / scale).roundToInt().coerceIn(1, sharp.height)
-        val cropX = ((sharp.width - cropW) / 2).coerceIn(0, (sharp.width - cropW).coerceAtLeast(0))
-        val cropY = ((sharp.height - cropH) / 2).coerceIn(0, (sharp.height - cropH).coerceAtLeast(0))
+        // Sub-pixel floating-point cover transform matching CrystalGlassBlurNode identically
+        val coverScale = max(dstW / srcW, dstH / srcH)
+        val coverDstW = srcW * coverScale
+        val coverDstH = srcH * coverScale
+        val coverOffX = (dstW - coverDstW) * 0.5f
+        val coverOffY = (dstH - coverDstH) * 0.5f
 
-        drawImage(
-            image = sharp,
-            srcOffset = IntOffset(cropX, cropY),
-            srcSize = IntSize(cropW, cropH),
-            dstOffset = IntOffset.Zero,
-            dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-            filterQuality = FilterQuality.Low
-        )
+        withTransform({
+            translate(left = coverOffX, top = coverOffY)
+        }) {
+            drawImage(
+                image = sharp,
+                dstOffset = IntOffset.Zero,
+                dstSize = IntSize(
+                    coverDstW.roundToInt().coerceAtLeast(1),
+                    coverDstH.roundToInt().coerceAtLeast(1)
+                ),
+                filterQuality = FilterQuality.Medium
+            )
+        }
     }
 }
 
@@ -1276,11 +1290,19 @@ private data class CrystalGlassBackdropElement(
     )
 
     override fun update(node: CrystalGlassBlurNode) {
-        node.cornerRadiusDp = cornerRadiusDp
-        node.tintColor = tintColor
-        node.tintAlpha = tintAlpha
-        node.drawCrystalRim = drawCrystalRim
-        node.invalidateDraw()
+        val alphaChanged = (node.tintAlpha.isNaN() != tintAlpha.isNaN()) ||
+            (!node.tintAlpha.isNaN() && node.tintAlpha != tintAlpha)
+        val changed = node.cornerRadiusDp != cornerRadiusDp ||
+            node.tintColor != tintColor ||
+            alphaChanged ||
+            node.drawCrystalRim != drawCrystalRim
+        if (changed) {
+            node.cornerRadiusDp = cornerRadiusDp
+            node.tintColor = tintColor
+            node.tintAlpha = tintAlpha
+            node.drawCrystalRim = drawCrystalRim
+            node.invalidateDraw()
+        }
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -1301,6 +1323,7 @@ private class CrystalGlassBlurNode(
 
     private var windowX: Float = 0f
     private var windowY: Float = 0f
+    private var hasInitialPlacement: Boolean = false
     private val clipPathCache = Path()
     private var lastClipW: Float = -1f
     private var lastClipH: Float = -1f
@@ -1318,13 +1341,26 @@ private class CrystalGlassBlurNode(
     private var lastBrushAccent: Color = Color.Unspecified
     private var lastBrushAlpha: Float = -1f
 
+    override fun onDetach() {
+        hasInitialPlacement = false
+        super.onDetach()
+    }
+
     override fun onPlaced(coordinates: LayoutCoordinates) {
-        if (!coordinates.isAttached || TabTransitionGate.isTransitioning) return
+        if (!coordinates.isAttached) return
+        // Once resting screen coordinates are captured, freeze during active tab swipe so
+        // pre-warmed neighbor pages never re-record DisplayLists mid-glide.
+        if (TabTransitionGate.isTransitioning && hasInitialPlacement) return
         val pos = coordinates.positionInWindow()
-        // Smooth 1.5px threshold prevents visible 6px step-flicker in frosted/liquid glass during scroll
-        if (abs(pos.x - windowX) >= 1.5f || abs(pos.y - windowY) >= 1.5f) {
-            windowX = pos.x
-            windowY = pos.y
+        // Subtract any offscreen/sliding horizontal page translationX so pre-warmed neighbor
+        // tabs resolve their EXACT resting screen coordinates before entering the viewport.
+        val pageTx = currentValueOf(LocalSwipePageTranslationX)()
+        val restingX = pos.x - pageTx
+        val restingY = pos.y
+        if (!hasInitialPlacement || abs(restingX - windowX) >= 0.5f || abs(restingY - windowY) >= 0.5f) {
+            windowX = restingX
+            windowY = restingY
+            hasInitialPlacement = true
             invalidateDraw()
         }
     }
@@ -1522,107 +1558,86 @@ private class CrystalGlassBlurNode(
         }
 
         clipPath(clipPathCache) {
-            if (isLiquid && state.rootWidthPx > 0 && state.rootHeightPx > 0) {
-                // 1A) True Apple Liquid Glass convex-lens optical refraction: sample 1.045x magnified sharp wallpaper
+            val rootW = state.rootWidthPx.toFloat()
+            val rootH = state.rootHeightPx.toFloat()
+            if (isLiquid && rootW > 0f && rootH > 0f) {
+                // 1A) True Apple Liquid Glass convex-lens optical refraction (1.045x magnified sharp wallpaper)
+                // drawn via sub-pixel GPU transform (ZERO integer crop quantization or scroll shimmer!)
                 val sharp = state.sharpWallpaper
                 if (sharp != null) {
-                    val rootW = state.rootWidthPx.toFloat()
-                    val rootH = state.rootHeightPx.toFloat()
                     val srcW = sharp.width.toFloat().coerceAtLeast(1f)
                     val srcH = sharp.height.toFloat().coerceAtLeast(1f)
                     val coverScale = max(rootW / srcW, rootH / srcH)
-                    val visSrcW = rootW / coverScale
-                    val visSrcH = rootH / coverScale
-                    val visOffX = (srcW - visSrcW) * 0.5f
-                    val visOffY = (srcH - visSrcH) * 0.5f
+                    val coverDstW = srcW * coverScale
+                    val coverDstH = srcH * coverScale
+                    val coverOffX = (rootW - coverDstW) * 0.5f
+                    val coverOffY = (rootH - coverDstH) * 0.5f
 
-                    val centerFracX = ((windowX + w * 0.5f) / rootW).coerceIn(0f, 1f)
-                    val centerFracY = ((windowY + h * 0.5f) / rootH).coerceIn(0f, 1f)
-                    val halfSpanX = (w * 0.5f / rootW) / 1.045f
-                    val halfSpanY = (h * 0.5f / rootH) / 1.045f
-
-                    val leftFrac = (centerFracX - halfSpanX).coerceIn(0f, 1f)
-                    val topFrac = (centerFracY - halfSpanY).coerceIn(0f, 1f)
-                    val rightFrac = (centerFracX + halfSpanX).coerceIn(leftFrac, 1f)
-                    val bottomFrac = (centerFracY + halfSpanY).coerceIn(topFrac, 1f)
-
-                    val sx = (visOffX + leftFrac * visSrcW).roundToInt().coerceIn(0, sharp.width - 1)
-                    val sy = (visOffY + topFrac * visSrcH).roundToInt().coerceIn(0, sharp.height - 1)
-                    val sw = ((rightFrac - leftFrac) * visSrcW).roundToInt().coerceIn(1, sharp.width - sx)
-                    val sh = ((bottomFrac - topFrac) * visSrcH).roundToInt().coerceIn(1, sharp.height - sy)
-
-                    drawImage(
-                        image = sharp,
-                        srcOffset = IntOffset(sx, sy),
-                        srcSize = IntSize(sw, sh),
-                        dstOffset = IntOffset.Zero,
-                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                        filterQuality = FilterQuality.Medium
-                    )
+                    withTransform({
+                        scale(scaleX = 1.045f, scaleY = 1.045f, pivot = Offset(w * 0.5f, h * 0.5f))
+                        translate(left = coverOffX - windowX, top = coverOffY - windowY)
+                    }) {
+                        drawImage(
+                            image = sharp,
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(
+                                coverDstW.roundToInt().coerceAtLeast(1),
+                                coverDstH.roundToInt().coerceAtLeast(1)
+                            ),
+                            filterQuality = FilterQuality.Medium
+                        )
+                    }
                 }
 
-                // 1B) Delicate optical diffusion pass (preserves background clarity while keeping text crisp)
+                // 1B) Sub-pixel optical diffusion pass from 3-pass Gaussian blurred companion bitmap
                 if (blurred != null) {
-                    val rootW = state.rootWidthPx.toFloat()
-                    val rootH = state.rootHeightPx.toFloat()
                     val srcW = blurred.width.toFloat().coerceAtLeast(1f)
                     val srcH = blurred.height.toFloat().coerceAtLeast(1f)
                     val coverScale = max(rootW / srcW, rootH / srcH)
-                    val visSrcW = rootW / coverScale
-                    val visSrcH = rootH / coverScale
-                    val visOffX = (srcW - visSrcW) * 0.5f
-                    val visOffY = (srcH - visSrcH) * 0.5f
+                    val coverDstW = srcW * coverScale
+                    val coverDstH = srcH * coverScale
+                    val coverOffX = (rootW - coverDstW) * 0.5f
+                    val coverOffY = (rootH - coverDstH) * 0.5f
 
-                    val leftFrac = (windowX / rootW).coerceIn(0f, 1f)
-                    val topFrac = (windowY / rootH).coerceIn(0f, 1f)
-                    val rightFrac = ((windowX + w) / rootW).coerceIn(leftFrac, 1f)
-                    val bottomFrac = ((windowY + h) / rootH).coerceIn(topFrac, 1f)
-
-                    val sx = (visOffX + leftFrac * visSrcW).roundToInt().coerceIn(0, blurred.width - 1)
-                    val sy = (visOffY + topFrac * visSrcH).roundToInt().coerceIn(0, blurred.height - 1)
-                    val sw = ((rightFrac - leftFrac) * visSrcW).roundToInt().coerceIn(1, blurred.width - sx)
-                    val sh = ((bottomFrac - topFrac) * visSrcH).roundToInt().coerceIn(1, blurred.height - sy)
-
-                    drawImage(
-                        image = blurred,
-                        srcOffset = IntOffset(sx, sy),
-                        srcSize = IntSize(sw, sh),
-                        dstOffset = IntOffset.Zero,
-                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                        alpha = if (isDark) 0.34f else 0.38f,
-                        filterQuality = FilterQuality.Medium
-                    )
+                    withTransform({
+                        translate(left = coverOffX - windowX, top = coverOffY - windowY)
+                    }) {
+                        drawImage(
+                            image = blurred,
+                            dstOffset = IntOffset.Zero,
+                            dstSize = IntSize(
+                                coverDstW.roundToInt().coerceAtLeast(1),
+                                coverDstH.roundToInt().coerceAtLeast(1)
+                            ),
+                            alpha = if (isDark) 0.34f else 0.38f,
+                            filterQuality = FilterQuality.Medium
+                        )
+                    }
                 }
-            } else if (blurred != null && state.rootWidthPx > 0 && state.rootHeightPx > 0) {
-                // 1) Screen-aligned real frosted blur slice sampled ONLY from the pre-blurred companion bitmap
-                val rootW = state.rootWidthPx.toFloat()
-                val rootH = state.rootHeightPx.toFloat()
+            } else if (blurred != null && rootW > 0f && rootH > 0f) {
+                // 1) Sub-pixel screen-aligned frosted blur drawn via floating-point GPU matrix translation
+                // (eliminates 6px integer texel snapping & scroll/resize blur flicker permanently!)
                 val srcW = blurred.width.toFloat().coerceAtLeast(1f)
                 val srcH = blurred.height.toFloat().coerceAtLeast(1f)
                 val coverScale = max(rootW / srcW, rootH / srcH)
-                val visSrcW = rootW / coverScale
-                val visSrcH = rootH / coverScale
-                val visOffX = (srcW - visSrcW) * 0.5f
-                val visOffY = (srcH - visSrcH) * 0.5f
+                val coverDstW = srcW * coverScale
+                val coverDstH = srcH * coverScale
+                val coverOffX = (rootW - coverDstW) * 0.5f
+                val coverOffY = (rootH - coverDstH) * 0.5f
 
-                val leftFrac = (windowX / rootW).coerceIn(0f, 1f)
-                val topFrac = (windowY / rootH).coerceIn(0f, 1f)
-                val rightFrac = ((windowX + w) / rootW).coerceIn(leftFrac, 1f)
-                val bottomFrac = ((windowY + h) / rootH).coerceIn(topFrac, 1f)
-
-                val sx = (visOffX + leftFrac * visSrcW).roundToInt().coerceIn(0, blurred.width - 1)
-                val sy = (visOffY + topFrac * visSrcH).roundToInt().coerceIn(0, blurred.height - 1)
-                val sw = ((rightFrac - leftFrac) * visSrcW).roundToInt().coerceIn(1, blurred.width - sx)
-                val sh = ((bottomFrac - topFrac) * visSrcH).roundToInt().coerceIn(1, blurred.height - sy)
-
-                drawImage(
-                    image = blurred,
-                    srcOffset = IntOffset(sx, sy),
-                    srcSize = IntSize(sw, sh),
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                    filterQuality = FilterQuality.Medium
-                )
+                withTransform({
+                    translate(left = coverOffX - windowX, top = coverOffY - windowY)
+                }) {
+                    drawImage(
+                        image = blurred,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(
+                            coverDstW.roundToInt().coerceAtLeast(1),
+                            coverDstH.roundToInt().coerceAtLeast(1)
+                        ),
+                        filterQuality = FilterQuality.Medium
+                    )
+                }
             }
 
             // 2) Single merged glass glaze + luminous top specular highlight pass

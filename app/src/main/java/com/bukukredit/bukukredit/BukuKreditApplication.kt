@@ -59,7 +59,7 @@ class BukuKreditApplication : Application() {
         super.onLowMemory()
         runCatching {
             CustomerMediaUtils.clearRamImageCache()
-            com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager.clearMemoryCache()
+            com.bukukredit.bukukredit.ui.theme.StudioWallpaperManager.trimMemoryCache()
             AppIntelligenceGuardian.sampleMemoryAndPeakGuard(applicationContext, forceOptimize = true)
         }
     }

@@ -131,6 +131,12 @@
 -keep class com.bukukredit.bukukredit.data.firebase.OnDeviceStorageFootprint { *; }
 -keep class com.bukukredit.bukukredit.data.firebase.MainDatabaseMemoryReport { *; }
 -keep class com.bukukredit.bukukredit.data.firebase.AutoByobRegistrationOrchestrator { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.AutoByobRegistrationOrchestrator$** { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebaseProjectCleanupEngine { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.FirebaseProjectCleanupEngine$** { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.TenantConnectionTestResult { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.PoolServerDiagnosticResult { *; }
+-keep class com.bukukredit.bukukredit.data.firebase.WorkspaceAccessRepository$SuperUserDatabaseWipeSummary { *; }
 -keep class com.bukukredit.bukukredit.data.firebase.FirebaseRealtimeSyncMonitor { *; }
 -keep class com.bukukredit.bukukredit.data.firebase.SyncConnectionState { *; }
 -keep class com.bukukredit.bukukredit.service.MasterEmailAlertForwarder { *; }
@@ -153,6 +159,8 @@
 -keep class com.bukukredit.bukukredit.util.VectorSignatureCodec$** { *; }
 -keep class com.bukukredit.bukukredit.util.CustomerMediaUtils { *; }
 -keep class com.bukukredit.bukukredit.util.CustomerMediaUtils$** { *; }
+-keep class com.bukukredit.bukukredit.ui.theme.StudioCrystalBackdropState { *; }
+-keep class com.bukukredit.bukukredit.ui.theme.SwipeEngineConfig { *; }
 
 # Strip verbose Kotlin runtime parameter null-check strings in Release/R8 builds to reduce DEX size & leak surface
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {

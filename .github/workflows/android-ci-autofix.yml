@@ -124,8 +124,12 @@ jobs:
             echo "ERROR: android.enableResourceOptimizations=true must remain enabled in gradle.properties!"
             exit 1
           fi
-          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
-            echo "ERROR: HybridMediaVault / VectorSignatureCodec R8 keep rules missing from app/proguard-rules.pro!"
+          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro || ! grep -q 'FirebaseProjectCleanupEngine' app/proguard-rules.pro; then
+            echo "ERROR: HybridMediaVault / VectorSignatureCodec / FirebaseProjectCleanupEngine R8 keep rules missing from app/proguard-rules.pro!"
+            exit 1
+          fi
+          if ! grep -Fq 'META-INF/version-control-info.textproto' app/build.gradle.kts; then
+            echo "ERROR: META-INF/version-control-info.textproto exclusion missing from app/build.gradle.kts!"
             exit 1
           fi
           bash -n scripts/build-r8-advanced.sh scripts/build-standalone-arm64-release.sh
@@ -177,6 +181,18 @@ jobs:
         run: |
           chmod +x scripts/build-r8-advanced.sh
           ./scripts/build-r8-advanced.sh
+          VER="$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/{print $2; exit}' app/build.gradle.kts)"
+          APK="app/build/outputs/apk/r8/BukuKredit-v${VER}-r8.apk"
+          if [ -f "$APK" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            SZ="$(du -h "$APK" | cut -f1)"
+            DEX="$(unzip -l "$APK" | grep -cE 'classes[0-9]*\.dex$' || true)"
+            MAP_LINES="$(wc -l < app/build/outputs/mapping/r8/mapping.txt 2>/dev/null | tr -d ' ' || echo 0)"
+            {
+              echo "### R8 Full Mode Verification (v${VER})"
+              echo "- **APK**: \`BukuKredit-v${VER}-r8.apk\` (${SZ}, ${DEX} DEX)"
+              echo "- **R8 Mapping**: ${MAP_LINES} baris (Full Mode + Resource Optimizations + VCS clean)"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Run Android Lint Static Analysis
         run: ./gradlew :app:lintDebug --no-daemon --max-workers=2 --console=plain

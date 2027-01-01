@@ -4,11 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION_NAME="$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
-VERSION_CODE="$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')"
+VERSION_NAME="$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/{print $2; exit}' app/build.gradle.kts)"
+VERSION_CODE="$(awk -F'=' '/^[[:space:]]*versionCode[[:space:]]*=/{gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)"
 
 if [[ -z "$VERSION_NAME" || -z "$VERSION_CODE" ]]; then
-  echo "ERROR: Gagal membaca versionName/versionCode dari app/build.gradle.kts" >&2
+  echo "::error::Gagal membaca versionName/versionCode dari app/build.gradle.kts" >&2
   exit 1
 fi
 
@@ -36,11 +36,15 @@ if ! grep -q '^android\.enableResourceOptimizations=true' gradle.properties; the
   echo "ERROR: android.enableResourceOptimizations=true tidak aktif di gradle.properties!" >&2
   exit 1
 fi
-if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
-  echo "ERROR: Keep rules R8 Full Mode untuk HybridMediaVault / VectorSignatureCodec tidak ditemukan di app/proguard-rules.pro!" >&2
+if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro || ! grep -q 'FirebaseProjectCleanupEngine' app/proguard-rules.pro; then
+  echo "::error::Keep rules R8 Full Mode untuk HybridMediaVault / VectorSignatureCodec / FirebaseProjectCleanupEngine tidak lengkap di app/proguard-rules.pro!" >&2
   exit 1
 fi
-echo "==> Verifikasi R8 Full Mode, Resource Optimizations & Hybrid Media Keep Rules: AKTIF"
+if ! grep -Fq 'META-INF/version-control-info.textproto' app/build.gradle.kts; then
+  echo "::error::Exclude META-INF/version-control-info.textproto wajib ada di app/build.gradle.kts agar build R8 tidak membocorkan metadata VCS!" >&2
+  exit 1
+fi
+echo "==> Verifikasi R8 Full Mode, Resource Optimizations, Hybrid Media & BYOB Cleanup Keep Rules: AKTIF"
 
 GRADLE_ARGS=(--console=plain --stacktrace)
 if [[ "${CI:-}" == "true" ]]; then
@@ -69,7 +73,7 @@ cp -f "$SRC_APK" "$OUT_APK"
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 BT_DIR=""
 if [[ -n "$SDK_ROOT" && -d "$SDK_ROOT/build-tools" ]]; then
-  LATEST_BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n1)"
+  LATEST_BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | awk 'END{print}')"
   if [[ -n "$LATEST_BT" && -d "$SDK_ROOT/build-tools/${LATEST_BT}" ]]; then
     BT_DIR="$SDK_ROOT/build-tools/${LATEST_BT}"
   fi
@@ -164,7 +168,7 @@ if grep -qE "lib/(x86|x86_64)/" <<< "$APK_LISTING"; then
   echo "::error::Ditemukan native library emulator x86/x86_64 pada APK R8!" >&2
   exit 1
 fi
-if grep -qE "META-INF/version-control-info\.textproto|DebugProbesKt\.bin" <<< "$APK_LISTING"; then
+if grep -nE "META-INF/version-control-info\.textproto|DebugProbesKt\.bin" <<< "$APK_LISTING"; then
   echo "::error::Ditemukan metadata VCS atau DebugProbesKt.bin pada APK R8!" >&2
   exit 1
 fi

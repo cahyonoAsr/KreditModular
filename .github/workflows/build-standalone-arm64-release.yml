@@ -212,8 +212,12 @@ jobs:
             echo "::error::android.enableResourceOptimizations=true wajib aktif di gradle.properties!"
             exit 1
           fi
-          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro; then
-            echo "::error::Keep rules R8 untuk HybridMediaVault / VectorSignatureCodec wajib ada di app/proguard-rules.pro!"
+          if ! grep -q 'HybridMediaVault' app/proguard-rules.pro || ! grep -q 'VectorSignatureCodec' app/proguard-rules.pro || ! grep -q 'FirebaseProjectCleanupEngine' app/proguard-rules.pro; then
+            echo "::error::Keep rules R8 untuk HybridMediaVault / VectorSignatureCodec / FirebaseProjectCleanupEngine wajib ada di app/proguard-rules.pro!"
+            exit 1
+          fi
+          if ! grep -Fq 'META-INF/version-control-info.textproto' app/build.gradle.kts; then
+            echo "::error::Exclude META-INF/version-control-info.textproto wajib ada di app/build.gradle.kts!"
             exit 1
           fi
           bash -n scripts/build-standalone-arm64-release.sh
